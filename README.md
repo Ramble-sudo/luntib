@@ -78,12 +78,19 @@
 
 ### 方式一：下载预编译包（推荐）
 
-到 [Releases](../../releases) 下载，两种格式任选：
+到 **[Releases](https://github.com/Ramble-sudo/luntib/releases/latest)** 下载，两种格式任选：
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
 | `藏汉双历-1.0.0-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
 | `藏汉双历-1.0.0-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+
+直接下载链接（版本号按需替换）：
+
+```
+https://github.com/Ramble-sudo/luntib/releases/download/v1.0.0/藏汉双历-1.0.0-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.0.0/藏汉双历-1.0.0-x86_64.run
+```
 
 两者都内置二进制、75 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
