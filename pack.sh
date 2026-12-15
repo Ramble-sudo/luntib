@@ -18,7 +18,7 @@ cd "$(dirname "$0")"
 APP=Luntib
 VER=${VER:-1.0.0}
 ARCH=x86_64
-OUT="dist/藏汉双历-${VER}-${ARCH}.AppImage"
+OUT="dist/luntib-${VER}-${ARCH}.AppImage"
 RUNTIME_CACHE="build/runtime-${ARCH}"
 BUNDLE_DEPS=1
 
@@ -203,7 +203,7 @@ say "完成：$OUT  ($SIZE)"
 # AppImage 挂载依赖 FUSE（/dev/fuse）。容器、精简系统、部分受限环境下没有
 # FUSE，AppImage 会直接报 "Cannot mount"。这里再出一个自解包版本：
 #   sh 脚本头 + tar.gz 尾，解开到用户目录再启动，不依赖 FUSE、不需要 root。
-RUN="dist/藏汉双历-${VER}-${ARCH}.run"
+RUN="dist/luntib-${VER}-${ARCH}.run"
 say "生成自解包版 ……"
 
 TGZ="build/app.tar.gz"
