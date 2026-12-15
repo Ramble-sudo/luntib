@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900">
+  <defs>
+    <style>
+      .ln{fill:none;stroke:#b8892c;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.60}
+      .lnblue{fill:none;stroke:#3f6d94;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.42}
+      .gold{fill:#e7d5ae;opacity:.38}
+      .blue{fill:#dbe6ef;opacity:.30}
+      .dot{fill:#b8892c;opacity:.45}
+      .soft{fill:none;stroke:#c8a86a;stroke-width:1.2;opacity:.20}
+    </style>
+    <g id="college">
+      <path class="gold" d="M-42,32 V-8 H-22 V-24 H22 V-8 H42 V32 Z"/>
+      <path class="ln" d="M-42,32 V-8 H-22 V-24 H22 V-8 H42 V32 Z"/>
+      <path class="blue" d="M-26,-28 Q0,-38 26,-28 L20,-22 H-20 Z"/>
+      <path class="lnblue" d="M-26,-28 Q0,-38 26,-28 L20,-22 H-20 Z"/>
+      <path class="ln" d="M-14,2 h28 M-14,16 h28"/>
+      <circle class="dot" cx="0" cy="-36" r="3"/>
+    </g>
+  </defs>
+  <rect width="1200" height="900" fill="none"/>
+  <path class="soft" d="M150,240 q24,-16 48,0 q24,-16 48,0 M954,240 q24,-16 48,0 q24,-16 48,0"/>
+  <path class="soft" d="M120,740 H1080"/>
+  <use href="#college" transform="translate(360,470) scale(2.6)"/>
+  <use href="#college" transform="translate(840,470) scale(2.6)"/>
+  <path class="lnblue" d="M470,470 Q600,410 730,470"/>
+  <path class="soft" d="M520,500 Q600,540 680,500"/>
+</svg>

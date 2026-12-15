@@ -1,0 +1,469 @@
+/* tray.c —— 藏汉双历（农历 + 藏历 + 节日提醒）桌面常驻程序
+ *
+ * 三条并行的呈现路径，互为备份：
+ *   1) 主窗口（mainwin.c）：完整月历 + 当日详情 + 节日管理，程序的主入口。
+ *   2) 桌面挂件（widget.c）：无边框小条常驻屏幕角，任何 Linux 桌面都能显示。
+ *   3) 系统托盘（AppIndicator / SNI）：桌面若有 StatusNotifier host
+ *      （KDE、XFCE+appindicator 插件、GNOME 扩展等）则同时出现。
+ *
+ * 三者共享同一个 Engine，任一入口的修改都会即时反映到别处。
+ *
+ * 启动行为：
+ *   默认只在托盘/挂件驻留，不弹主窗口；带 --show 时直接打开主界面。
+ *
+ * 单实例：用 GtkApplication 的应用 ID 保证。第二次启动不会起第二份程序，
+ * 而是把已运行实例的主窗口唤到前台。
+ *
+ * 历法数据来自 engine.c（Duktape 嵌入运行原有 JS 引擎），单文件二进制无外部依赖。
+ */
+#include "engine.h"
+#include "mainwin.h"
+#include "widget.h"
+#include <gtk/gtk.h>
+#include <libayatana-appindicator/app-indicator.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+/* 系统级数据目录，可在编译时用 -DDATADIR=... 覆盖 */
+#ifndef DATADIR
+#define DATADIR "/usr/local/share"
+#endif
+
+#define APP_ID "org.luntib.Luntib"
+
+static Engine *g_engine = NULL;
+static AppIndicator *g_indicator = NULL;
+static MainWin *g_mainwin = NULL;
+static GtkWidget *g_widget = NULL;
+static char g_last_day[32] = "";
+static gboolean g_want_mainwin = FALSE;   /* 本次启动是否要立刻开主界面 */
+static gboolean g_first_activate = TRUE;  /* 是否还没处理过首次 activate */
+
+/* ---------- 配置目录 ---------- */
+
+/* 从旧名字的目录里继承数据。
+ *
+ * 项目原名 lunar-tray，配置文件都在 ~/.config/lunar-tray/ 下，其中
+ * store.json 存的是用户自己添加的节日 —— 那是唯一无法重建的东西。
+ * 改名若不做迁移，用户升级一次就等于被打回出厂状态，且没有任何提示。
+ *
+ * 只搬不删：旧目录原样留着，万一新版本出问题还能退回旧版；用户确认
+ * 无误后自己删掉即可。搬完的东西不会在新目录里被覆盖（只在目标不存在
+ * 时才复制），所以反复启动也是幂等的。
+ *
+ * 这项迁移是为上一次改名准备的，之后可以删掉。 */
+static void migrate_legacy_config(const char *new_dir) {
+    const char *names[] = { "store.json", "widget.pos", "view.json", NULL };
+    gchar *old_dir = g_build_filename(g_get_user_config_dir(), "lunar-tray", NULL);
+
+    if (g_file_test(old_dir, G_FILE_TEST_IS_DIR)) {
+        for (int i = 0; names[i]; i++) {
+            gchar *src = g_build_filename(old_dir, names[i], NULL);
+            gchar *dst = g_build_filename(new_dir, names[i], NULL);
+            /* 新目录已有就不动，避免把用户在改名后改过的设置又盖回去 */
+            if (g_file_test(src, G_FILE_TEST_EXISTS) && !g_file_test(dst, G_FILE_TEST_EXISTS)) {
+                gchar *data = NULL;
+                gsize len = 0;
+                if (g_file_get_contents(src, &data, &len, NULL))
+                    g_file_set_contents(dst, data, (gssize)len, NULL);
+                g_free(data);
+            }
+            g_free(src);
+            g_free(dst);
+        }
+    }
+    g_free(old_dir);
+}
+
+static gchar *config_dir(void) {
+    gchar *dir = g_build_filename(g_get_user_config_dir(), "luntib", NULL);
+    g_mkdir_with_parents(dir, 0700);
+    migrate_legacy_config(dir);
+    return dir;
+}
+
+/* ---------- 主窗口 ---------- */
+
+static void ensure_mainwin(void) {
+    if (!g_mainwin) g_mainwin = mainwin_create(g_engine);
+}
+
+static void open_mainwin(void) {
+    ensure_mainwin();
+    mainwin_show(g_mainwin);
+}
+
+static void open_festivals(void) {
+    ensure_mainwin();
+    mainwin_show(g_mainwin);
+    mainwin_open_festivals(g_mainwin);
+}
+
+/* 挂件双击 / 右键"查看详情"都开主窗口 */
+static void widget_open_cb(gpointer user_data) {
+    (void)user_data;
+    open_mainwin();
+}
+
+/* ---------- 定时刷新 ---------- */
+
+static void refresh_tooltip(void) {
+    if (!g_engine || !g_indicator) return;
+    char *tip = engine_tooltip_text(g_engine);
+    if (!tip) return;
+    /* 第一行作标题，其余作正文，托盘 tooltip 显示更清楚 */
+    char *nl = strchr(tip, '\n');
+    if (nl) {
+        *nl = '\0';
+        app_indicator_set_tooltip_full(g_indicator, "藏汉双历", tip, nl + 1);
+    } else {
+        app_indicator_set_tooltip_full(g_indicator, "藏汉双历", tip, "");
+    }
+    free(tip);
+}
+
+static void refresh_everything(void) {
+    refresh_tooltip();
+    if (g_widget) widget_refresh(g_widget);
+    if (g_mainwin) mainwin_refresh(g_mainwin);
+}
+
+/* 每 30 秒检查一次是否跨天 */
+static gboolean check_day_change(gpointer data) {
+    (void)data;
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    char today[32];
+    snprintf(today, sizeof(today), "%04d-%02d-%02d",
+             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    if (strcmp(today, g_last_day) != 0) {
+        snprintf(g_last_day, sizeof(g_last_day), "%s", today);
+        refresh_everything();
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+/* ---------- 托盘菜单 ---------- */
+
+static void on_menu_main(GtkMenuItem *item, gpointer data) {
+    (void)item; (void)data;
+    open_mainwin();
+}
+
+static void on_menu_festivals(GtkMenuItem *item, gpointer data) {
+    (void)item; (void)data;
+    open_festivals();
+}
+
+static void on_menu_refresh(GtkMenuItem *item, gpointer data) {
+    (void)item; (void)data;
+    refresh_everything();
+}
+
+static void on_menu_widget(GtkCheckMenuItem *item, gpointer data) {
+    (void)data;
+    if (!g_widget) return;
+    if (gtk_check_menu_item_get_active(item)) {
+        gtk_widget_show_all(g_widget);
+        widget_place(g_widget);
+    } else {
+        gtk_widget_hide(g_widget);
+    }
+}
+
+static void on_quit(GtkMenuItem *item, gpointer data) {
+    (void)item;
+    GApplication *app = (GApplication *)data;
+    g_application_quit(app);
+}
+
+static GtkWidget *build_menu(GApplication *app) {
+    GtkWidget *menu = gtk_menu_new();
+
+    GtkWidget *item = gtk_menu_item_new_with_label("打开主界面");
+    gtk_widget_set_name(item, "bolditem");
+    g_signal_connect(item, "activate", G_CALLBACK(on_menu_main), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+
+    item = gtk_menu_item_new_with_label("节日管理");
+    g_signal_connect(item, "activate", G_CALLBACK(on_menu_festivals), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+    item = gtk_check_menu_item_new_with_label("显示桌面挂件");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), TRUE);
+    g_signal_connect(item, "activate", G_CALLBACK(on_menu_widget), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+
+    item = gtk_menu_item_new_with_label("立即刷新");
+    g_signal_connect(item, "activate", G_CALLBACK(on_menu_refresh), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+    item = gtk_menu_item_new_with_label("退出");
+    g_signal_connect(item, "activate", G_CALLBACK(on_quit), app);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+
+    gtk_widget_show_all(menu);
+    return menu;
+}
+
+/* ---------- 图标 ---------- */
+
+/* 整个 libayatana-appindicator3 的所有 API 都被上游标为 deprecated ——
+ * 它推荐改用 libayatana-appindicator-glib，但截至现在主流发行版（含 Arch、
+ * Debian、Ubuntu 24.04）仍只打包旧版，为保兼容只能继续用。
+ * 这里只针对本文件这一段做局部抑制，其他警告照常报。 */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
+static AppIndicator *indicator_create(const char *id, const char *icon_path,
+                                      GtkWidget *menu, const char *title) {
+    /* 用 app_indicator_new + 把图标目录挂进 GtkIconTheme，效果等同于已被
+     * 弃用的 app_indicator_new_with_path（后者内部就是干这件事）。 */
+    GtkIconTheme *theme = gtk_icon_theme_get_default();
+    gtk_icon_theme_append_search_path(theme, icon_path);
+    if (!gtk_icon_theme_has_icon(theme, "luntib"))
+        fprintf(stderr, "图标主题里没有 luntib，托盘可能显示空白图标"
+                        "（开发态常见，安装后即可）\n");
+
+    AppIndicator *ind = app_indicator_new(
+        id, "luntib", APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
+    if (!ind) return NULL;
+    app_indicator_set_status(ind, APP_INDICATOR_STATUS_ACTIVE);
+    app_indicator_set_title(ind, title);
+    app_indicator_set_icon_full(ind, "luntib", title);
+    app_indicator_set_menu(ind, GTK_MENU(menu));
+    return ind;
+}
+
+#pragma GCC diagnostic pop
+
+static gchar *find_icon_theme_path(void) {
+    /* 依次尝试：源码树内 / 安装到用户目录 / 安装到系统目录 */
+    gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+    gchar *exedir = exe ? g_path_get_dirname(exe) : g_strdup(g_get_current_dir());
+
+    const gchar *cands[] = {
+        "assets/icons",                          /* 源码树或便携布局 */
+        "../share/luntib/icons",             /* ~/.local/bin/../share/... */
+    };
+    gchar *found = NULL;
+
+    for (size_t i = 0; i < G_N_ELEMENTS(cands); i++) {
+        gchar *p = g_build_filename(exedir, cands[i], NULL);
+        gchar *canon = g_canonicalize_filename(p, NULL);
+        g_free(p);
+        if (g_file_test(canon, G_FILE_TEST_IS_DIR)) { found = canon; break; }
+        g_free(canon);
+    }
+
+    if (!found) {
+        gchar *cwd = g_build_filename(g_get_current_dir(), "assets", "icons", NULL);
+        if (g_file_test(cwd, G_FILE_TEST_IS_DIR)) found = cwd;
+        else g_free(cwd);
+    }
+    if (!found) {
+        gchar *sys = g_build_filename(DATADIR, "luntib", "icons", NULL);
+        if (g_file_test(sys, G_FILE_TEST_IS_DIR)) found = sys;
+        else g_free(sys);
+    }
+
+    g_free(exedir);
+    if (exe) g_free(exe);
+    return found;
+}
+
+/* ---------- 噪音抑制 ---------- */
+
+/* 终端里刷屏的两条信息都不是本程序的缺陷，而是依赖与桌面主题环境的问题：
+ *
+ *   1) "libayatana-appindicator is deprecated. Please use ...-glib"
+ *      该库每次初始化都打印。上游确认这是遗留提醒、非错误，而主流发行版
+ *      （Arch / Debian / Ubuntu 24.04）至今只打包旧版，没有 glib 版可用。
+ *
+ *   2) "Theme directory apps@2x/22 of theme Ramble-light has no size field"
+ *      用户安装的图标主题 index.theme 缺 Size 字段，GTK 每次加载都抱怨一遍。
+ *      这属于用户主题文件的问题，不该由本程序去改。
+ *
+ * 做法：安装一个日志 writer，只丢弃这两条明确已知的噪音，其余全部原样
+ * 交给 GLib 默认 writer。这样既清掉刷屏，又不会掩盖任何真实报错 ——
+ * 比如 CSS 解析失败、找不到图标之类，仍然会照常显示。 */
+static gboolean is_known_noise(const char *domain, const char *msg) {
+    if (!msg) return FALSE;
+    if (domain && g_str_has_prefix(domain, "Gtk") &&
+        strstr(msg, "has no size field"))
+        return TRUE;
+    if (domain && strstr(domain, "appindicator") &&
+        strstr(msg, "is deprecated"))
+        return TRUE;
+    return FALSE;
+}
+
+static GLogWriterOutput log_writer(GLogLevelFlags level,
+                                   const GLogField *fields, gsize n,
+                                   gpointer user_data) {
+    (void)user_data;
+    const char *domain = NULL, *msg = NULL;
+    for (gsize i = 0; i < n; i++) {
+        if (g_strcmp0(fields[i].key, "GLIB_DOMAIN") == 0)
+            domain = (const char *)fields[i].value;
+        else if (g_strcmp0(fields[i].key, "MESSAGE") == 0)
+            msg = (const char *)fields[i].value;
+    }
+    if (is_known_noise(domain, msg)) return G_LOG_WRITER_HANDLED;
+    return g_log_writer_default(level, fields, n, NULL);
+}
+
+static void quiet_noisy_libraries(void) {
+    /* 只在用户没有显式指定日志级别时接管，避免干扰排障 */
+    if (g_getenv("G_MESSAGES_DEBUG")) return;
+    g_log_set_writer_func(log_writer, NULL, NULL);
+}
+
+/* ---------- 应用生命周期 ---------- */
+
+static void on_startup(GApplication *app, gpointer data) {
+    (void)data;
+
+    /* 关键：显式 hold 住应用。
+     *
+     * GtkApplication 在"没有任何窗口"时会自动退出主循环 —— 而本程序的挂件
+     * 是 GDK_WINDOW_TYPE_HINT_UTILITY + 不进任务栏的浮动窗口，从未通过
+     * gtk_application_add_window() 注册给 app，于是 startup/activate 一结束，
+     * run() 立刻返回、进程静默退出：托盘图标一闪而过，D-Bus 名字也随之释放，
+     * 第二次启动又被当成主实例（表现为重复打印启动横幅）。
+     *
+     * 这里之所以用 hold 而不是 add_window，是因为挂件可以被菜单隐藏；若走
+     * add_window，窗口隐藏就等于"没有窗口"，应用照样会被杀掉。hold 让常驻
+     * 语义与窗口可见性彻底解耦。release 放在 on_shutdown 里配对。 */
+    g_application_hold(app);
+
+    /* 菜单里"打开主界面"用加粗，视觉上突出主入口 */
+    GtkCssProvider *css = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(css,
+        "menuitem#bolditem label { font-weight: bold; }\n", -1, NULL);
+    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
+        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
+
+    gchar *dir = config_dir();
+    g_engine = engine_new(dir);
+    g_free(dir);
+    if (!g_engine) {
+        fprintf(stderr, "历法引擎初始化失败\n");
+        g_application_quit(app);
+        return;
+    }
+
+    /* 挂件与主窗口共享同一个引擎 */
+    g_widget = widget_create(g_engine, widget_open_cb, NULL);
+
+    /* 托盘图标（可选；没有 SNI host 时仅提示，不影响主窗口与挂件） */
+    gchar *icon_path = find_icon_theme_path();
+    if (icon_path) {
+        /* 用固定的 id：StatusNotifierItem 以 id 去重，单实例已由 GApplication
+         * 保证，固定 id 可避免上次异常退出残留的图标变成"幽灵"重复项。 */
+        g_indicator = indicator_create("luntib", icon_path, build_menu(app), "藏汉双历");
+        g_free(icon_path);
+    } else {
+        fprintf(stderr, "未找到图标目录 assets/icons，跳过托盘图标\n");
+    }
+
+    /* 先显示再定位，保证拿到真实窗口尺寸 */
+    gtk_widget_show_all(g_widget);
+    while (gtk_events_pending()) gtk_main_iteration();
+    widget_place(g_widget);
+
+    refresh_everything();
+    check_day_change(NULL);
+    g_timeout_add_seconds(30, check_day_change, NULL);
+
+    g_message("藏汉双历已启动（%s%s）",
+              g_indicator ? "托盘图标 + 桌面挂件" : "桌面挂件",
+              g_want_mainwin ? " + 主界面" : "");
+}
+
+static void on_activate(GApplication *app, gpointer data) {
+    (void)data;
+    /* 首次 activate 是启动流程自带的，是否开主界面取决于 --show；
+     * 之后再次进来（用户又点了一次图标）就是"唤醒"，直接开主界面。 */
+    if (g_first_activate) {
+        g_first_activate = FALSE;
+        if (g_want_mainwin) open_mainwin();
+        return;
+    }
+    open_mainwin();
+}
+
+static void on_shutdown(GApplication *app, gpointer data) {
+    (void)data;
+    if (g_mainwin) { mainwin_destroy(g_mainwin); g_mainwin = NULL; }
+    if (g_widget) { gtk_widget_destroy(g_widget); g_widget = NULL; }
+    if (g_engine) { engine_free(g_engine); g_engine = NULL; }
+    /* 与 on_startup 里的 hold 配对。少了这一步，退出时仍能走完（进程结束会
+     * 回收），但 release 是 GApplication 的契约，留着以免将来加入"热重启"
+     * 之类的逻辑时状态错乱。 */
+    g_application_release(app);
+}
+
+/* 解析 --show / --hidden，返回 0 表示继续，1 表示已处理（如 --help）。
+ *
+ * 注意：GtkApplication 会把 argv 交给 GOption 解析，遇到它不认识的选项
+ * 直接报 "Unknown option" 并退出。所以这里解析完必须把自定义参数从
+ * argv 里摘掉，不能原样传下去。 */
+static int parse_args(int *argc, char *argv[]) {
+    int out = 1;   /* argv[0] 永远保留 */
+    for (int i = 1; i < *argc; i++) {
+        if (strcmp(argv[i], "--show") == 0 || strcmp(argv[i], "-s") == 0) {
+            g_want_mainwin = TRUE;
+            continue;                        /* 摘掉 */
+        }
+        if (strcmp(argv[i], "--hidden") == 0) {
+            g_want_mainwin = FALSE;
+            continue;                        /* 摘掉 */
+        }
+        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            printf("藏汉双历 —— 农历藏历与节日提醒\n\n"
+                   "用法: %s [选项]\n"
+                   "  --show, -s   启动后直接打开主界面\n"
+                   "  --hidden     仅在托盘/挂件驻留（默认）\n"
+                   "  --help, -h   显示本帮助\n\n"
+                   "程序常驻后台，点托盘图标或双击挂件可打开主界面。\n",
+                   argv[0]);
+            return 1;
+        }
+        argv[out++] = argv[i];   /* 其余原样保留（可能是 GTK 自己的选项） */
+    }
+    argv[out] = NULL;
+    *argc = out;
+    return 0;
+}
+
+int main(int argc, char *argv[]) {
+    if (parse_args(&argc, argv)) return 0;
+
+    quiet_noisy_libraries();
+
+    /* G_APPLICATION_DEFAULT_FLAGS：非唯一实例时 g_application_run 会把启动
+     * 请求转给已运行的实例（触发它的 activate），然后自行退出。
+     *
+     * 这里刻意不预先 register / 不做 is_remote 探测：一旦提前注册，
+     * run() 就会跳过 startup，引擎与窗口都不会初始化。启动横幅由
+     * on_startup 打印，天然只在主实例里出现一次，正好可以区分两种情况。 */
+    GtkApplication *app = gtk_application_new(APP_ID, G_APPLICATION_DEFAULT_FLAGS);
+    g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);
+    g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
+    g_signal_connect(app, "shutdown", G_CALLBACK(on_shutdown), NULL);
+
+    int status = g_application_run(G_APPLICATION(app), argc, argv);
+
+    g_object_unref(app);
+    return status;
+}

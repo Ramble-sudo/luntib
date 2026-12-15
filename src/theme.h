@@ -1,0 +1,34 @@
+/* theme.h —— 配色主题
+ *
+ * 沿用旧 Web 版的四套纸张基调（淡黄 / 淡绿 / 淡青 / 淡紫）。
+ * 强调色（红=农历、蓝=藏历、金=节日、绿=节气）是语义色，
+ * 各主题保持一致，只换纸张与线条，避免换了配色就认不出历法。
+ */
+#ifndef THEME_H
+#define THEME_H
+
+#include <gtk/gtk.h>
+
+typedef struct {
+    const char *id;      /* 持久化用的键 */
+    const char *name;    /* 下拉框显示名 */
+    const char *paper;   /* 窗口底色 */
+    const char *paper2;  /* 顶栏 */
+    const char *card;    /* 格子 / 卡片 */
+    const char *card2;   /* 格子悬停 */
+    const char *line;    /* 边框 */
+    const char *ink;     /* 主文字 */
+    const char *ink2;    /* 次要文字 */
+    const char *ink3;    /* 弱化文字 */
+} Theme;
+
+/* 主题表（最后一项 name 为 NULL，用作哨兵） */
+const Theme *theme_all(void);
+const Theme *theme_by_id(const char *id);
+const Theme *theme_default(void);
+int theme_count(void);
+
+/* 生成该主题的 CSS（含半透明格子，便于背景纹样透出） */
+char *theme_make_css(const Theme *t);
+
+#endif

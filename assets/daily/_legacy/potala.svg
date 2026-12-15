@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900">
+  <defs>
+    <style>
+      .ln{fill:none;stroke:#b8892c;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.60}
+      .lnblue{fill:none;stroke:#3f6d94;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.42}
+      .gold{fill:#e7d5ae;opacity:.38}
+      .blue{fill:#dbe6ef;opacity:.30}
+      .dot{fill:#b8892c;opacity:.45}
+      .soft{fill:none;stroke:#c8a86a;stroke-width:1.2;opacity:.20}
+    </style>
+  </defs>
+  <rect width="1200" height="900" fill="none"/>
+  <path class="soft" d="M160,238 q26,-18 52,0 q26,-18 52,0 M936,238 q26,-18 52,0 q26,-18 52,0"/>
+  <path class="soft" d="M120,760 H1080"/>
+  <g transform="translate(600,470) scale(2.15)">
+    <path class="gold" d="M-190,92 V10 H-140 V-20 H-90 V-60 H-40 V-110 H40 V-60 H90 V-20 H140 V10 H190 V92 Z"/>
+    <path class="ln" d="M-190,92 V10 H-140 V-20 H-90 V-60 H-40 V-110 H40 V-60 H90 V-20 H140 V10 H190 V92 Z"/>
+    <path class="ln" d="M-190,14 H190 M-190,54 H190"/>
+    <path class="blue" d="M-48,-114 Q0,-140 48,-114 L40,-106 H-40 Z"/>
+    <path class="lnblue" d="M-48,-114 Q0,-140 48,-114 L40,-106 H-40 Z"/>
+    <path class="ln" d="M-96,-64 H-44 M44,-64 H96 M-146,-24 H-94 M94,-24 H146"/>
+    <g class="lnblue">
+      <rect x="-32" y="-96" width="9" height="14" rx="1"/><rect x="-10" y="-96" width="9" height="14" rx="1"/><rect x="12" y="-96" width="9" height="14" rx="1"/>
+      <rect x="-74" y="-50" width="9" height="14" rx="1"/><rect x="-50" y="-50" width="9" height="14" rx="1"/><rect x="50" y="-50" width="9" height="14" rx="1"/><rect x="74" y="-50" width="9" height="14" rx="1"/>
+      <rect x="-124" y="-10" width="9" height="14" rx="1"/><rect x="-98" y="-10" width="9" height="14" rx="1"/><rect x="98" y="-10" width="9" height="14" rx="1"/><rect x="124" y="-10" width="9" height="14" rx="1"/>
+      <rect x="-160" y="26" width="10" height="16" rx="1"/><rect x="-130" y="26" width="10" height="16" rx="1"/><rect x="-100" y="26" width="10" height="16" rx="1"/><rect x="-70" y="26" width="10" height="16" rx="1"/><rect x="70" y="26" width="10" height="16" rx="1"/><rect x="100" y="26" width="10" height="16" rx="1"/><rect x="130" y="26" width="10" height="16" rx="1"/><rect x="160" y="26" width="10" height="16" rx="1"/>
+    </g>
+    <circle class="dot" cx="0" cy="-128" r="4"/>
+  </g>
+</svg>

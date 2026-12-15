@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# build.sh —— 藏汉双历（农历 + 藏历 + 节日提醒）构建脚本
+#
+# 依赖（Arch / Manjaro）：
+#   sudo pacman -S base-devel gtk3 libayatana-appindicator duktape
+# 依赖（Debian / Ubuntu）：
+#   sudo apt install build-essential libgtk-3-dev libayatana-appindicator3-dev duktape-dev
+#
+# 用法：
+#   ./build.sh           编译主程序 luntib
+#   ./build.sh run       编译并直接打开主界面
+#   ./build.sh render    离屏渲染四个界面成 PNG（无头环境可用）
+#   ./build.sh test      跑全部测试
+#   ./build.sh install   安装到 ~/.local（图标 + 桌面项 + 可执行文件）
+#   ./build.sh clean     清理产物
+set -euo pipefail
+cd "$(dirname "$0")"
+
+CC=${CC:-gcc}
+OPT=${OPT:--O2}
+CFLAGS="-std=gnu11 $OPT -Wall -Wextra -Wno-unused-parameter -Isrc"
+PKGS="gtk+-3.0 ayatana-appindicator3-0.1"
+PKGS_UI="gtk+-3.0"
+LIBS="-lduktape -lm"
+
+# 全部源码（不含测试）
+SRCS_CORE="src/engine.c src/cache.c src/json.c"
+SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c"
+SRCS_MAIN="$SRCS_CORE $SRCS_UI src/tray.c"
+
+pkg_flags() { pkg-config --cflags --libs "$@" 2>/dev/null || return 1; }
+
+check_deps() {
+    for p in $PKGS; do
+        pkg-config --exists "$p" || {
+            echo "缺少 pkg-config 依赖: $p" >&2
+            echo "Debian/Ubuntu: sudo apt install libgtk-3-dev libayatana-appindicator3-dev duktape-dev" >&2
+            echo "Arch/Manjaro : sudo pacman -S gtk3 libayatana-appindicator duktape" >&2
+            exit 1
+        }
+    done
+    [ -f src/embedded_js.h ] || {
+        echo "缺少 src/embedded_js.h，正在用原项目 JS 重新生成……" >&2
+        ./tools/embed_js.py || {
+            echo "生成失败：请确认 ../lunar-tibetan-cal 目录存在" >&2
+            exit 1
+        }
+    }
+}
+
+# 编译主程序
+do_build() {
+    check_deps
+    echo "编译 luntib ……"
+    $CC $CFLAGS $SRCS_MAIN $(pkg_flags $PKGS) $LIBS -o luntib
+    echo "完成：$(ls -lh luntib | awk '{print $5}')  $PWD/luntib"
+}
+
+# 编译单个测试
+# $1 = 输出名  $2 = 测试源码  $3... = 额外依赖源码
+build_test() {
+    local out="$1"; shift
+    local src="$1"; shift
+    $CC $CFLAGS "$src" "$@" $(pkg_flags $PKGS_UI) $LIBS -o "build/$out"
+}
+
+case "${1:-build}" in
+clean)
+    rm -f luntib render_test
+    rm -rf build
+    echo "已清理"
+    ;;
+build)
+    do_build
+    ;;
+run)
+    do_build
+    echo "启动……"
+    exec ./luntib --show
+    ;;
+render)
+    # 离屏渲染（无需可见桌面，用于检查 UI 布局）
+    check_deps
+    mkdir -p build /tmp/lunar-render
+    echo "编译渲染工具 ……"
+    $CC $CFLAGS $SRCS_CORE $SRCS_UI src/render_test.c \
+        $(pkg_flags $PKGS_UI) $LIBS -o render_test
+    rm -rf /tmp/lunar-render/cfg
+    ./render_test /tmp/lunar-render/cfg /tmp/lunar-render/out
+    echo "输出目录：/tmp/lunar-render"
+    ;;
+test)
+    check_deps
+    mkdir -p build
+
+    echo ""
+    echo "===== 1. JSON 解析与转义 ====="
+    build_test test_json src/test_json.c src/json.c
+    ./build/test_json
+
+    echo ""
+    echo "===== 2. 历法引擎 ====="
+    build_test test_engine src/test_engine.c $SRCS_CORE
+    ./build/test_engine
+
+    echo ""
+    echo "===== 3. 完整界面接口 ====="
+    build_test test_engine_ui src/test_engine_ui.c $SRCS_CORE
+    ./build/test_engine_ui
+
+    echo ""
+    echo "===== 4. 挂件行为 ====="
+    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c
+    ./build/test_widget
+
+    echo ""
+    echo "===== 5. 节日管理流程 ====="
+    build_test test_festdlg src/test_festdlg.c $SRCS_CORE $SRCS_UI
+    ./build/test_festdlg
+
+    echo ""
+    echo "全部测试完成。"
+    ;;
+install)
+    [ -x luntib ] || { echo "请先运行 ./build.sh" >&2; exit 1; }
+    PREFIX="${PREFIX:-$HOME/.local}"
+    # 清掉改名前装的那套（lunar-tray）。不删的话，应用菜单里会出现两个
+    # 「藏汉双历」，其中旧的那个指向已不存在的二进制，点了没反应。
+    # 只清理确认属于旧版的路径，其余一概不碰。
+    rm -f "$PREFIX/bin/tray" \
+          "$PREFIX/share/applications/lunar-tray.desktop" \
+          "$PREFIX/share/icons/hicolor/22x22/apps/lunar-tray.png" \
+          "$PREFIX/share/icons/hicolor/32x32/apps/lunar-tray.png" \
+          "$PREFIX/share/icons/hicolor/48x48/apps/lunar-tray.png" 2>/dev/null || true
+    rm -rf "$PREFIX/share/lunar-tray" 2>/dev/null || true
+    install -d "$PREFIX/bin" "$PREFIX/share/luntib/icons" \
+               "$PREFIX/share/applications" \
+               "$PREFIX/share/icons/hicolor/22x22/apps" \
+               "$PREFIX/share/icons/hicolor/32x32/apps" \
+               "$PREFIX/share/icons/hicolor/48x48/apps"
+    install -m755 luntib "$PREFIX/bin/luntib"
+    cp -r assets/icons/. "$PREFIX/share/luntib/icons/"
+    # 每日轮换背景纹样（24 张 SVG，约 9MB）：安装后主界面才有花纹底
+    if [ -d assets/daily ]; then
+        install -d "$PREFIX/share/luntib/daily"
+        cp -r assets/daily/group* "$PREFIX/share/luntib/daily/" 2>/dev/null || true
+    fi
+    install -m644 assets/icon22.png "$PREFIX/share/icons/hicolor/22x22/apps/luntib.png"
+    install -m644 assets/icon32.png "$PREFIX/share/icons/hicolor/32x32/apps/luntib.png"
+    install -m644 assets/icon.png   "$PREFIX/share/icons/hicolor/48x48/apps/luntib.png"
+    install -m644 pack/luntib.desktop "$PREFIX/share/applications/luntib.desktop"
+    sed -i "s|@BIN@|$PREFIX/bin/luntib|g" "$PREFIX/share/applications/luntib.desktop"
+    command -v update-desktop-database >/dev/null && \
+        update-desktop-database "$PREFIX/share/applications" 2>/dev/null || true
+    command -v gtk-update-icon-cache >/dev/null && \
+        gtk-update-icon-cache -f -t "$PREFIX/share/icons/hicolor" 2>/dev/null || true
+    echo "已安装到 $PREFIX"
+    echo "  可执行：$PREFIX/bin/luntib"
+    echo "  桌面项：$PREFIX/share/applications/luntib.desktop"
+    echo "  开机自启可从挂件右键菜单勾选。"
+    ;;
+*)
+    echo "用法: $0 [build|run|render|test|install|clean]" >&2
+    exit 2
+    ;;
+esac

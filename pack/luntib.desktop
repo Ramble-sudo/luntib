@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=藏汉双历
+Name[zh_CN]=藏汉双历
+GenericName=Lunar & Tibetan Calendar
+Comment=农历、藏历与节日提醒（可查月历、管理节日）
+Comment[zh_CN]=农历、藏历与节日提醒（可查月历、管理节日）
+Exec=@BIN@ --show
+Icon=luntib
+Terminal=false
+Categories=Utility;Calendar;
+Keywords=calendar;lunar;tibetan;藏历;农历;节日;月历;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true

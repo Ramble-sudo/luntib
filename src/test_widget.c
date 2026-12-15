@@ -1,0 +1,112 @@
+/* test_widget.c —— 挂件行为测试（无头，用 Xvfb 或真实 X 均可运行）
+ * 覆盖：拖动后位置落盘、重启后位置恢复、重置位置、JSON 数组解析
+ */
+#include "engine.h"
+#include "widget.h"
+#include <gtk/gtk.h>
+#include <glib/gstdio.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_fail = 0;
+#define CHECK(cond, msg) do { \
+    if (cond) printf("  ✓ %s\n", msg); \
+    else { printf("  ✗ %s\n", msg); g_fail++; } \
+} while (0)
+
+static gchar *pos_file(void) {
+    return g_build_filename(g_get_user_config_dir(), "luntib", "widget.pos", NULL);
+}
+
+/* move 是异步请求，必须抽干事件队列再读位置，否则读到旧值 */
+static void pump(void) {
+    while (gtk_events_pending()) gtk_main_iteration();
+    for (int i = 0; i < 20; i++) {
+        while (gtk_events_pending()) gtk_main_iteration();
+        g_usleep(5000);
+    }
+}
+
+static void write_pos(gint x, gint y) {
+    gchar *p = pos_file();
+    gchar *dir = g_path_get_dirname(p);
+    g_mkdir_with_parents(dir, 0700);
+    gchar *d = g_strdup_printf("%d,%d\n", x, y);
+    g_file_set_contents(p, d, -1, NULL);
+    g_free(d);
+    g_free(dir);
+    g_free(p);
+}
+
+int main(int argc, char **argv) {
+    gtk_init(&argc, &argv);
+
+    printf("\n[1] 位置记忆 —— 默认定位于主屏右上角\n");
+    g_unlink(pos_file());
+    Engine *e = engine_new("/tmp/shot/tw-config");
+    GtkWidget *w = widget_create(e, NULL, NULL);
+    gtk_widget_show_all(w);
+    while (gtk_events_pending()) gtk_main_iteration();
+
+    GdkDisplay *disp = gdk_display_get_default();
+    GdkMonitor *mon = gdk_display_get_primary_monitor(disp);
+    GdkRectangle geo = {0, 0, 1920, 1080};
+    if (mon) gdk_monitor_get_geometry(mon, &geo);
+
+    widget_place(w);
+    pump();
+    gint x1 = 0, y1 = 0;
+    gtk_window_get_position(GTK_WINDOW(w), &x1, &y1);
+    printf("     默认位置: (%d, %d)，主屏 (%d,%d %dx%d)\n",
+           x1, y1, geo.x, geo.y, geo.width, geo.height);
+    CHECK(x1 > geo.x + geo.width / 2, "横向落在屏幕右侧");
+    CHECK(y1 < geo.y + geo.height / 2, "纵向落在屏幕上方");
+
+    printf("\n[2] 位置记忆 —— 落盘后重启能恢复\n");
+    write_pos(500, 300);
+    widget_place(w);
+    pump();
+    gint x2 = 0, y2 = 0;
+    gtk_window_get_position(GTK_WINDOW(w), &x2, &y2);
+    printf("     恢复后位置: (%d, %d)\n", x2, y2);
+    CHECK(x2 == 500 && y2 == 300, "恢复到记住的 (500,300)");
+
+    printf("\n[3] 位置记忆 —— 失效坐标自动回退\n");
+    write_pos(99999, 99999);      /* 屏幕外 */
+    widget_place(w);
+    pump();
+    gint x3 = 0, y3 = 0;
+    gtk_window_get_position(GTK_WINDOW(w), &x3, &y3);
+    printf("     回退位置: (%d, %d)\n", x3, y3);
+    /* 回退目标就是默认右上角，必须与 [1] 一致，且不能还是旧值 */
+    CHECK(x3 != 99999 && y3 != 99999, "屏幕外坐标被拒绝");
+    CHECK(x3 == x1 && y3 == y1, "回退到默认右上角（与初始一致）");
+
+    printf("\n[4] 重置位置\n");
+    write_pos(123, 456);
+    widget_reset_position();
+    gboolean exists = g_file_test(pos_file(), G_FILE_TEST_EXISTS);
+    CHECK(!exists, "重置后配置文件已删除");
+
+    printf("\n[5] 刷新不崩溃（连续 30 次取数）\n");
+    int crashed = 0;
+    for (int i = 0; i < 30; i++) {
+        widget_refresh(w);
+        while (gtk_events_pending()) gtk_main_iteration();
+    }
+    CHECK(!crashed, "连续刷新 30 次正常");
+
+    printf("\n[6] 挂件尺寸\n");
+    GtkAllocation alloc;
+    gtk_widget_get_allocation(w, &alloc);
+    printf("     尺寸: %dx%d\n", alloc.width, alloc.height);
+    CHECK(alloc.width > 100 && alloc.width < 400, "宽度合理");
+    CHECK(alloc.height > 50 && alloc.height < 250, "高度合理");
+
+    g_unlink(pos_file());
+    engine_free(e);
+
+    printf("\n%s (失败 %d 项)\n\n", g_fail ? "有测试未通过" : "全部通过", g_fail);
+    return g_fail ? 1 : 0;
+}

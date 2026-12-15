@@ -1,0 +1,20 @@
+# 编译产物
+/luntib
+/render_test
+
+# 构建中间目录（含 AppImage runtime 缓存，约 1MB，可重新下载）
+/build/
+
+# 分发包：体积大（28MB / 31MB），走 GitHub Releases 发布，不入库
+/dist/
+*.AppImage
+*.run
+*.squashfs
+
+# 编辑器 / 系统杂物
+*.o
+*.swp
+*~
+.DS_Store
+.vscode/
+.idea/
