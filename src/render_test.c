@@ -153,6 +153,41 @@ int main(int argc, char **argv) {
         dump_widget(mainwin_widget(mw), path, 1);
     }
 
+    /* ---- 8) 周视图 / 日视图：确认新视图能渲染 ---- */
+    {
+        MainWinView v;
+        mainwin_get_view(mw, &v);
+        v.show_bg = 1;
+        mainwin_set_view(mw, &v);
+        mainwin_set_mode(mw, MAINVIEW_WEEK);
+        pump(6);
+        gtk_widget_queue_resize(mainwin_widget(mw));
+        pump(6);
+        snprintf(path, sizeof(path), "%s-week.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+
+        mainwin_set_mode(mw, MAINVIEW_DAY);
+        pump(6);
+        gtk_widget_queue_resize(mainwin_widget(mw));
+        pump(6);
+        snprintf(path, sizeof(path), "%s-day.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+
+        mainwin_set_mode(mw, MAINVIEW_MONTH);
+        pump(3);
+    }
+
+    /* ---- 9) 折叠详情栏 ---- */
+    {
+        mainwin_set_detail_visible(mw, FALSE);
+        pump(4);
+        gtk_widget_queue_resize(mainwin_widget(mw));
+        pump(6);
+        snprintf(path, sizeof(path), "%s-no-detail.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+        mainwin_set_detail_visible(mw, TRUE);
+    }
+
     mainwin_destroy(mw);
     gtk_widget_destroy(wg);
     engine_free(e);

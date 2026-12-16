@@ -8,6 +8,7 @@
  *   右键      菜单（详情 / 重置位置 / 开机自启 / 退出）
  */
 #include "widget.h"
+#include "quotes.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,9 @@ struct WidgetCtx {
     GtkWidget *lab_tibetan;
     GtkWidget *lab_fest;
     GtkWidget *sep;
+    GtkWidget *lab_quote;     /* 每日/每小时随机提示语 */
+    GtkWidget *quote_sep;
+    Quotes *quotes;           /* 提示语系统 */
     WidgetOpenPanelFn open_panel;
     gpointer open_panel_data;
     gint press_root_x;
@@ -30,6 +34,8 @@ struct WidgetCtx {
     gint press_win_y;
     gboolean dragging;
     gboolean moved;
+    gboolean keep_above;      /* 始终置顶状态（GTK3 无 getter，自己记） */
+    gboolean sticky;          /* 所有工作区显示状态 */
 };
 
 /* ---------- 配置读写（位置记忆） ---------- */
@@ -237,6 +243,22 @@ void widget_refresh(GtkWidget *win) {
         gtk_widget_hide(ctx->lab_fest);
     }
     free(json);
+
+    /* 提示语：同一时段内 quotes_pick 稳定，刷新不会乱跳 */
+    if (ctx->quotes && ctx->lab_quote) {
+        char *q = quotes_pick(ctx->quotes);
+        if (q && q[0]) {
+            gchar *line = g_strdup_printf("“%s”", q);
+            gtk_label_set_text(GTK_LABEL(ctx->lab_quote), line);
+            g_free(line);
+            gtk_widget_show(ctx->quote_sep);
+            gtk_widget_show(ctx->lab_quote);
+        } else {
+            gtk_widget_hide(ctx->quote_sep);
+            gtk_widget_hide(ctx->lab_quote);
+        }
+        free(q);
+    }
 }
 
 /* ---------- 开机自启 ---------- */
@@ -323,6 +345,66 @@ static void on_menu_quit(GtkMenuItem *i, gpointer data) {
     gtk_main_quit();
 }
 
+/* 隐藏挂件：托盘菜单的「显示桌面挂件」可恢复（见 tray.c） */
+static void on_menu_hide(GtkMenuItem *i, gpointer data) {
+    (void)i;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (ctx->window) gtk_widget_hide(ctx->window);
+}
+
+/* 置顶开关（永远显示在其它窗口之上） */
+static void on_menu_keep_above(GtkCheckMenuItem *i, gpointer data) {
+    (void)i;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    ctx->keep_above = gtk_check_menu_item_get_active(i);
+    if (ctx->window)
+        gtk_window_set_keep_above(GTK_WINDOW(ctx->window), ctx->keep_above);
+}
+
+/* 所有工作区显示（sticky） */
+static void on_menu_sticky(GtkCheckMenuItem *i, gpointer data) {
+    (void)i;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    ctx->sticky = gtk_check_menu_item_get_active(i);
+    if (!ctx->window) return;
+    if (ctx->sticky) gtk_window_stick(GTK_WINDOW(ctx->window));
+    else gtk_window_unstick(GTK_WINDOW(ctx->window));
+}
+
+/* 提示语频率切换 */
+static void on_menu_quote_freq(GtkCheckMenuItem *i, gpointer data) {
+    (void)i;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx->quotes) return;
+    QuotesFreq f = gtk_check_menu_item_get_active(i) ? QUOTES_DAILY : QUOTES_HOURLY;
+    quotes_set_freq(ctx->quotes, f);
+    widget_refresh(ctx->window);
+}
+
+/* 换一条提示语：重新以"下一时段"种子挑，立即可见 */
+static void on_menu_quote_next(GtkMenuItem *i, gpointer data) {
+    (void)i;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx->quotes || !ctx->lab_quote) return;
+    char *q = quotes_pick(ctx->quotes);
+    if (q && q[0]) {
+        gchar *line = g_strdup_printf("“%s”", q);
+        gtk_label_set_text(GTK_LABEL(ctx->lab_quote), line);
+        g_free(line);
+    }
+    free(q);
+}
+
+/* 打开提示语配置文件（用默认文本编辑器） */
+static void on_menu_quote_edit(GtkMenuItem *i, gpointer data) {
+    (void)i; (void)data;
+    char *path = quotes_default_path();
+    gchar *cmd = g_strdup_printf("xdg-open \"%s\"", path);
+    g_spawn_command_line_async(cmd, NULL);
+    g_free(cmd);
+    g_free(path);
+}
+
 static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     GtkWidget *menu = gtk_menu_new();
 
@@ -339,9 +421,49 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_reset), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
+    /* -- 窗口行为 -- */
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
-    it = gtk_menu_item_new_with_label("退出");
+    GtkWidget *ck2 = gtk_check_menu_item_new_with_label("始终置顶");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ck2), ctx->keep_above);
+    g_signal_connect(ck2, "activate", G_CALLBACK(on_menu_keep_above), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), ck2);
+
+    GtkWidget *ck3 = gtk_check_menu_item_new_with_label("所有工作区显示");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ck3), ctx->sticky);
+    g_signal_connect(ck3, "activate", G_CALLBACK(on_menu_sticky), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), ck3);
+
+    it = gtk_menu_item_new_with_label("隐藏挂件（托盘可恢复）");
+    g_signal_connect(it, "activate", G_CALLBACK(on_menu_hide), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+
+    /* -- 提示语 -- */
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+    GtkWidget *qsub = gtk_menu_item_new_with_label("提示语");
+    GtkWidget *qmenu = gtk_menu_new();
+    gtk_menu_item_set_submenu(GTK_MENU_ITEM(qsub), qmenu);
+
+    GtkWidget *qd = gtk_check_menu_item_new_with_label("每日更新（否则每小时）");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(qd),
+        ctx->quotes && quotes_get_freq(ctx->quotes) == QUOTES_DAILY);
+    g_signal_connect(qd, "activate", G_CALLBACK(on_menu_quote_freq), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), qd);
+
+    GtkWidget *qn = gtk_menu_item_new_with_label("换一条");
+    g_signal_connect(qn, "activate", G_CALLBACK(on_menu_quote_next), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), qn);
+
+    GtkWidget *qe = gtk_menu_item_new_with_label("编辑语料（quotes.json）");
+    g_signal_connect(qe, "activate", G_CALLBACK(on_menu_quote_edit), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), qe);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), qsub);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+    it = gtk_menu_item_new_with_label("关闭（退出程序）");
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_quit), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
@@ -404,6 +526,13 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer data) {
 
 /* ---------- 创建 ---------- */
 
+/* 窗口销毁时释放提示语上下文（ctx 本身由 g_object_set_data_full 的 g_free 释放） */
+static void on_widget_destroy(GtkWidget *w, gpointer data) {
+    (void)w;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (ctx && ctx->quotes) { quotes_free(ctx->quotes); ctx->quotes = NULL; }
+}
+
 GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer userdata) {
     /* 启动即清一次改名前遗留的自启动项。不能只挂在 autostart_enabled() 里 ——
      * 那个函数只在右键菜单展开时才跑，用户不点菜单就永远清不到。 */
@@ -423,6 +552,9 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     ctx->window = win;
     ctx->open_panel = open_panel;
     ctx->open_panel_data = userdata;
+    ctx->keep_above = TRUE;   /* 创建时已 set_keep_above(TRUE) */
+    ctx->sticky = FALSE;
+    ctx->quotes = quotes_new(quotes_default_path());
     g_object_set_data_full(G_OBJECT(win), "ctx", ctx, g_free);
 
     /* 透明背景 + 圆角（仅在有合成器时启用，否则退回不透明） */
@@ -478,6 +610,18 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_fest), 22);
     gtk_box_pack_start(GTK_BOX(box), ctx->lab_fest, FALSE, FALSE, 0);
 
+    /* 提示语：分隔线 + 一行小字 */
+    ctx->quote_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_set_name(ctx->quote_sep, "wsep");
+    gtk_box_pack_start(GTK_BOX(box), ctx->quote_sep, FALSE, FALSE, 2);
+
+    ctx->lab_quote = gtk_label_new("");
+    gtk_widget_set_name(ctx->lab_quote, "wquote");
+    gtk_label_set_xalign(GTK_LABEL(ctx->lab_quote), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_quote), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_quote), 26);
+    gtk_box_pack_start(GTK_BOX(box), ctx->lab_quote, FALSE, FALSE, 0);
+
     const char *bg = composited ? "rgba(251,248,242,0.94)" : "#fbf8f2";
     gchar *css_text = g_strdup_printf(
         "#widget { background: %s; border: 1px solid rgba(214,200,176,0.9);"
@@ -491,7 +635,9 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
         "#wtibetan { color: #2f5d84; font-size: 12px; }\n"
         "#wsep { background: rgba(160,148,128,0.35); min-height: 1px; }\n"
         "#wfest { color: #9a6b12; font-size: 11px; padding-top: 1px; }\n"
-        "#wfestnear { color: #a89070; font-size: 11px; padding-top: 1px; }\n",
+        "#wfestnear { color: #a89070; font-size: 11px; padding-top: 1px; }\n"
+        "#wquote { color: #8a7f6f; font-size: 10.5px; font-style: italic;"
+        "  padding-top: 2px; }\n",
         bg);
     GtkCssProvider *css = gtk_css_provider_new();
     gtk_css_provider_load_from_data(css, css_text, -1, NULL);
@@ -505,6 +651,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     g_signal_connect(win, "button-press-event", G_CALLBACK(on_button_press), NULL);
     g_signal_connect(win, "button-release-event", G_CALLBACK(on_release), NULL);
     g_signal_connect(win, "motion-notify-event", G_CALLBACK(on_motion), NULL);
+    g_signal_connect(win, "destroy", G_CALLBACK(on_widget_destroy), ctx);
 
     widget_refresh(win);
     return win;

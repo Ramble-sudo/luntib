@@ -53,4 +53,18 @@ void mainwin_get_view(MainWin *mw, MainWinView *out);
 /* 应用显示设置并立即重绘（不重新取数，只重建格子与背景）。 */
 void mainwin_set_view(MainWin *mw, const MainWinView *v);
 
+/* 视图模式：月 / 周 / 日。切换只改主体区域，顶栏导航沿用。 */
+typedef enum { MAINVIEW_MONTH = 0, MAINVIEW_WEEK = 1, MAINVIEW_DAY = 2 } MainViewMode;
+
+/* 切换主视图模式（月/周/日）。 */
+void mainwin_set_mode(MainWin *mw, MainViewMode mode);
+MainViewMode mainwin_get_mode(MainWin *mw);
+
+/* 显示/隐藏右侧详情栏。折叠后月历铺满窗口。 */
+void mainwin_set_detail_visible(MainWin *mw, gboolean visible);
+gboolean mainwin_get_detail_visible(MainWin *mw);
+
+/* 打开"关于"对话框。 */
+void mainwin_open_about(MainWin *mw);
+
 #endif /* LTC_MAINWIN_H */

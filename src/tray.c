@@ -19,8 +19,10 @@
 #include "engine.h"
 #include "mainwin.h"
 #include "widget.h"
+#include "json.h"
 #include <gtk/gtk.h>
 #include <libayatana-appindicator/app-indicator.h>
+#include <libnotify/notify.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,8 +41,21 @@ static AppIndicator *g_indicator = NULL;
 static MainWin *g_mainwin = NULL;
 static GtkWidget *g_widget = NULL;
 static char g_last_day[32] = "";
+static int  g_last_hour = -1;   /* 提示语按小时更新用 */
 static gboolean g_want_mainwin = FALSE;   /* 本次启动是否要立刻开主界面 */
 static gboolean g_first_activate = TRUE;  /* 是否还没处理过首次 activate */
+
+/* 提醒状态：每个节日当天记录"首次提醒时间"与"上次提醒时间"，跨天清零。
+ * 用固定上限数组即可（节日数量有限），避免引入哈希表复杂度。 */
+#define REMMEM_MAX 128
+typedef struct {
+    char id[64];
+    char day[32];
+    int first_min;     /* 当天首次提醒的分钟数（0-1439），-1 表示未提醒 */
+    int last_min;      /* 上次提醒的分钟数 */
+} RemState;
+static RemState g_rem[REMMEM_MAX];
+static int g_rem_n = 0;
 
 /* ---------- 配置目录 ---------- */
 
@@ -142,7 +157,13 @@ static gboolean check_day_change(gpointer data) {
              tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     if (strcmp(today, g_last_day) != 0) {
         snprintf(g_last_day, sizeof(g_last_day), "%s", today);
+        g_last_hour = tm.tm_hour;
         refresh_everything();
+    } else if (tm.tm_hour != g_last_hour) {
+        /* 跨小时：提示语按小时更新时需要在整点换一条。
+         * 只刷新挂件文字，不动主界面的月份数据。 */
+        g_last_hour = tm.tm_hour;
+        if (g_widget) widget_refresh(g_widget);
     }
     return G_SOURCE_CONTINUE;
 }
@@ -327,6 +348,108 @@ static void quiet_noisy_libraries(void) {
     g_log_set_writer_func(log_writer, NULL, NULL);
 }
 
+/* ---------- 节日提醒 ---------- */
+
+static RemState *rem_find(const char *id, const char *today) {
+    for (int i = 0; i < g_rem_n; i++) {
+        if (strcmp(g_rem[i].id, id) == 0) {
+            /* 跨天则状态作废，重新开始 */
+            if (strcmp(g_rem[i].day, today) != 0) {
+                snprintf(g_rem[i].day, sizeof(g_rem[i].day), "%s", today);
+                g_rem[i].first_min = -1;
+                g_rem[i].last_min = -1;
+            }
+            return &g_rem[i];
+        }
+    }
+    if (g_rem_n >= REMMEM_MAX) return NULL;
+    RemState *r = &g_rem[g_rem_n++];
+    snprintf(r->id, sizeof(r->id), "%s", id);
+    snprintf(r->day, sizeof(r->day), "%s", today);
+    r->first_min = -1;
+    r->last_min = -1;
+    return r;
+}
+
+/* 解析 "HH:MM" 为分钟数；非法返回默认 480（08:00） */
+static int parse_hhmm(const char *s) {
+    int h = 8, m = 0;
+    if (sscanf(s ? s : "", "%d:%d", &h, &m) == 2 && h >= 0 && h <= 23 && m >= 0 && m <= 59)
+        return h * 60 + m;
+    return 480;
+}
+
+static void fire_notification(const char *title, const char *body) {
+    NotifyNotification *n = notify_notification_new(title, body, "luntib");
+    if (!n) return;
+    notify_notification_set_timeout(n, 10000);  /* 10 秒 */
+    notify_notification_set_urgency(n, NOTIFY_URGENCY_NORMAL);
+    GError *err = NULL;
+    if (!notify_notification_show(n, &err)) {
+        if (err) { g_debug("通知发送失败: %s", err->message); g_error_free(err); }
+    }
+    g_object_unref(n);
+}
+
+/* 每分钟检查一次到期的节日提醒 */
+static gboolean check_reminders(gpointer data) {
+    (void)data;
+    if (!g_engine || !notify_is_initted()) return G_SOURCE_CONTINUE;
+
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    int cur_min = tm.tm_hour * 60 + tm.tm_min;
+    char today[32];
+    snprintf(today, sizeof(today), "%04d-%02d-%02d",
+             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+
+    char *js = engine_due_reminders_json(g_engine);
+    Json *root = json_parse(js, NULL, 0);
+    free(js);
+    if (!root) return G_SOURCE_CONTINUE;
+
+    for (int i = 0; i < json_len(root); i++) {
+        const Json *it = json_at(root, i);
+        if (!it) continue;
+        const char *id = json_get_str(it, "id");
+        const char *name = json_get_str(it, "name");
+        int due = parse_hhmm(json_get_str(it, "remindTime"));
+        int repeat = json_get_bool(it, "repeat") ? 1 : 0;
+        int rmin = json_get_int(it, "repeatMin");
+        if (rmin < 1) rmin = 30;
+
+        RemState *st = rem_find(id, today);
+        if (!st) continue;
+
+        /* 未到提醒时刻 */
+        if (cur_min < due) continue;
+
+        int should_fire = 0;
+        if (st->first_min < 0) {
+            /* 首次：过了时刻就提醒一次（补发当天错过的） */
+            should_fire = 1;
+        } else if (repeat && cur_min - st->last_min >= rmin) {
+            should_fire = 1;
+        }
+        if (!should_fire) continue;
+
+        const char *custom = json_get_str(it, "remindMsg");
+        gchar *body;
+        if (custom && custom[0])
+            body = g_strdup(custom);
+        else
+            body = g_strdup_printf("今天是 %s", name);
+        fire_notification("藏汉双历 · 节日提醒", body);
+        g_free(body);
+
+        st->first_min = (st->first_min < 0) ? cur_min : st->first_min;
+        st->last_min = cur_min;
+    }
+    json_free(root);
+    return G_SOURCE_CONTINUE;
+}
+
 /* ---------- 应用生命周期 ---------- */
 
 static void on_startup(GApplication *app, gpointer data) {
@@ -384,6 +507,15 @@ static void on_startup(GApplication *app, gpointer data) {
     refresh_everything();
     check_day_change(NULL);
     g_timeout_add_seconds(30, check_day_change, NULL);
+
+    /* 节日提醒：初始化 libnotify 并每分钟检查一次到期项。
+     * 没有通知守护进程时 notify_init 仍会成功，只是 show 静默失败，不影响主程序。 */
+    if (notify_init("luntib")) {
+        check_reminders(NULL);
+        g_timeout_add_seconds(60, check_reminders, NULL);
+    } else {
+        g_debug("libnotify 初始化失败，节日桌面提醒不可用");
+    }
 
     g_message("藏汉双历已启动（%s%s）",
               g_indicator ? "托盘图标 + 桌面挂件" : "桌面挂件",

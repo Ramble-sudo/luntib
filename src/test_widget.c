@@ -3,6 +3,7 @@
  */
 #include "engine.h"
 #include "widget.h"
+#include "quotes.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <stdio.h>
@@ -103,6 +104,38 @@ int main(int argc, char **argv) {
     printf("     尺寸: %dx%d\n", alloc.width, alloc.height);
     CHECK(alloc.width > 100 && alloc.width < 400, "宽度合理");
     CHECK(alloc.height > 50 && alloc.height < 250, "高度合理");
+
+    printf("\n[7] 提示语系统\n");
+    {
+        char *qp = g_build_filename("/tmp", "luntib-test-quotes.json", NULL);
+        g_unlink(qp);
+        Quotes *q = quotes_new(qp);
+        CHECK(q != NULL, "提示语上下文创建成功");
+        CHECK(g_file_test(qp, G_FILE_TEST_EXISTS), "首次运行生成默认语料配置");
+
+        char *pick1 = quotes_pick(q);
+        char *pick2 = quotes_pick(q);
+        printf("     当前提示: %s\n", pick1);
+        CHECK(pick1 && pick1[0], "能取到一条提示语");
+        CHECK(strcmp(pick1, pick2) == 0, "同一时段内提示语稳定");
+        free(pick1); free(pick2);
+
+        CHECK(quotes_get_freq(q) == QUOTES_HOURLY, "默认频率为每小时");
+        quotes_set_freq(q, QUOTES_DAILY);
+        CHECK(quotes_get_freq(q) == QUOTES_DAILY, "切换到每日生效");
+        char *pick3 = quotes_pick(q);
+        CHECK(pick3 && pick3[0], "每日模式下仍能取到提示语");
+        free(pick3);
+
+        char *names = quotes_active_names(q);
+        printf("     启用组: %s\n", names);
+        CHECK(strstr(names, "诗词") != NULL, "启用组含「诗词」");
+        free(names);
+
+        quotes_free(q);
+        g_unlink(qp);
+        g_free(qp);
+    }
 
     g_unlink(pos_file());
     engine_free(e);

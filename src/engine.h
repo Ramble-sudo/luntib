@@ -74,4 +74,13 @@ void engine_warm_month(Engine *e, int year, int month);
 /* 分片预热：从 y/m/d 起算 span 天（只填充缓存，不返回数据）。 */
 int engine_warm_slice(Engine *e, int year, int month, int day, int span);
 
+/* 取从公历 y-m-d 起连续 span 天的摘要，JSON：{ days: [ 同 month 接口的每日结构 ] }。
+ * 每日额外带 year/month 字段，方便跨月视图判断"是否本月"。供周/日视图使用。 */
+char *engine_range_json(Engine *e, int year, int month, int day, int span);
+
+/* 取"今天到期需要提醒"的节日列表（提醒提前天数命中今天的那批），JSON 数组。
+ * 元素：{ id, name, calendar, remindTime:"HH:MM", remindMsg, repeat:0|1,
+ *         repeatMin:int, level }。托盘定时器据此决定何时弹通知。 */
+char *engine_due_reminders_json(Engine *e);
+
 #endif

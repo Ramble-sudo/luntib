@@ -62,6 +62,11 @@ char *theme_make_css(const Theme *t) {
         "  border-radius: 13px; box-shadow: none; color: %s;"
         "  padding: 4px 12px; font-size: 12px; min-height: 20px; }\n"
         "menubutton#pill > button:hover { border-color: %s; color: %s; }\n"
+        /* 右上角汉堡菜单：圆形浅底，与整体纸色协调 */
+        "menubutton#hamburger > button { background: %s; border: 1px solid %s;"
+        "  border-radius: 50%%; box-shadow: none; color: %s;"
+        "  padding: 4px; min-height: 26px; min-width: 26px; }\n"
+        "menubutton#hamburger > button:hover { background: %s; border-color: %s; }\n"
         /* 星期表头：周日在旧版里是红色，这里靠 class 区分 */
         "#weekhead { background: transparent; padding: 5px 0 2px 0; }\n"
         "#weekhead label { font-family: 'Noto Serif CJK SC', serif;"
@@ -130,6 +135,11 @@ char *theme_make_css(const Theme *t) {
         t->line,
         t->ink2,
         C_RED,
+        C_RED,
+        t->card,               /* menubutton#hamburger > button */
+        t->line,
+        t->ink2,
+        t->card2,              /* hamburger hover */
         C_RED,
         t->ink2,               /* #weekhead label */
         C_RED,                 /* .we */

@@ -340,6 +340,94 @@ char *engine_month_json(Engine *e, int year, int month) {
     return take_string(ctx);
 }
 
+/* 取从 y-m-d 起连续 span 天的摘要（周视图 / 日视图共用）。
+ * 每天结构与 month 接口一致，额外带 year/month，方便跨月判断。 */
+char *engine_range_json(Engine *e, int year, int month, int day, int span) {
+    if (!e) return strdup("{\"days\":[]}");
+    duk_context *ctx = e->ctx;
+    if (push_fn(ctx,
+        "(function(y, m, d, span){\n"
+        "  var base = new Date(y, m - 1, d);\n"
+        "  var today = new Date();\n"
+        "  var out = [];\n"
+        "  for (var i = 0; i < span; i++) {\n"
+        "    var dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);\n"
+        "    var info = Cal.info(dt);\n"
+        "    var L = info.lunar, T = info.tibetan;\n"
+        "    var fs = Festivals.festivalsOn(info).map(function(f){\n"
+        "      return { name: f.name, short: f.short, calendar: f.calendar,\n"
+        "               level: f.level, custom: !!f.custom };\n"
+        "    });\n"
+        "    out.push({\n"
+        "      d: dt.getDate(),\n"
+        "      month: dt.getMonth() + 1,\n"
+        "      year: dt.getFullYear(),\n"
+        "      weekday: dt.getDay(),\n"
+        "      key: dt.getFullYear()+'-'+(dt.getMonth()+1)+'-'+dt.getDate(),\n"
+        "      isToday: (dt.getFullYear()===today.getFullYear() &&\n"
+        "                dt.getMonth()===today.getMonth() && dt.getDate()===today.getDate()),\n"
+        "      lunarDay: L.day,\n"
+        "      lunarShort: L.short,\n"
+        "      lunarMonthLabel: L.monthLabel,\n"
+        "      lunarLeap: !!L.leap,\n"
+        "      tibetanDay: T ? T.day : 0,\n"
+        "      tibetanShort: T ? (T.dayLabel) : '',\n"
+        "      tibetanMonthTheme: T ? T.monthTheme : '',\n"
+        "      jieQi: L.jieQi || '',\n"
+        "      festivals: fs\n"
+        "    });\n"
+        "  }\n"
+        "  return JSON.stringify({ days: out });\n"
+        "})") != 0) {
+        fprintf(stderr, "[engine] range 取数失败: %s\n", duk_safe_to_string(ctx, -1));
+        duk_pop(ctx);
+        return strdup("{\"days\":[]}");
+    }
+    duk_push_int(ctx, year);
+    duk_push_int(ctx, month);
+    duk_push_int(ctx, day);
+    duk_push_int(ctx, span);
+    if (duk_pcall(ctx, 4) != 0) {
+        fprintf(stderr, "[engine] range 调用失败: %s\n", duk_safe_to_string(ctx, -1));
+        duk_pop(ctx);
+        return strdup("{\"days\":[]}");
+    }
+    return take_string(ctx);
+}
+
+/* 今天到期需要提醒的节日。用 Festivals.upcoming 找 daysLeft==0 的命中项，
+ * 把每条规则的提醒配置（时刻/语句/重复）透传出来供托盘定时器使用。 */
+char *engine_due_reminders_json(Engine *e) {
+    if (!e) return strdup("[]");
+    duk_context *ctx = e->ctx;
+    if (duk_peval_string(ctx,
+        "(function(){\n"
+        "  var now = new Date();\n"
+        "  var list = (typeof Festivals.upcoming === 'function')\n"
+        "    ? Festivals.upcoming(now, 40) : [];\n"
+        "  var out = [];\n"
+        "  list.forEach(function(h){\n"
+        "    if (h.daysLeft !== 0) return;\n"
+        "    var r = h.rule;\n"
+        "    out.push({\n"
+        "      id: r.id, name: r.name,\n"
+        "      calendar: r.calendar || 'lunar',\n"
+        "      remindTime: r.remindTime || '08:00',\n"
+        "      remindMsg: r.remindMsg || '',\n"
+        "      repeat: r.repeat ? 1 : 0,\n"
+        "      repeatMin: r.repeatMin > 0 ? r.repeatMin : 30,\n"
+        "      level: r.level || 'minor'\n"
+        "    });\n"
+        "  });\n"
+        "  return JSON.stringify(out);\n"
+        "})()") != 0) {
+        fprintf(stderr, "[engine] due reminders 取数失败: %s\n", duk_safe_to_string(ctx, -1));
+        duk_pop(ctx);
+        return strdup("[]");
+    }
+    return take_string(ctx);
+}
+
 /* 取指定公历日的完整详情（不含近期节日，保证点击即出） */
 char *engine_day_json(Engine *e, const char *date_ymd) {
     if (!e) return strdup("{}");

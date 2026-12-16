@@ -63,8 +63,16 @@ static void t_month(Engine *e) {
 }
 
 static void t_day(Engine *e) {
-    printf("\n[2] 单日详情（2026-12-15）\n");
-    char *js = engine_day_json(e, "2026-12-15");
+    /* isToday 断言必须用真实的"今天"。早期这里硬编码 2026-12-15，
+     * 写测试那天恰好是 15 号才通过，隔天就失败。改成动态取当天。 */
+    GDateTime *now = g_date_time_new_now_local();
+    char today[16];
+    g_snprintf(today, sizeof(today), "%04d-%02d-%02d",
+               g_date_time_get_year(now), g_date_time_get_month(now),
+               g_date_time_get_day_of_month(now));
+    g_date_time_unref(now);
+    printf("\n[2] 单日详情（%s = 今天）\n", today);
+    char *js = engine_day_json(e, today);
     Json *j = json_parse(js, NULL, 0);
     CHECK(j != NULL, "JSON 解析成功");
     if (!j) { free(js); return; }
@@ -324,6 +332,53 @@ static void t_perf(Engine *e) {
 }
 
 
+/* 提醒配置字段：随自定义节日存取，due 接口返回合法数据 */
+static void t_reminders(Engine *e) {
+    printf("\n[8] 节日提醒配置\n");
+
+    /* 先清掉可能残留的自定义节日 */
+    char *lst = engine_custom_list(e);
+    Json *la = json_parse(lst, NULL, 0);
+    for (int i = 0; i < json_len(la); i++) {
+        char cid[64];
+        snprintf(cid, sizeof(cid), "%s", json_get_str(json_at(la, i), "id"));
+        if (cid[0]) { char *er = engine_custom_remove(e, cid); if (er) free(er); }
+    }
+    if (la) json_free(la);
+    free(lst);
+
+    /* 加一个带完整提醒配置的节日 */
+    char *err = engine_custom_add(e,
+        "{\"calendar\":\"lunar\",\"month\":3,\"day\":8,\"name\":\"提醒测试节\","
+        "\"remindDays\":[0],\"remindTime\":\"20:30\",\"remindMsg\":\"别忘了测试\","
+        "\"repeat\":true,\"repeatMin\":15}");
+    CHECK(err == NULL, "添加带提醒配置的节日");
+    if (err) { printf("     错误: %s\n", err); free(err); return; }
+
+    /* 提醒配置要能被列表读回 */
+    lst = engine_custom_list(e);
+    CHECK(strstr(lst, "20:30") != NULL, "提醒时刻已持久化");
+    CHECK(strstr(lst, "别忘了测试") != NULL, "自定义语句已持久化");
+    CHECK(strstr(lst, "repeatMin") != NULL, "重复间隔已持久化");
+    free(lst);
+
+    /* due 接口必须是合法 JSON 数组（今天未必命中，只验证接口健康） */
+    char *due = engine_due_reminders_json(e);
+    Json *dj = json_parse(due, NULL, 0);
+    CHECK(dj != NULL, "到期提醒接口返回合法 JSON");
+    if (dj) json_free(dj);
+    free(due);
+
+    /* 清理 */
+    lst = engine_custom_list(e);
+    Json *lb = json_parse(lst, NULL, 0);
+    char cid[64] = "";
+    if (lb && json_len(lb) > 0) snprintf(cid, sizeof(cid), "%s", json_get_str(lb, "0.id"));
+    if (lb) json_free(lb);
+    if (cid[0]) { err = engine_custom_remove(e, cid); if (err) free(err); }
+    free(lst);
+}
+
 int main(void) {
     const char *cfg = "/tmp/ltt-ui-test";
     char store[256];
@@ -340,6 +395,7 @@ int main(void) {
     t_toggle(e);
     t_export_import(e);
     t_bad_import(e);
+    t_reminders(e);
     t_perf(e);
 
     engine_free(e);

@@ -2,9 +2,9 @@
 # build.sh —— 藏汉双历（农历 + 藏历 + 节日提醒）构建脚本
 #
 # 依赖（Arch / Manjaro）：
-#   sudo pacman -S base-devel gtk3 libayatana-appindicator duktape
+#   sudo pacman -S base-devel gtk3 libayatana-appindicator duktape libnotify
 # 依赖（Debian / Ubuntu）：
-#   sudo apt install build-essential libgtk-3-dev libayatana-appindicator3-dev duktape-dev
+#   sudo apt install build-essential libgtk-3-dev libayatana-appindicator3-dev duktape-dev libnotify-dev
 #
 # 用法：
 #   ./build.sh           编译主程序 luntib
@@ -19,13 +19,13 @@ cd "$(dirname "$0")"
 CC=${CC:-gcc}
 OPT=${OPT:--O2}
 CFLAGS="-std=gnu11 $OPT -Wall -Wextra -Wno-unused-parameter -Isrc"
-PKGS="gtk+-3.0 ayatana-appindicator3-0.1"
+PKGS="gtk+-3.0 ayatana-appindicator3-0.1 libnotify"
 PKGS_UI="gtk+-3.0"
 LIBS="-lduktape -lm"
 
 # 全部源码（不含测试）
 SRCS_CORE="src/engine.c src/cache.c src/json.c"
-SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c"
+SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c"
 SRCS_MAIN="$SRCS_CORE $SRCS_UI src/tray.c"
 
 pkg_flags() { pkg-config --cflags --libs "$@" 2>/dev/null || return 1; }
@@ -34,8 +34,8 @@ check_deps() {
     for p in $PKGS; do
         pkg-config --exists "$p" || {
             echo "缺少 pkg-config 依赖: $p" >&2
-            echo "Debian/Ubuntu: sudo apt install libgtk-3-dev libayatana-appindicator3-dev duktape-dev" >&2
-            echo "Arch/Manjaro : sudo pacman -S gtk3 libayatana-appindicator duktape" >&2
+            echo "Debian/Ubuntu: sudo apt install libgtk-3-dev libayatana-appindicator3-dev duktape-dev libnotify-dev" >&2
+            echo "Arch/Manjaro : sudo pacman -S gtk3 libayatana-appindicator duktape libnotify" >&2
             exit 1
         }
     done
@@ -110,7 +110,7 @@ test)
 
     echo ""
     echo "===== 4. 挂件行为 ====="
-    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c
+    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c
     ./build/test_widget
 
     echo ""

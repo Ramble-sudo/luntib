@@ -49,6 +49,10 @@ struct FestDlg {
     GtkWidget *f_day;          /* 日期下拉：1-30 */
     GtkWidget *f_leap;         /* 仅闰月 */
     GtkWidget *f_remind[REMIND_N];
+    GtkWidget *f_remind_time;  /* 提醒时刻 GtkEntry（HH:MM） */
+    GtkWidget *f_remind_msg;   /* 自定义提醒语句 GtkEntry */
+    GtkWidget *f_repeat;       /* 重复提醒开关 GtkCheckButton */
+    GtkWidget *f_repeat_min;   /* 重复间隔（GtkSpinButton，分钟） */
     GtkWidget *form_title;
     GtkWidget *save_btn;
     GtkWidget *cancel_btn;
@@ -84,6 +88,10 @@ static void form_reset(FestDlg *d) {
     for (int i = 0; i < REMIND_N; i++)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->f_remind[i]),
                                      REMIND_CHOICES[i] == 0);
+    gtk_entry_set_text(GTK_ENTRY(d->f_remind_time), "08:00");
+    gtk_entry_set_text(GTK_ENTRY(d->f_remind_msg), "");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->f_repeat), FALSE);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->f_repeat_min), 30);
     gtk_label_set_text(GTK_LABEL(d->form_title), "新增节日");
     gtk_widget_set_sensitive(d->cancel_btn, FALSE);
 }
@@ -116,6 +124,15 @@ static void form_load(FestDlg *d, const Json *rule) {
             if ((int)json_num_value(json_at(rd, k)) == REMIND_CHOICES[i]) on = 1;
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->f_remind[i]), on);
     }
+
+    const char *rt = json_get_str(rule, "remindTime");
+    gtk_entry_set_text(GTK_ENTRY(d->f_remind_time), rt[0] ? rt : "08:00");
+    const char *rm = json_get_str(rule, "remindMsg");
+    gtk_entry_set_text(GTK_ENTRY(d->f_remind_msg), rm ? rm : "");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->f_repeat),
+                                 json_get_bool(rule, "repeat"));
+    int rmin = json_get_int(rule, "repeatMin");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->f_repeat_min), rmin > 0 ? rmin : 30);
 
     gtk_label_set_text(GTK_LABEL(d->form_title), "编辑节日");
     gtk_widget_set_sensitive(d->cancel_btn, TRUE);
@@ -341,17 +358,38 @@ static char *build_rule_json(FestDlg *d) {
      * 那不是合法 JSON，会导致整条规则被 JSON.parse 拒绝。 */
     const char *raw = gtk_entry_get_text(GTK_ENTRY(d->f_name));
     char *esc = json_escape(raw ? raw : "");
-    if (!esc) return NULL;
+    if (!esc) { g_string_free(rd, TRUE); return NULL; }
 
-    char rule[1200];
+    /* 提醒时刻：校验 HH:MM，非法就退回 08:00 */
+    const char *rt_raw = gtk_entry_get_text(GTK_ENTRY(d->f_remind_time));
+    char rt[8] = "08:00";
+    int rh = 0, rmi = 0;
+    if (sscanf(rt_raw ? rt_raw : "", "%d:%d", &rh, &rmi) == 2 &&
+        rh >= 0 && rh <= 23 && rmi >= 0 && rmi <= 59)
+        snprintf(rt, sizeof(rt), "%02d:%02d", rh, rmi);
+
+    const char *msg_raw = gtk_entry_get_text(GTK_ENTRY(d->f_remind_msg));
+    char *msg_esc = json_escape(msg_raw ? msg_raw : "");
+    if (!msg_esc) { free(esc); g_string_free(rd, TRUE); return NULL; }
+
+    int repeat = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->f_repeat)) ? 1 : 0;
+    int rmin_val = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->f_repeat_min));
+    if (rmin_val < 1) rmin_val = 30;
+
+    char rule[2400];
     snprintf(rule, sizeof(rule),
         "{\"calendar\":\"%s\",\"month\":%d,\"day\":%d,\"leap\":%s,"
-        "\"name\":\"%s\",\"remindDays\":%s}",
+        "\"name\":\"%s\",\"remindDays\":%s,"
+        "\"remindTime\":\"%s\",\"remindMsg\":\"%s\","
+        "\"repeat\":%s,\"repeatMin\":%d}",
         cal_tib ? "tibetan" : "lunar",
         m_idx,                       /* 0 = 每月重复 */
         d_idx + 1,
         leap ? "true" : "false",
-        esc, rd->str);
+        esc, rd->str,
+        rt, msg_esc,
+        repeat ? "true" : "false", rmin_val);
+    free(msg_esc);
     free(esc);
     g_string_free(rd, TRUE);
     return g_strdup(rule);
@@ -684,6 +722,41 @@ FestDlg *festdlg_create(MainWin *host) {
         gtk_box_pack_start(GTK_BOX(rbox), d->f_remind[i], FALSE, FALSE, 0);
     }
     gtk_box_pack_start(GTK_BOX(fp), rbox, FALSE, FALSE, 0);
+
+    /* 提醒时刻 / 自定义语句 / 重复提醒：用 grid 两列紧凑排布 */
+    GtkWidget *rg = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(rg), 8);
+    gtk_grid_set_row_spacing(GTK_GRID(rg), 5);
+
+    GtkWidget *lb = gtk_label_new("提醒时刻");
+    gtk_label_set_xalign(GTK_LABEL(lb), 0.0);
+    gtk_grid_attach(GTK_GRID(rg), lb, 0, 0, 1, 1);
+    d->f_remind_time = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(d->f_remind_time), 8);
+    gtk_entry_set_text(GTK_ENTRY(d->f_remind_time), "08:00");
+    gtk_widget_set_tooltip_text(d->f_remind_time, "24 小时制，如 08:00、20:30");
+    gtk_grid_attach(GTK_GRID(rg), d->f_remind_time, 1, 0, 1, 1);
+
+    lb = gtk_label_new("提醒语句");
+    gtk_label_set_xalign(GTK_LABEL(lb), 0.0);
+    gtk_grid_attach(GTK_GRID(rg), lb, 0, 1, 1, 1);
+    d->f_remind_msg = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(d->f_remind_msg), 18);
+    gtk_widget_set_tooltip_text(d->f_remind_msg, "留空则用「今天是 XX 节」");
+    gtk_grid_attach(GTK_GRID(rg), d->f_remind_msg, 1, 1, 1, 1);
+
+    d->f_repeat = gtk_check_button_new_with_label("重复提醒");
+    gtk_grid_attach(GTK_GRID(rg), d->f_repeat, 0, 2, 1, 1);
+    /* 间隔标签与数字框放在同一列、同一行：label 占 col1，spin 占 col2 */
+    lb = gtk_label_new("间隔(分)");
+    gtk_label_set_xalign(GTK_LABEL(lb), 0.0);
+    gtk_grid_attach(GTK_GRID(rg), lb, 1, 2, 1, 1);
+    d->f_repeat_min = gtk_spin_button_new_with_range(5, 240, 5);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->f_repeat_min), 30);
+    gtk_widget_set_tooltip_text(d->f_repeat_min, "每隔多少分钟再提醒一次");
+    gtk_grid_attach(GTK_GRID(rg), d->f_repeat_min, 2, 2, 1, 1);
+
+    gtk_box_pack_start(GTK_BOX(fp), rg, FALSE, FALSE, 4);
 
     GtkWidget *bb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     d->save_btn = gtk_button_new_with_label("保存");
