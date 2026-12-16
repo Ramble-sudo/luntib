@@ -28,6 +28,11 @@ struct WidgetCtx {
     GtkWidget *quote_sep;
     Quotes *quotes;           /* 提示语系统 */
     void *quote_dlg;          /* 提示语管理对话框 QuoteDlg*（懒创建） */
+    GtkCssProvider *quote_css;/* 动态提示语样式（字体/字号/斜体） */
+    char *quote_css_text;     /* 上次生成的 CSS，变化时才换 provider */
+    guint quote_timer;        /* 按提示语周期安排刷新的定时器 */
+    long quote_period;        /* 上次安排定时器时的周期（秒） */
+    gint64 quote_slot;        /* 上次刷新时所在的时段槽位号 */
     WidgetOpenPanelFn open_panel;
     gpointer open_panel_data;
     gint press_root_x;
@@ -106,9 +111,12 @@ void widget_place(GtkWidget *win) {
     if (!mon) return;
     GdkRectangle geo;
     gdk_monitor_get_geometry(mon, &geo);
+    /* 宽度上限：提示语可以写整首诗词（多行），比普通挂件宽一截，
+     * 定位置时取实际宽度，但不能让贴边时跑出屏幕 */
     gint ww = 210, wh = 100;
     gtk_window_get_size(GTK_WINDOW(win), &ww, &wh);
     if (ww <= 1 || wh <= 1) { ww = 210; wh = 100; }
+    if (ww > 360) ww = 360;
     gtk_window_move(GTK_WINDOW(win), geo.x + geo.width - ww - 28, geo.y + 52);
 }
 
@@ -187,6 +195,120 @@ static void first_upcoming(const char *json, char *buf, size_t buflen) {
     else                 snprintf(buf, buflen, "%s", name);
 }
 
+/* ---------- 提示语样式与周期 ---------- */
+
+/* 周期秒数：与 quotes.c 的 period_seconds 保持一致 */
+static long quote_period_secs(Quotes *q) {
+    if (!q) return 3600;
+    int v = quotes_get_value(q);
+    if (v < 1) v = 1;
+    switch (quotes_get_unit(q)) {
+    case QUOTES_UNIT_SEC:  return v;
+    case QUOTES_UNIT_MIN:  return (long)v * 60;
+    case QUOTES_UNIT_DAY:  return (long)v * 86400;
+    case QUOTES_UNIT_HOUR:
+    default:               return (long)v * 3600;
+    }
+}
+
+/* 把 quotes.json 里的 display 样式应用到 #wquote。
+ * 字体名先过滤掉可能破坏 CSS 的字符（引号、分号、花括号、逗号）。 */
+static void apply_quote_style(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->lab_quote) return;
+    const QuotesStyle *st = ctx->quotes ? quotes_get_style(ctx->quotes) : NULL;
+
+    char fam[96] = "";
+    if (st && st->font[0]) {
+        size_t k = 0;
+        for (const char *p = st->font; *p && k + 1 < sizeof(fam); p++) {
+            if (*p == '\'' || *p == '"' || *p == ';' || *p == '{' ||
+                *p == '}' || *p == ',') continue;
+            fam[k++] = *p;
+        }
+        fam[k] = 0;
+        char *s = fam;
+        while (*s == ' ') s++;
+        memmove(fam, s, strlen(s) + 1);
+        size_t l = strlen(fam);
+        while (l && fam[l - 1] == ' ') fam[--l] = 0;
+    }
+
+    int size = st ? st->size : 0;
+    int italic = st ? st->italic : 1;
+
+    GString *s = g_string_new(NULL);
+    g_string_append(s, "#wquote { color: #8a7f6f; padding-top: 2px; ");
+    if (fam[0])
+        g_string_append_printf(s, "font-family: '%s', 'Noto Serif CJK SC', serif; ", fam);
+    else
+        g_string_append(s, "font-family: 'Noto Serif CJK SC', serif; ");
+    if (size > 0) g_string_append_printf(s, "font-size: %dpx; ", size);
+    else g_string_append(s, "font-size: 10.5px; ");
+    g_string_append_printf(s, "font-style: %s; }\n", italic ? "italic" : "normal");
+
+    if (ctx->quote_css_text && strcmp(ctx->quote_css_text, s->str) == 0) {
+        g_string_free(s, TRUE);
+        return;
+    }
+    g_free(ctx->quote_css_text);
+    ctx->quote_css_text = g_string_free(s, FALSE);
+
+    GdkScreen *scr = gtk_widget_get_screen(ctx->window);
+    if (ctx->quote_css) {
+        if (scr)
+            gtk_style_context_remove_provider_for_screen(scr,
+                GTK_STYLE_PROVIDER(ctx->quote_css));
+        g_object_unref(ctx->quote_css);
+        ctx->quote_css = NULL;
+    }
+    if (!scr) return;
+    GtkCssProvider *p = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(p, ctx->quote_css_text, -1, NULL);
+    gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
+    ctx->quote_css = p;
+}
+
+static gboolean quote_tick(gpointer data);
+
+/* 当前时段槽位号，与 quotes.c 的算法一致 */
+static gint64 quote_slot(Quotes *q) {
+    long p = quote_period_secs(q);
+    if (p < 1) p = 1;
+    return (gint64)time(NULL) / p;
+}
+
+/* 按当前周期安排下一次刷新。周期大于 60 秒时封顶 60 秒醒一次 ——
+ * 每次醒来只是算一下槽位，槽位没变就不刷新；封顶是为了在外部改了
+ * quotes.json（提示语管理对话框 / 手改文件）时能在一分钟内感知到。 */
+static void schedule_quote_timer(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->quotes || !ctx->window) return;
+    if (ctx->quote_timer) {
+        g_source_remove(ctx->quote_timer);
+        ctx->quote_timer = 0;
+    }
+    int secs = quotes_seconds_to_next(ctx->quotes);
+    if (secs > 60) secs = 60;
+    if (secs < 1) secs = 1;
+    ctx->quote_timer = g_timeout_add_seconds((guint)secs, quote_tick, ctx->window);
+    ctx->quote_period = quote_period_secs(ctx->quotes);
+}
+
+static gboolean quote_tick(gpointer data) {
+    GtkWidget *win = (GtkWidget *)data;
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    if (!ctx) return G_SOURCE_REMOVE;
+    ctx->quote_timer = 0;
+    if (!ctx->quotes) return G_SOURCE_REMOVE;
+    gboolean reloaded = quotes_reload_if_changed(ctx->quotes);
+    if (reloaded || quote_slot(ctx->quotes) != ctx->quote_slot) {
+        widget_refresh(win);
+    } else {
+        schedule_quote_timer(ctx);
+    }
+    return G_SOURCE_REMOVE;
+}
+
 /* ---------- 刷新 ---------- */
 
 void widget_refresh(GtkWidget *win) {
@@ -250,6 +372,7 @@ void widget_refresh(GtkWidget *win) {
      * 先看文件是否被别处（提示语管理对话框）改过，改过就重新载入。 */
     if (ctx->quotes) quotes_reload_if_changed(ctx->quotes);
     if (ctx->quotes && ctx->lab_quote) {
+        apply_quote_style(ctx);
         char *q = quotes_pick(ctx->quotes);
         if (q && q[0]) {
             gchar *line = g_strdup_printf("“%s”", q);
@@ -262,6 +385,8 @@ void widget_refresh(GtkWidget *win) {
             gtk_widget_hide(ctx->lab_quote);
         }
         free(q);
+        ctx->quote_slot = quote_slot(ctx->quotes);
+        schedule_quote_timer(ctx);
     }
 }
 
@@ -375,13 +500,14 @@ static void on_menu_sticky(GtkCheckMenuItem *i, gpointer data) {
     else gtk_window_unstick(GTK_WINDOW(ctx->window));
 }
 
-/* 提示语频率切换 */
-static void on_menu_quote_freq(GtkCheckMenuItem *i, gpointer data) {
-    (void)i;
+/* 提示语频率快捷切换（右键菜单：每秒 / 每分钟 / 每小时 / 每天） */
+static void on_menu_quote_unit(GtkCheckMenuItem *i, gpointer data) {
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
-    if (!ctx->quotes) return;
-    QuotesFreq f = gtk_check_menu_item_get_active(i) ? QUOTES_DAILY : QUOTES_HOURLY;
-    quotes_set_freq(ctx->quotes, f);
+    if (!ctx || !ctx->quotes) return;
+    if (!gtk_check_menu_item_get_active(i)) return;
+    QuotesUnit u = (QuotesUnit)GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "unit"));
+    quotes_set_unit(ctx->quotes, u);
+    quotes_set_value(ctx->quotes, 1);
     quotes_save(ctx->quotes);
     widget_refresh(ctx->window);
 }
@@ -416,16 +542,6 @@ static void on_menu_quote_manage(GtkMenuItem *i, gpointer data) {
     /* 每次打开前重新载入，避免外部改过文件后界面还是旧的 */
     quotedlg_reload(ctx->quote_dlg);
     quotedlg_present(ctx->quote_dlg);
-}
-
-/* 打开提示语配置文件（用默认文本编辑器）——保留作高级编辑入口 */
-static void on_menu_quote_edit(GtkMenuItem *i, gpointer data) {
-    (void)i; (void)data;
-    char *path = quotes_default_path();
-    gchar *cmd = g_strdup_printf("xdg-open \"%s\"", path);
-    g_spawn_command_line_async(cmd, NULL);
-    g_free(cmd);
-    g_free(path);
 }
 
 static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
@@ -468,11 +584,28 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     GtkWidget *qmenu = gtk_menu_new();
     gtk_menu_item_set_submenu(GTK_MENU_ITEM(qsub), qmenu);
 
-    GtkWidget *qd = gtk_check_menu_item_new_with_label("每日更新（否则每小时）");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(qd),
-        ctx->quotes && quotes_get_freq(ctx->quotes) == QUOTES_DAILY);
-    g_signal_connect(qd, "activate", G_CALLBACK(on_menu_quote_freq), ctx);
-    gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), qd);
+    /* 更新频率快捷档：每秒 / 每分钟 / 每小时 / 每天（更细的数值在管理界面里调） */
+    static const struct { const char *lab; QuotesUnit u; } units[] = {
+        {"每秒更新",   QUOTES_UNIT_SEC},
+        {"每分钟更新", QUOTES_UNIT_MIN},
+        {"每小时更新", QUOTES_UNIT_HOUR},
+        {"每天更新",   QUOTES_UNIT_DAY},
+    };
+    GSList *ug = NULL;
+    for (int i = 0; i < 4; i++) {
+        GtkWidget *ur = gtk_radio_menu_item_new_with_label(ug, units[i].lab);
+        ug = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(ur));
+        g_object_set_data(G_OBJECT(ur), "unit", GINT_TO_POINTER((int)units[i].u));
+        /* 选中的档取「当前单位且数值为 1」；数值不为 1 时不高亮任何一档。
+         * 必须先 set_active 再 connect，否则构建菜单就会触发 toggled 回调。 */
+        gboolean sel = ctx->quotes && quotes_get_unit(ctx->quotes) == units[i].u &&
+                       quotes_get_value(ctx->quotes) == 1;
+        if (sel) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ur), TRUE);
+        g_signal_connect(ur, "toggled", G_CALLBACK(on_menu_quote_unit), ctx);
+        gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), ur);
+    }
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), gtk_separator_menu_item_new());
 
     GtkWidget *qn = gtk_menu_item_new_with_label("换一条");
     g_signal_connect(qn, "activate", G_CALLBACK(on_menu_quote_next), ctx);
@@ -481,10 +614,6 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     GtkWidget *qm = gtk_menu_item_new_with_label("管理提示语…");
     g_signal_connect(qm, "activate", G_CALLBACK(on_menu_quote_manage), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), qm);
-
-    GtkWidget *qe = gtk_menu_item_new_with_label("编辑语料（quotes.json）");
-    g_signal_connect(qe, "activate", G_CALLBACK(on_menu_quote_edit), ctx);
-    gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), qe);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), qsub);
 
@@ -557,11 +686,23 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer data) {
 static void on_widget_destroy(GtkWidget *w, gpointer data) {
     (void)w;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
-    if (ctx && ctx->quote_dlg) {
+    if (!ctx) return;
+    if (ctx->quote_timer) { g_source_remove(ctx->quote_timer); ctx->quote_timer = 0; }
+    if (ctx->quote_dlg) {
         quotedlg_destroy((QuoteDlg *)ctx->quote_dlg);
         ctx->quote_dlg = NULL;
     }
-    if (ctx && ctx->quotes) { quotes_free(ctx->quotes); ctx->quotes = NULL; }
+    if (ctx->quote_css) {
+        GdkScreen *scr = ctx->window ? gtk_widget_get_screen(ctx->window) : NULL;
+        if (scr && gdk_screen_get_default() == scr)
+            gtk_style_context_remove_provider_for_screen(scr,
+                GTK_STYLE_PROVIDER(ctx->quote_css));
+        g_object_unref(ctx->quote_css);
+        ctx->quote_css = NULL;
+    }
+    g_free(ctx->quote_css_text);
+    ctx->quote_css_text = NULL;
+    if (ctx->quotes) { quotes_free(ctx->quotes); ctx->quotes = NULL; }
 }
 
 GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer userdata) {

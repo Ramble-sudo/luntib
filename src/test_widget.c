@@ -177,6 +177,88 @@ int main(int argc, char **argv) {
               "rotate 后能取到提示语");
         free(a); free(b);
 
+        /* ---- 频率：秒/分钟/小时/天（单位 + 数值），与旧 freq 同步 ---- */
+        quotes_set_unit(q, QUOTES_UNIT_MIN);
+        quotes_set_value(q, 5);
+        CHECK(quotes_get_unit(q) == QUOTES_UNIT_MIN && quotes_get_value(q) == 5,
+              "设成每 5 分钟");
+        CHECK(quotes_get_freq(q) == QUOTES_HOURLY, "非每日时旧 freq 为 hourly");
+        CHECK(quotes_seconds_to_next(q) >= 1 && quotes_seconds_to_next(q) <= 300,
+              "下一次换条在 1..300 秒内");
+        quotes_set_unit(q, QUOTES_UNIT_DAY);
+        quotes_set_value(q, 1);
+        CHECK(quotes_get_freq(q) == QUOTES_DAILY, "每天 1 次时旧 freq 同步为 daily");
+        quotes_set_unit(q, QUOTES_UNIT_SEC);
+        quotes_set_value(q, 10);
+        CHECK(quotes_get_unit(q) == QUOTES_UNIT_SEC && quotes_get_value(q) == 10,
+              "设成每 10 秒");
+        CHECK(quotes_seconds_to_next(q) >= 1 && quotes_seconds_to_next(q) <= 10,
+              "秒档下一次换条在 1..10 秒内");
+        quotes_set_value(q, 0);
+        CHECK(quotes_get_value(q) == 1, "数值 0 被抬到 1");
+
+        /* ---- 样式：字体 / 字号 / 斜体 ---- */
+        {
+            QuotesStyle st;
+            memset(&st, 0, sizeof(st));
+            snprintf(st.font, sizeof(st.font), "Noto Sans CJK SC");
+            st.size = 14;
+            st.italic = 1;
+            quotes_set_style(q, &st);
+            const QuotesStyle *g = quotes_get_style(q);
+            CHECK(strcmp(g->font, "Noto Sans CJK SC") == 0 && g->size == 14 &&
+                  g->italic == 1, "样式已设置为 Noto Sans 14px 斜体");
+            st.size = 999;
+            quotes_set_style(q, &st);
+            CHECK(quotes_get_style(q)->size == 0, "越界字号被拒绝并归零(默认)");
+        }
+
+        /* ---- 多行条目 + 频率/样式一起落盘重读 ---- */
+        {
+            const char *poem = "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡";
+            quotes_set_unit(q, QUOTES_UNIT_MIN);
+            quotes_set_value(q, 5);
+            QuotesStyle st;
+            memset(&st, 0, sizeof(st));
+            snprintf(st.font, sizeof(st.font), "Noto Serif CJK SC");
+            st.size = 13;
+            st.italic = 1;
+            quotes_set_style(q, &st);
+            int gi3 = quotes_group_add(q, "诗词多行");
+            CHECK(gi3 >= 0 && quotes_item_add(q, gi3, poem) >= 0, "能添加多行条目");
+            CHECK(quotes_save(q), "多行/频率/样式保存成功");
+            Quotes *q3 = quotes_new(qp);
+            CHECK(quotes_get_unit(q3) == QUOTES_UNIT_MIN &&
+                  quotes_get_value(q3) == 5, "重读后频率仍为每 5 分钟");
+            CHECK(strcmp(quotes_get_style(q3)->font, "Noto Serif CJK SC") == 0 &&
+                  quotes_get_style(q3)->size == 13 &&
+                  quotes_get_style(q3)->italic == 1, "重读后样式一致");
+            int gi4 = -1;
+            for (int i = 0; i < quotes_group_count(q3); i++)
+                if (strcmp(quotes_group_name(q3, i), "诗词多行") == 0) gi4 = i;
+            CHECK(gi4 >= 0 && strcmp(quotes_item_get(q3, gi4, 0), poem) == 0,
+                  "重读后多行条目换行保留");
+            quotes_free(q3);
+        }
+
+        /* ---- 旧版 quotes.json（只有 freq=hourly）向后兼容 ---- */
+        {
+            const char *legacy =
+                "{\"freq\":\"hourly\",\"active\":[\"旧组\"],"
+                "\"groups\":[{\"name\":\"旧组\",\"items\":[\"旧条目\"]}]}";
+            char *lq = g_build_filename("/tmp", "luntib-test-quotes-legacy.json", NULL);
+            g_file_set_contents(lq, legacy, -1, NULL);
+            Quotes *ql = quotes_new(lq);
+            CHECK(quotes_get_unit(ql) == QUOTES_UNIT_HOUR &&
+                  quotes_get_value(ql) == 1, "旧文件默认映射为每 1 小时");
+            CHECK(quotes_get_style(ql)->size == 0 && quotes_get_style(ql)->italic == 0,
+                  "旧文件无样式时用默认样式");
+            CHECK(quotes_item_count(ql, 0) == 1, "旧文件条目正常读入");
+            quotes_free(ql);
+            g_unlink(lq);
+            g_free(lq);
+        }
+
         quotes_free(q);
         g_unlink(qp);
         g_free(qp);

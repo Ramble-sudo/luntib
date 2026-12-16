@@ -1,23 +1,41 @@
 /* quotes.h —— 浮窗提示语系统
  *
- * 从多组语料里按「每日」或「每小时」随机挑一条显示。支持内置默认组
+ * 从多组语料里按「天 / 小时 / 分钟 / 秒」随机挑一条显示。支持内置默认组
  * （格言 / 诗词 / 偈颂 / 藏文 / English）与用户自定义组，配置存 JSON。
  *
  * 内存里维护一份可编辑的组/条目模型（而不是每次改都去改 JSON 文本），
  * 供图形化的「提示语管理」对话框增删改，改完调用 quotes_save() 落盘。
  * 需要保存时由本模块自己把模型序列化回 quotes.json（json.h 是只读解析器，
  * 这里手写序列化，字符串一律过 json_escape 保证转义正确）。
+ *
+ * 条目支持多行（例如一首完整的诗词），换行用真实换行符存进 JSON（"\\n"）。
+ * 显示样式（字体族、字号、是否斜体）存在顶层 "display" 对象里。
  */
 #ifndef LUNTIB_QUOTES_H
 #define LUNTIB_QUOTES_H
 
 #include <glib.h>
 
-/* 更新频率 */
+/* 更新频率（旧接口保留，对应「天 / 小时」两档） */
 typedef enum {
     QUOTES_HOURLY = 0,   /* 每小时换一条（默认） */
     QUOTES_DAILY  = 1    /* 每天换一条 */
 } QuotesFreq;
+
+/* 更新单位 + 数值（新接口，支持秒/分钟/小时/天） */
+typedef enum {
+    QUOTES_UNIT_SEC  = 0,
+    QUOTES_UNIT_MIN  = 1,
+    QUOTES_UNIT_HOUR = 2,
+    QUOTES_UNIT_DAY  = 3
+} QuotesUnit;
+
+/* 显示样式（浮窗里提示语的字体与字号） */
+typedef struct {
+    char font[64];      /* 字体族，如 "Noto Serif CJK SC"；空串 = 沿用默认 */
+    int  size;          /* 字号（px），0 = 沿用默认 */
+    int  italic;        /* 是否斜体 */
+} QuotesStyle;
 
 /* 不透明上下文 */
 typedef struct Quotes Quotes;
@@ -34,9 +52,22 @@ char *quotes_pick(Quotes *q);
  * 另一条上。不落盘 —— 这只是本次会话的临时偏移。 */
 void quotes_rotate(Quotes *q);
 
-/* 取/设频率（改内存模型，需 quotes_save 才落盘） */
+/* 取/设频率（旧接口，天/小时两档；与 set_unit 同步） */
 QuotesFreq quotes_get_freq(Quotes *q);
 void quotes_set_freq(Quotes *q, QuotesFreq freq);
+
+/* 取/设更新单位与数值（>=1）。例：每 5 分钟。 */
+QuotesUnit quotes_get_unit(Quotes *q);
+void quotes_set_unit(Quotes *q, QuotesUnit unit);
+int  quotes_get_value(Quotes *q);
+void quotes_set_value(Quotes *q, int value);
+
+/* 距离下一次换条还有多少秒（>=1）。供浮窗定时器按当前周期安排唤醒。 */
+int quotes_seconds_to_next(Quotes *q);
+
+/* 取/设显示样式（字体、字号、斜体） */
+const QuotesStyle *quotes_get_style(Quotes *q);
+void quotes_set_style(Quotes *q, const QuotesStyle *st);
 
 /* 重新载入配置（外部编辑 quotes.json 后调用） */
 void quotes_reload(Quotes *q);
@@ -65,7 +96,7 @@ gboolean    quotes_group_remove(Quotes *q, int gi);
 
 int         quotes_item_count(Quotes *q, int gi);
 const char *quotes_item_get(Quotes *q, int gi, int ii); /* 内部指针，勿 free */
-/* 追加一条，返回新条目下标；空串返回 -1 */
+/* 追加一条，返回新条目下标；空串返回 -1。text 可含换行 */
 int         quotes_item_add(Quotes *q, int gi, const char *text);
 gboolean    quotes_item_set(Quotes *q, int gi, int ii, const char *text);
 gboolean    quotes_item_remove(Quotes *q, int gi, int ii);
@@ -75,5 +106,8 @@ gboolean    quotes_save(Quotes *q);
 
 /* 默认配置路径（调用方 free） */
 char *quotes_default_path(void);
+
+/* 当前 Quotes 实际使用的配置文件路径（内部指针，勿 free） */
+const char *quotes_path(Quotes *q);
 
 #endif /* LUNTIB_QUOTES_H */

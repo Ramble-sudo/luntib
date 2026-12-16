@@ -65,9 +65,21 @@ static void pump(int rounds) {
 }
 
 int main(int argc, char **argv) {
-    gtk_init(&argc, &argv);
     const char *dir = argc > 1 ? argv[1] : "/tmp/render-config";
     const char *prefix = argc > 2 ? argv[2] : "/tmp/render";
+
+    /* 离屏渲染全程隔离用户真实配置：挂件读 quotes.json / widget.pos、
+     * 主窗读 view.json 都走 XDG_CONFIG_HOME，必须在初始化任何东西之前指到
+     * 本次渲染专用目录，否则会改到 ~/.config/luntib。 */
+    g_mkdir_with_parents(dir, 0700);
+    {
+        char *xdg = g_build_filename(dir, "xdg", NULL);
+        g_mkdir_with_parents(xdg, 0700);
+        g_setenv("XDG_CONFIG_HOME", xdg, TRUE);
+        g_free(xdg);
+    }
+
+    gtk_init(&argc, &argv);
 
     Engine *e = engine_new(dir);
     if (!e) { fprintf(stderr, "引擎初始化失败\n"); return 1; }
@@ -202,6 +214,88 @@ int main(int argc, char **argv) {
         quotedlg_destroy(qd);
         quotes_free(q);
         g_free(qp);
+    }
+
+    /* ---- 11) 回归：周/日视图后切回月视图，月历不能是空白 ----
+     * 之前 apply_mode 的月视图分支只改标题不加载数据，rebuild_grid 看到
+     * month_data==NULL 就清空返回 → 空白。这里按用户复现路径走一遍：
+     * 先切周视图再切回月视图（render_test 的窗口是隐藏的，没有真实
+     * 「查看配置」步骤，但切视图的代码路径完全一致）。 */
+    {
+        mainwin_set_mode(mw, MAINVIEW_WEEK);
+        pump(6);
+        mainwin_set_mode(mw, MAINVIEW_DAY);
+        pump(6);
+        mainwin_set_mode(mw, MAINVIEW_MONTH);
+        pump(60);
+        gtk_widget_queue_resize(mainwin_widget(mw));
+        pump(10);
+        snprintf(path, sizeof(path), "%s-month-back.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+
+        /* 再用一次 set_view 触发 rebuild_grid（等价于改历法开关）：
+         * 此时 month_data 已经加载，点击「月历」不应把它清空。 */
+        MainWinView v;
+        mainwin_get_view(mw, &v);
+        mainwin_set_view(mw, &v);
+        pump(20);
+        snprintf(path, sizeof(path), "%s-month-toggle.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+    }
+
+    /* ---- 12) 顶栏年份按钮 + 居中徽标（单独裁一张顶栏大图看细节）---- */
+    {
+        mainwin_goto(mw, 2026, 12);
+        pump(60);
+        gtk_widget_queue_resize(mainwin_widget(mw));
+        pump(12);
+        snprintf(path, sizeof(path), "%s-topbar.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+    }
+
+    /* ---- 13) 挂件：多行诗词提示语 + 自定义字体字号（4 行诗）----
+     * main() 开头已把 XDG_CONFIG_HOME 指到 <dir>/xdg，所以这里写的就是
+     * 本次渲染专用的 quotes.json，不会碰用户的真实配置。 */
+    {
+        char *defq = quotes_default_path();
+        Quotes *q = quotes_new(defq);
+        /* 只启用一个只含整首诗的组，保证挑出来的就是它 */
+        int gi = quotes_group_add(q, "整诗");
+        quotes_item_add(q, gi, "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡");
+        for (int i = 0; i < quotes_group_count(q); i++)
+            if (i != gi) quotes_group_set_enabled(q, i, FALSE);
+        quotes_group_set_enabled(q, gi, TRUE);
+        quotes_set_unit(q, QUOTES_UNIT_DAY);
+        quotes_set_value(q, 1);
+        QuotesStyle st;
+        memset(&st, 0, sizeof(st));
+        snprintf(st.font, sizeof(st.font), "Noto Serif CJK SC");
+        st.size = 12;
+        st.italic = 1;
+        quotes_set_style(q, &st);
+        quotes_save(q);
+
+        /* 先渲染一张「多行 + 自定义字号」的挂件 */
+        GtkWidget *wg2 = widget_create(e, NULL, NULL);
+        gtk_widget_show_all(wg2);
+        pump(4);
+        snprintf(path, sizeof(path), "%s-widget-multiline.png", prefix);
+        dump_widget(wg2, path, 0);
+        gtk_widget_destroy(wg2);
+
+        /* 再改回默认样式，确认字体/字号能随配置切换（非斜体 + 默认字号） */
+        memset(&st, 0, sizeof(st));
+        quotes_set_style(q, &st);
+        quotes_save(q);
+        GtkWidget *wg3 = widget_create(e, NULL, NULL);
+        gtk_widget_show_all(wg3);
+        pump(4);
+        snprintf(path, sizeof(path), "%s-widget-multiline-default.png", prefix);
+        dump_widget(wg3, path, 0);
+        gtk_widget_destroy(wg3);
+
+        quotes_free(q);
+        g_free(defq);
     }
 
     mainwin_destroy(mw);

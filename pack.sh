@@ -16,7 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP=Luntib
-VER=${VER:-1.1.1}
+VER=${VER:-1.1.2}
 ARCH=x86_64
 OUT="dist/luntib-${VER}-${ARCH}.AppImage"
 RUNTIME_CACHE="build/runtime-${ARCH}"
@@ -90,6 +90,8 @@ cp assets/icon.png "$APPDIR/.DirIcon"
 # 图标主题（托盘用按尺寸命名的那套）
 mkdir -p "$APPDIR/usr/share/luntib"
 cp -r assets/icons "$APPDIR/usr/share/luntib/icons"
+# 顶栏金色莲花徽标（主界面从 share/luntib/logo.svg 读取）
+cp assets/logo.svg "$APPDIR/usr/share/luntib/logo.svg"
 
 # 背景纹样：只带 group1..3，跳过 _legacy / original-jpeg 这些源料
 mkdir -p "$APPDIR/usr/share/luntib/daily"

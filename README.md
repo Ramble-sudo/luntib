@@ -53,7 +53,7 @@
 - **月视图**：7 列网格，每格四层信息：公历日 / 农历 / 藏历 / 节日
 - **周视图**：选中日所在周的 7 张日卡片，横向排开
 - **日视图**：把单日的完整详情铺满主区
-- 顶栏 `‹ ›` 按当前视图翻动（月 / 周 / 日），`T` 回今天；视图切换与详情栏折叠都收在右上角 `☰` 菜单里
+- 顶栏 `‹ ›` 按当前视图翻动（月 / 周 / 日），`« »` 直接跳上/下一年（小号胶囊按钮，与翻月箭头样式不同），`T` 回今天；顶栏正中是金色莲花徽标，视图切换与详情栏折叠都收在右上角 `☰` 菜单里
 - 农历行带「农·」、藏历行带「藏·」前缀 —— 不只是颜色区分，色弱用户也能分辨
 - 节气优先显示（如「农·大雪」），闰月标「闰」，初一显示月名
 - 今天有红框 + 右上角「今」字徽标，选中日是另一种描边；节日最多两条，超出显示「+N」
@@ -72,14 +72,17 @@
   提前 0/1/3/7/15/30 天提醒；内置 22 个节日可逐个启停；配置可 JSON 导入导出
 - **逐节日提醒**：每个自定义节日可单独设**提醒时刻**、**自定义提醒语句**、
   **重复提醒**与**间隔分钟数**（防错过）；通过系统桌面通知弹出
-- **提示语**：挂件底部显示一条随机提示语，支持**每日 / 每小时**更新；
-  内置格言、诗词、偈颂、藏文、English 五组；**☰ → 提示语管理**（或浮窗右键
-  「提示语 → 管理提示语…」）提供图形界面：勾选启用组、新建/改名/删除组、
-  增改删条目、实时预览，改完即时落盘，无需碰 JSON
+- **提示语**：挂件底部显示一条随机提示语，更新频率支持**每 N 秒 / 分钟 / 小时 / 天**
+  任意组合（如每 10 秒、每 5 分钟、每 1 小时、每 1 天）；条目**可多行**（整首诗词），
+  字体、字号、斜体可调；内置格言、诗词、偈颂、藏文、English 五组；
+  **☰ → 提示语管理**（或浮窗右键「提示语 → 管理提示语…」）提供图形界面：
+  勾选启用组、新建/改名/删除组、增改删条目、实时预览，改完即时落盘；
+  对话框底部还有**「编辑 JSON 文件…」**（用系统编辑器直接改 `quotes.json`）与
+  「重新载入」，改完点一下即可生效
 - **当日详情**：公历/农历/藏历、干支四柱、节气交节日期、宜忌、冲煞、纳音、近期节日
 - **挂件常驻**：拖动记位置，双击开主界面；右键可隐藏 / 始终置顶 / 所有工作区显示 /
   切换提示语频率与换一条 / 退出；隐藏后可从托盘「显示桌面挂件」恢复
-- **跨天 / 跨小时自动刷新**：每 30 秒检查，过零点更新历法，整点更新提示语
+- **自动刷新**：每 30 秒检查跨天/跨小时；提示语另有按当前周期（秒/分钟/小时/天）安排的定时器，到点即换
 - **单实例**：重复启动不起第二份，而是把已有窗口唤到前台
 
 ---
@@ -92,31 +95,31 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.1.1-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.1.1-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.1.2-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.1.2-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.1.1/luntib-1.1.1-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.1.1/luntib-1.1.1-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.1.2/luntib-1.1.2-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.1.2/luntib-1.1.2-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.1.1-x86_64.AppImage
-./luntib-1.1.1-x86_64.AppImage
+chmod +x luntib-1.1.2-x86_64.AppImage
+./luntib-1.1.2-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.1.1-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.1.1-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.1.1-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.1.2-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.1.2-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.1.2-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：从源码构建
@@ -153,6 +156,7 @@ chmod +x luntib-1.1.1-x86_64.AppImage
 | --- | --- |
 | 点日期格 | 右侧显示该日详情（周视图点卡片同理） |
 | `‹` `›` 或 `←` `→` | 按当前视图翻上一 / 下一单位（月 / 周 / 日） |
+| `«` `»` | 跳到上 / 下一年（月视图切同月，周/日视图平移一年） |
 | `Page Up` `Page Down` | 同上 |
 | `T` 或 `Home` | 回到今天 |
 | `☰ → 月/周/日视图` | 切换视图模式 |
@@ -184,7 +188,7 @@ chmod +x luntib-1.1.1-x86_64.AppImage
 | 右键 → 始终置顶 | 永远显示在其他窗口之上 |
 | 右键 → 所有工作区显示 | 切换虚拟桌面时挂件始终可见 |
 | 右键 → 隐藏挂件 | 暂时收起，从托盘「显示桌面挂件」恢复 |
-| 右键 → 提示语 | 每日/每小时更新、换一条、管理提示语…（图形界面）、编辑语料 |
+| 右键 → 提示语 | 每秒/每分钟/每小时/每天更新、换一条、管理提示语…（图形界面） |
 | 右键 → 关闭 | 退出程序 |
 
 ### 配置文件
@@ -198,10 +202,27 @@ chmod +x luntib-1.1.1-x86_64.AppImage
 | `view.json` | 视图模式、详情栏折叠、历法显示开关与配色 |
 | `quotes.json` | 提示语频率与语料分组（可自由编辑，支持中文/英文/藏文） |
 
-提示语配置格式（`quotes.json`）：`freq` 取 `hourly` / `daily`；`active` 列出启用的组名；
-`groups` 是数组，每项 `{"name":"组名","items":["句子1","句子2"]}`。
+提示语配置格式（`quotes.json`）：
+
+```json
+{
+  "freq": "hourly",
+  "unit": "min",
+  "value": 5,
+  "display": { "font": "Noto Serif CJK SC", "size": 12, "italic": true },
+  "active": ["格言", "诗词"],
+  "groups": [ { "name": "格言", "items": ["勿以善小而不为…", "第一行\n第二行"] } ]
+}
+```
+
+- `unit` 取 `sec` / `min` / `hour` / `day`，`value` 为正整数：合起来表示「每 N 个该单位换一条」；
+  `freq`（`hourly` / `daily`）仅为兼容旧版保留，真正生效的是 `unit` + `value`。
+- `display` 控制提示语显示样式：`font` 字体族（空串 = 默认 Noto Serif CJK SC）、
+  `size` 字号像素（0 = 默认 10.5px）、`italic` 是否斜体（缺省视为 true）。
+- `groups[].items` 里的字符串可含真实换行（JSON 里写 `\n`），适合整首诗词。
+
 推荐用 **☰ → 提示语管理** 图形界面改（改完即时保存，浮窗自动刷新）；
-手工编辑后重启程序或重开对话框生效。
+也可在对话框里点**「编辑 JSON 文件…」**，改完点「重新载入」生效。
 
 > **从旧版本升级**：项目原名 `lunar-tray`，配置在 `~/.config/lunar-tray/`。
 > 首次启动新版本时会自动复制过来，已添加的节日不会丢。旧目录原样保留不删，
@@ -264,8 +285,11 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
 
 `./build.sh render` 输出到 `/tmp/lunar-render/`：`out-widget.png`、`out-main.png`、
 `out-fest.png`、`out-main-feb.png`，四套配色 `out-theme-*.png`，开关验证图
-`out-no-tibetan.png`、`out-no-bg.png`，以及三种视图 `out-week.png`、`out-day.png`、
-折叠详情栏的 `out-no-detail.png`。锁屏或远程环境下靠它检查布局。
+`out-no-tibetan.png`、`out-no-bg.png`，三种视图 `out-week.png`、`out-day.png`，
+折叠详情栏的 `out-no-detail.png`，提示语管理 `out-quotedlg.png`，月历回归
+`out-month-back.png` / `out-month-toggle.png`，顶栏 `out-topbar.png`，以及
+多行提示语挂件 `out-widget-multiline*.png`。渲染全程用 `<dir>/xdg` 隔离
+`XDG_CONFIG_HOME`，不会碰真实配置。锁屏或远程环境下靠它检查布局。
 
 ### 打包
 
@@ -293,7 +317,7 @@ luntib/
 │   ├── festdlg.c/.h      节日管理对话框（含逐节日提醒配置）
 │   ├── widget.c/.h       桌面挂件（置顶/工作区/隐藏/提示语）
 │   ├── quotes.c/.h       提示语系统（多组多语言，按时段轮换）
-│   ├── quotedlg.c/.h     提示语管理对话框（增删改组/条目）
+│   ├── quotedlg.c/.h     提示语管理对话框（增删改组/条目/频率/样式/JSON入口）
 │   ├── engine.c/.h       历法引擎（Duktape 桥接）
 │   ├── cache.c           Cal.info 缓存 + 预热
 │   ├── json.c/.h         JSON 解析器 + 字符串转义

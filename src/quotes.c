@@ -29,10 +29,13 @@ typedef struct {
 
 struct Quotes {
     char *path;
-    QuotesFreq freq;
-    GPtrArray *groups;  /* QGroup* */
-    int rotate;         /* 「换一条」的偏移量 */
-    gint64 mtime;       /* 上次载入时文件的 mtime（usec），用于检测外部修改 */
+    QuotesFreq freq;     /* 旧字段，与 (unit,value) 保持同步 */
+    QuotesUnit unit;     /* 更新单位：秒/分/时/天 */
+    int value;           /* 更新数值，>= 1 */
+    QuotesStyle style;   /* 显示样式：字体/字号/斜体 */
+    GPtrArray *groups;   /* QGroup* */
+    int rotate;          /* 「换一条」的偏移量 */
+    gint64 mtime;        /* 上次载入时文件的 mtime（usec），用于检测外部修改 */
 };
 
 /* 内置默认语料：五组，覆盖中文、英文、藏文 */
@@ -81,6 +84,10 @@ char *quotes_default_path(void) {
     char *p = g_build_filename(dir, "quotes.json", NULL);
     g_free(dir);
     return p;
+}
+
+const char *quotes_path(Quotes *q) {
+    return q ? q->path : "";
 }
 
 /* ---------- 模型操作 ---------- */
@@ -216,17 +223,88 @@ gboolean quotes_item_remove(Quotes *q, int gi, int ii) {
 
 /* ---------- 解析 / 载入 ---------- */
 
+/* 单位 → "sec"/"min"/"hour"/"day" */
+static const char *unit_id(QuotesUnit u) {
+    switch (u) {
+    case QUOTES_UNIT_SEC:  return "sec";
+    case QUOTES_UNIT_MIN:  return "min";
+    case QUOTES_UNIT_DAY:  return "day";
+    case QUOTES_UNIT_HOUR:
+    default:               return "hour";
+    }
+}
+
+static QuotesUnit unit_from_id(const char *s) {
+    if (!s) return QUOTES_UNIT_HOUR;
+    if (strcmp(s, "sec") == 0 || strcmp(s, "second") == 0) return QUOTES_UNIT_SEC;
+    if (strcmp(s, "min") == 0 || strcmp(s, "minute") == 0) return QUOTES_UNIT_MIN;
+    if (strcmp(s, "day") == 0) return QUOTES_UNIT_DAY;
+    return QUOTES_UNIT_HOUR;
+}
+
+/* 单位换算成秒 */
+static long unit_seconds(QuotesUnit u) {
+    switch (u) {
+    case QUOTES_UNIT_SEC: return 1;
+    case QUOTES_UNIT_MIN: return 60;
+    case QUOTES_UNIT_DAY: return 86400;
+    case QUOTES_UNIT_HOUR:
+    default:              return 3600;
+    }
+}
+
+/* 更新周期（秒），至少 1 秒 */
+static long period_seconds(Quotes *q) {
+    long v = q->value < 1 ? 1 : q->value;
+    long u = unit_seconds(q->unit);
+    if (v > (long)1e9 / u) return (long)1e9;   /* 防止极端值溢出 */
+    return v * u;
+}
+
+/* 把 unit/value 同步回旧字段 freq（daily 仅当单位为天且数值为 1） */
+static void sync_legacy_freq(Quotes *q) {
+    q->freq = (q->unit == QUOTES_UNIT_DAY && q->value == 1)
+                  ? QUOTES_DAILY : QUOTES_HOURLY;
+}
+
 /* 把 JSON 文本解析进模型 */
 static void model_from_json(Quotes *q, const char *txt) {
     model_clear(q);
     q->freq = QUOTES_HOURLY;
+    q->unit = QUOTES_UNIT_HOUR;
+    q->value = 1;
+    memset(&q->style, 0, sizeof(q->style));
     if (!txt) return;
 
     Json *root = json_parse(txt, NULL, 0);
     if (!root) return;
 
+    /* 频率：新格式优先读 unit/value；只有旧字段 freq 时映射成对应单位。
+     * 旧文件（v1.1.1 及更早）里只有 "freq": "hourly" | "daily"。 */
     const char *fs = json_get_str(root, "freq");
-    if (strcmp(fs, "daily") == 0) q->freq = QUOTES_DAILY;
+    if (strcmp(fs, "daily") == 0) {
+        q->unit = QUOTES_UNIT_DAY;
+        q->value = 1;
+    }
+    const char *us = json_get_str(root, "unit");
+    if (us[0]) q->unit = unit_from_id(us);
+    const Json *jv = json_get(root, "value");
+    if (jv && json_type(jv) == JSON_NUM) {
+        int v = (int)json_num_value(jv);
+        if (v >= 1) q->value = v;
+    }
+    sync_legacy_freq(q);
+
+    /* 显示样式：字体 / 字号 / 斜体 */
+    const Json *disp = json_get(root, "display");
+    if (disp) {
+        const char *fn = json_get_str(disp, "font");
+        if (fn[0]) snprintf(q->style.font, sizeof(q->style.font), "%s", fn);
+        int sz = json_get_int(disp, "size");
+        if (sz > 0 && sz <= 96) q->style.size = sz;
+        const Json *ji = json_get(disp, "italic");
+        if (ji && json_type(ji) == JSON_BOOL) q->style.italic = json_bool_value(ji);
+    }
 
     const Json *active = json_get(root, "active");
     int nactive = json_len(active);
@@ -326,8 +404,16 @@ gboolean quotes_save(Quotes *q) {
     if (!q) return FALSE;
     GString *s = g_string_new(NULL);
     g_string_append(s, "{\n");
+    /* freq 为兼容旧版（只认 hourly/daily）；真正生效的是 unit + value */
     g_string_append_printf(s, "  \"freq\": \"%s\",\n",
                            q->freq == QUOTES_DAILY ? "daily" : "hourly");
+    g_string_append_printf(s, "  \"unit\": \"%s\",\n", unit_id(q->unit));
+    g_string_append_printf(s, "  \"value\": %d,\n", q->value < 1 ? 1 : q->value);
+    g_string_append(s, "  \"display\": {");
+    char *efont = json_escape(q->style.font);
+    g_string_append_printf(s, "\"font\": \"%s\", \"size\": %d, \"italic\": %s},\n",
+                           efont, q->style.size, q->style.italic ? "true" : "false");
+    g_free(efont);
 
     /* active：只写启用的组；若全启用则写全部名字 */
     g_string_append(s, "  \"active\": [");
@@ -377,7 +463,68 @@ QuotesFreq quotes_get_freq(Quotes *q) { return q ? q->freq : QUOTES_HOURLY; }
 void quotes_set_freq(Quotes *q, QuotesFreq freq) {
     if (!q) return;
     q->freq = freq;
+    /* 旧接口只有两档：hourly → 每 1 小时，daily → 每 1 天 */
+    q->unit = (freq == QUOTES_DAILY) ? QUOTES_UNIT_DAY : QUOTES_UNIT_HOUR;
+    q->value = 1;
     q->rotate = 0;
+}
+
+QuotesUnit quotes_get_unit(Quotes *q) { return q ? q->unit : QUOTES_UNIT_HOUR; }
+
+void quotes_set_unit(Quotes *q, QuotesUnit unit) {
+    if (!q) return;
+    if (unit < QUOTES_UNIT_SEC || unit > QUOTES_UNIT_DAY) unit = QUOTES_UNIT_HOUR;
+    q->unit = unit;
+    if (q->value < 1) q->value = 1;
+    sync_legacy_freq(q);
+    q->rotate = 0;
+}
+
+int quotes_get_value(Quotes *q) { return q ? (q->value < 1 ? 1 : q->value) : 1; }
+
+void quotes_set_value(Quotes *q, int value) {
+    if (!q) return;
+    if (value < 1) value = 1;
+    if (value > 1000000) value = 1000000;
+    q->value = value;
+    sync_legacy_freq(q);
+    q->rotate = 0;
+}
+
+const QuotesStyle *quotes_get_style(Quotes *q) {
+    static const QuotesStyle empty = { "", 0, 0 };
+    return q ? &q->style : &empty;
+}
+
+void quotes_set_style(Quotes *q, const QuotesStyle *st) {
+    if (!q) return;
+    if (!st) {
+        memset(&q->style, 0, sizeof(q->style));
+        return;
+    }
+    memset(&q->style, 0, sizeof(q->style));
+    snprintf(q->style.font, sizeof(q->style.font), "%.*s", (int)sizeof(q->style.font) - 1, st->font);
+    q->style.size = (st->size > 0 && st->size <= 96) ? st->size : 0;
+    q->style.italic = st->italic ? 1 : 0;
+}
+
+/* 当前时段的槽位号：每 period 秒换一格。周期越长，同一槽内越稳定。 */
+static gint64 current_slot(Quotes *q) {
+    gint64 now = (gint64)time(NULL);
+    gint64 p = (gint64)period_seconds(q);
+    if (p < 1) p = 1;
+    return now / p;
+}
+
+/* 距离下一次换条还有多少秒（至少 1 秒），供定时刷新安排下一次唤醒 */
+int quotes_seconds_to_next(Quotes *q) {
+    gint64 now = (gint64)time(NULL);
+    gint64 p = q ? (gint64)period_seconds(q) : 3600;
+    if (p < 1) p = 1;
+    gint64 rem = p - (now % p);
+    if (rem < 1) rem = 1;
+    if (rem > 2147483) rem = 2147483;
+    return (int)rem;
 }
 
 void quotes_rotate(Quotes *q) {
@@ -420,20 +567,10 @@ char *quotes_pick(Quotes *q) {
         return g_strdup("");
     }
 
-    /* 时段种子：daily 用当天 0 点，hourly 用当前整点 */
-    time_t now = time(NULL);
-    struct tm tm;
-    localtime_r(&now, &tm);
-    long seed;
-    if (q->freq == QUOTES_DAILY) {
-        seed = (long)(tm.tm_year + 1900) * 10000L +
-               (long)(tm.tm_mon + 1) * 100L + tm.tm_mday;
-    } else {
-        seed = (long)(tm.tm_year + 1900) * 1000000L +
-               (long)(tm.tm_mon + 1) * 10000L +
-               (long)tm.tm_mday * 100L + tm.tm_hour;
-    }
-    srand((unsigned int)seed);
+    /* 时段种子：按「每 value 个 unit（秒/分/时/天）」切槽，槽位号做种子。
+     * 同一槽内稳定；rotate 偏移把结果拨到同槽里的另一条，不改槽位本身。 */
+    gint64 slot = current_slot(q);
+    srand((unsigned int)(slot < 0 ? -slot : slot));
     int base = rand() % n;
     int idx = ((base + q->rotate) % n + n) % n;
     char *out = g_strdup(g_ptr_array_index(all, idx));

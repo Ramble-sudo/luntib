@@ -48,12 +48,21 @@ char *theme_make_css(const Theme *t) {
     g_string_append_printf(s,
         "#mwroot { background: %s; }\n"
         "#topbar { background: %s; border-bottom: 1px solid %s; padding: 9px 16px; }\n"
+        "#topbarrow { background: transparent; padding: 0; }\n"
+        "#toplogo { background: transparent; padding: 0 0 0 4px; }\n"
         "#ymlabel { font-family: 'Noto Serif CJK SC', serif; font-size: 17px;"
         "  font-weight: bold; color: %s; letter-spacing: 1px; }\n"
         "button#nav { background: transparent; border: none; box-shadow: none;"
         "  color: %s; font-size: 20px; padding: 0 10px; min-height: 24px;"
         "  min-width: 24px; font-family: serif; }\n"
         "button#nav:hover { color: %s; }\n"
+        /* 年份跳转按钮：小一号的 « »，浅色圆角胶囊 + 1px 边框，
+         * 与翻月的裸 ‹ › 在形状、字号、颜色上都明显不同 */
+        "button#navyear { background: %s; border: 1px solid %s;"
+        "  border-radius: 10px; box-shadow: none; color: %s;"
+        "  font-size: 12px; font-family: sans-serif; padding: 0 7px;"
+        "  min-height: 20px; min-width: 20px; margin: 0 2px; }\n"
+        "button#navyear:hover { background: %s; border-color: %s; color: %s; }\n"
         "button#pill { background: %s; border: 1px solid %s;"
         "  border-radius: 13px; box-shadow: none; color: %s;"
         "  padding: 4px 14px; font-size: 12px; min-height: 20px; }\n"
@@ -135,6 +144,12 @@ char *theme_make_css(const Theme *t) {
         t->ink,                /* #ymlabel */
         t->ink3,               /* #nav */
         C_RED,
+        t->card2,              /* #navyear 底：比纸色略深一档，像小胶囊 */
+        t->line,               /* #navyear 边框 */
+        t->ink2,               /* #navyear 文字 */
+        t->card,               /* #navyear hover 底 */
+        C_RED,                 /* #navyear hover 边框 */
+        C_RED,                 /* #navyear hover 文字 */
         t->card,               /* #pill */
         t->line,
         t->ink2,

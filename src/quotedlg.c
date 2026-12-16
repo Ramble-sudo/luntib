@@ -1,20 +1,27 @@
 /* quotedlg.c —— 提示语管理对话框
  *
  * 布局：
- *   ┌───────────────────────────────────────────────┐
- *   │ 更新频率： (·) 每小时  ( ) 每天                │
- *   ├──────────────────┬────────────────────────────┤
- *   │ 组列表（复选）    │ 选中组的条目列表           │
- *   │ ☑ 格言            │  · 勿以善小而不为…  [改][删]│
- *   │ ☑ 诗词            │  · 己所不欲…        [改][删]│
- *   │ ☐ 藏文            │                            │
- *   │ [新建组][改名][删] │ [输入框 ................][添加]│
- *   ├──────────────────┴────────────────────────────┤
- *   │ 预览： “……”                          [保存并关闭]│
- *   └───────────────────────────────────────────────┘
+ *   ┌──────────────────────────────────────────────────────┐
+ *   │ 更新频率  每 [ 1 ] [分钟▾]   （秒 / 分钟 / 小时 / 天） │
+ *   │ 提示语样式 字体 [______] 字号 [10] px  [ ] 斜体        │
+ *   ├──────────────────┬───────────────────────────────────┤
+ *   │ 语料组（复选）    │ 选中组的条目列表                   │
+ *   │ ☑ 格言            │  · 勿以善小而不为…        [改][删] │
+ *   │ ☑ 诗词            │  · 己所不欲…              [改][删] │
+ *   │ ☐ 藏文            │                                   │
+ *   │ [新建组][改名][删] │ [多行输入框 ..................]     │
+ *   │                  │                    [添加]         │
+ *   ├──────────────────┴───────────────────────────────────┤
+ *   │ 预览（可多行）： “……”     [编辑 JSON 文件][重新载入]   │
+ *   │ 所有修改即时保存                          （状态文字）  │
+ *   └──────────────────────────────────────────────────────┘
  *
  * 所有编辑操作直接改进内存模型（Quotes），每次改动后立即 quotes_save()
  * 落盘并通知宿主刷新浮窗 —— 不需要「保存」按钮也不会丢。
+ *
+ * 条目支持多行（在文本框里回车即可换行，例如一首完整的诗词）。
+ * 高级用户可点「编辑 JSON 文件」用系统编辑器直接改 quotes.json，
+ * 改完点「重新载入」或重新打开本窗口即可生效。
  */
 #include "quotedlg.h"
 #include "json.h"
@@ -26,12 +33,15 @@ struct QuoteDlg {
     void *cb_data;
 
     GtkWidget *win;
-    GtkWidget *rb_hourly;
-    GtkWidget *rb_daily;
+    GtkWidget *unit_combo;    /* 更新单位：秒 / 分钟 / 小时 / 天 */
+    GtkWidget *value_spin;    /* 更新数值：每 N 个时间单位换一条 */
+    GtkWidget *font_entry;    /* 字体族，留空 = 默认 */
+    GtkWidget *size_spin;     /* 字号（px），0 = 默认 */
+    GtkWidget *italic_check;  /* 是否斜体 */
     GtkWidget *group_list;    /* GtkBox 装组行 */
     GtkWidget *item_title;    /* 右栏标题：当前组名 */
     GtkWidget *item_list;     /* GtkBox 装条目行 */
-    GtkWidget *item_entry;    /* 新条目输入框 */
+    GtkWidget *item_view;     /* 新条目输入（多行 GtkTextView） */
     GtkWidget *preview;       /* 预览标签 */
     GtkWidget *status;        /* 底部小字提示 */
     int sel_group;            /* 当前选中的组下标，-1 表示无 */
@@ -41,6 +51,8 @@ struct QuoteDlg {
 static void rebuild_groups(QuoteDlg *d);
 static void rebuild_items(QuoteDlg *d);
 static void refresh_preview(QuoteDlg *d);
+static void refresh_freq_controls(QuoteDlg *d);
+static void refresh_style_controls(QuoteDlg *d);
 
 /* 统一收尾：保存 + 通知 + 刷新预览与状态 */
 static void commit(QuoteDlg *d, const char *msg) {
@@ -55,13 +67,112 @@ static void commit(QuoteDlg *d, const char *msg) {
 
 /* ---------- 频率 ---------- */
 
-static void on_freq_toggled(GtkToggleButton *b, gpointer data) {
+static const char *unit_label(QuotesUnit u) {
+    switch (u) {
+    case QUOTES_UNIT_SEC:  return "秒";
+    case QUOTES_UNIT_MIN:  return "分钟";
+    case QUOTES_UNIT_DAY:  return "天";
+    case QUOTES_UNIT_HOUR:
+    default:               return "小时";
+    }
+}
+
+static void freq_desc(Quotes *q, char *buf, size_t n) {
+    snprintf(buf, n, "每 %d %s", quotes_get_value(q), unit_label(quotes_get_unit(q)));
+}
+
+static void refresh_freq_controls(QuoteDlg *d) {
+    if (!d || !d->unit_combo || !d->value_spin) return;
+    gboolean old = d->lock;
+    d->lock = TRUE;
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->unit_combo),
+                             (int)quotes_get_unit(d->q));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->value_spin),
+                              quotes_get_value(d->q));
+    d->lock = old;
+}
+
+static void on_unit_changed(GtkComboBox *c, gpointer data) {
     QuoteDlg *d = (QuoteDlg *)data;
     if (d->lock) return;
-    if (!gtk_toggle_button_get_active(b)) return;
-    quotes_set_freq(d->q, (b == GTK_TOGGLE_BUTTON(d->rb_daily))
-                               ? QUOTES_DAILY : QUOTES_HOURLY);
-    commit(d, "更新频率已保存");
+    int idx = gtk_combo_box_get_active(c);
+    if (idx < 0) return;
+    quotes_set_unit(d->q, (QuotesUnit)idx);
+    char buf[64], msg[96];
+    freq_desc(d->q, buf, sizeof(buf));
+    snprintf(msg, sizeof(msg), "更新频率已改为：%s", buf);
+    commit(d, msg);
+}
+
+static void on_value_changed(GtkSpinButton *s, gpointer data) {
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (d->lock) return;
+    quotes_set_value(d->q, (int)gtk_spin_button_get_value(s));
+    char buf[64], msg[96];
+    freq_desc(d->q, buf, sizeof(buf));
+    snprintf(msg, sizeof(msg), "更新频率已改为：%s", buf);
+    commit(d, msg);
+}
+
+/* ---------- 样式 ---------- */
+
+static void refresh_style_controls(QuoteDlg *d) {
+    if (!d || !d->font_entry) return;
+    gboolean old = d->lock;
+    d->lock = TRUE;
+    const QuotesStyle *st = quotes_get_style(d->q);
+    gtk_entry_set_text(GTK_ENTRY(d->font_entry), st->font);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->size_spin), st->size);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->italic_check),
+                                 st->italic ? TRUE : FALSE);
+    d->lock = old;
+}
+
+/* 取当前控件值写入样式模型并保存 */
+static void apply_style_from_controls(QuoteDlg *d, const char *msg) {
+    QuotesStyle st;
+    memset(&st, 0, sizeof(st));
+    const char *f = gtk_entry_get_text(GTK_ENTRY(d->font_entry));
+    snprintf(st.font, sizeof(st.font), "%s", f ? f : "");
+    /* 去掉前后空白 */
+    char *trim = g_strstrip(g_strdup(st.font));
+    snprintf(st.font, sizeof(st.font), "%s", trim);
+    g_free(trim);
+    st.size = (int)gtk_spin_button_get_value(GTK_SPIN_BUTTON(d->size_spin));
+    st.italic = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->italic_check)) ? 1 : 0;
+    quotes_set_style(d->q, &st);
+    commit(d, msg);
+}
+
+static void on_font_changed(GtkEditable *e, gpointer data) {
+    (void)e;
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (d->lock) return;
+    apply_style_from_controls(d, "字体已保存");
+}
+
+static void on_size_changed(GtkSpinButton *s, gpointer data) {
+    (void)s;
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (d->lock) return;
+    apply_style_from_controls(d, "字号已保存");
+}
+
+static void on_italic_toggled(GtkToggleButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (d->lock) return;
+    apply_style_from_controls(d, "斜体设置已保存");
+}
+
+static void on_style_reset(GtkButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    QuotesStyle st;
+    memset(&st, 0, sizeof(st));
+    quotes_set_style(d->q, &st);
+    refresh_style_controls(d);
+    commit(d, "已恢复默认样式");
 }
 
 /* ---------- 预览 ---------- */
@@ -70,14 +181,29 @@ static void refresh_preview(QuoteDlg *d) {
     if (!d->preview) return;
     char *p = quotes_pick(d->q);
     if (p && p[0]) {
-        gchar *t = g_strdup_printf("预览（%s）： “%s”",
-            quotes_get_freq(d->q) == QUOTES_DAILY ? "每日" : "每小时", p);
+        char fd[64];
+        freq_desc(d->q, fd, sizeof(fd));
+        gchar *t = g_strdup_printf("预览（%s）： “%s”", fd, p);
         gtk_label_set_text(GTK_LABEL(d->preview), t);
         g_free(t);
     } else {
         gtk_label_set_text(GTK_LABEL(d->preview), "预览： 当前没有启用的条目");
     }
     free(p);
+}
+
+/* ---------- 多行文本框工具 ---------- */
+
+static char *textview_get_text(GtkWidget *tv) {
+    GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
+    GtkTextIter s, e;
+    gtk_text_buffer_get_bounds(b, &s, &e);
+    return gtk_text_buffer_get_text(b, &s, &e, FALSE);
+}
+
+static void textview_set_text(GtkWidget *tv, const char *txt) {
+    GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
+    gtk_text_buffer_set_text(b, txt ? txt : "", -1);
 }
 
 /* ---------- 左栏：组列表 ---------- */
@@ -213,6 +339,7 @@ static void rebuild_groups(QuoteDlg *d) {
     int n = quotes_group_count(d->q);
     if (d->sel_group < 0 || d->sel_group >= n) d->sel_group = n > 0 ? 0 : -1;
 
+    gboolean old_lock = d->lock;
     d->lock = TRUE;
     clear_box(d->group_list);
     for (int gi = 0; gi < n; gi++) {
@@ -243,7 +370,7 @@ static void rebuild_groups(QuoteDlg *d) {
         gtk_box_pack_start(GTK_BOX(d->group_list), line, FALSE, FALSE, 0);
         gtk_widget_show_all(line);
     }
-    d->lock = FALSE;
+    d->lock = old_lock;
 }
 
 /* ---------- 右栏：条目列表 ---------- */
@@ -254,25 +381,42 @@ static void on_item_edit_open(GtkButton *b, gpointer data) {
     if (d->sel_group < 0) return;
     const char *cur = quotes_item_get(d->q, d->sel_group, ii);
 
-    GtkWidget *dlg = gtk_dialog_new_with_buttons("编辑条目", GTK_WINDOW(d->win),
+    GtkWidget *dlg = gtk_dialog_new_with_buttons("编辑条目（可多行）",
+        GTK_WINDOW(d->win),
         GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
         "取消", GTK_RESPONSE_CANCEL, "确定", GTK_RESPONSE_OK, NULL);
-    gtk_window_set_default_size(GTK_WINDOW(dlg), 420, -1);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 440, 200);
     GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_container_set_border_width(GTK_CONTAINER(box), 12);
     gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
-    GtkWidget *ent = gtk_entry_new();
-    gtk_entry_set_text(GTK_ENTRY(ent), cur);
-    gtk_editable_select_region(GTK_EDITABLE(ent), 0, -1);
-    gtk_box_pack_start(GTK_BOX(box), ent, FALSE, FALSE, 0);
+
+    GtkWidget *hint = gtk_label_new("回车换行，可写整首诗词；「确定」即保存");
+    gtk_widget_set_name(hint, "qlabel");
+    gtk_label_set_xalign(GTK_LABEL(hint), 0.0);
+    gtk_box_pack_start(GTK_BOX(box), hint, FALSE, FALSE, 0);
+
+    GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_size_request(sw, -1, 100);
+    GtkWidget *tv = gtk_text_view_new();
+    gtk_widget_set_name(tv, "qtext");
+    gtk_widget_set_name(sw, "qtvsw");
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 4);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 4);
+    textview_set_text(tv, cur);
+    gtk_container_add(GTK_CONTAINER(sw), tv);
+    gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
     gtk_widget_show_all(dlg);
 
     if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
-        if (quotes_item_set(d->q, d->sel_group, ii,
-                            gtk_entry_get_text(GTK_ENTRY(ent)))) {
+        char *txt = textview_get_text(tv);
+        if (quotes_item_set(d->q, d->sel_group, ii, txt)) {
             commit(d, "已修改");
         }
+        g_free(txt);
     }
     gtk_widget_destroy(dlg);
     rebuild_items(d);
@@ -291,19 +435,18 @@ static void on_item_remove(GtkButton *b, gpointer data) {
 static void on_item_add(GtkButton *b, gpointer data) {
     (void)b;
     QuoteDlg *d = (QuoteDlg *)data;
-    if (d->sel_group < 0 || !d->item_entry) return;
-    const char *t = gtk_entry_get_text(GTK_ENTRY(d->item_entry));
-    if (!t || !*t) return;
-    if (quotes_item_add(d->q, d->sel_group, t) >= 0) {
-        gtk_entry_set_text(GTK_ENTRY(d->item_entry), "");
-        commit(d, "已添加条目");
-        rebuild_items(d);
+    if (d->sel_group < 0 || !d->item_view) return;
+    char *t = textview_get_text(d->item_view);
+    if (t && *t) {
+        if (quotes_item_add(d->q, d->sel_group, t) >= 0) {
+            textview_set_text(d->item_view, "");
+            commit(d, "已添加条目");
+            rebuild_items(d);
+        } else {
+            commit(d, "添加失败：内容为空白");
+        }
     }
-}
-
-static void on_item_entry_activate(GtkEntry *e, gpointer data) {
-    on_item_add(NULL, data);
-    (void)e;
+    g_free(t);
 }
 
 static void rebuild_items(QuoteDlg *d) {
@@ -312,7 +455,7 @@ static void rebuild_items(QuoteDlg *d) {
         gtk_label_set_text(GTK_LABEL(d->item_title), "（请选择左侧的组）");
         return;
     }
-    char buf[128];
+    char buf[160];
     snprintf(buf, sizeof(buf), "%s（%d 条）",
              quotes_group_name(d->q, d->sel_group),
              quotes_item_count(d->q, d->sel_group));
@@ -335,18 +478,22 @@ static void rebuild_items(QuoteDlg *d) {
         gtk_label_set_xalign(GTK_LABEL(lab), 0.0);
         gtk_label_set_line_wrap(GTK_LABEL(lab), TRUE);
         gtk_label_set_max_width_chars(GTK_LABEL(lab), 40);
+        gtk_label_set_selectable(GTK_LABEL(lab), FALSE);
+        gtk_widget_set_valign(lab, GTK_ALIGN_START);
         gtk_box_pack_start(GTK_BOX(row), lab, TRUE, TRUE, 0);
 
         /* pack_end 从右往左排：先塞「删」，再塞「改」，最终自左向右
          * 就是「改 · 删」—— 右侧是破坏性操作，符合习惯。 */
         GtkWidget *bd = gtk_button_new_with_label("删");
         gtk_widget_set_name(bd, "mini_danger");
+        gtk_widget_set_valign(bd, GTK_ALIGN_START);
         g_object_set_data(G_OBJECT(bd), "ii", GINT_TO_POINTER(ii));
         g_signal_connect(bd, "clicked", G_CALLBACK(on_item_remove), d);
         gtk_box_pack_end(GTK_BOX(row), bd, FALSE, FALSE, 0);
 
         GtkWidget *be = gtk_button_new_with_label("改");
         gtk_widget_set_name(be, "mini");
+        gtk_widget_set_valign(be, GTK_ALIGN_START);
         g_object_set_data(G_OBJECT(be), "ii", GINT_TO_POINTER(ii));
         g_signal_connect(be, "clicked", G_CALLBACK(on_item_edit_open), d);
         gtk_box_pack_end(GTK_BOX(row), be, FALSE, FALSE, 0);
@@ -354,6 +501,48 @@ static void rebuild_items(QuoteDlg *d) {
         gtk_box_pack_start(GTK_BOX(d->item_list), row, FALSE, FALSE, 0);
         gtk_widget_show_all(row);
     }
+}
+
+/* ---------- 直接编辑 JSON 文件 ---------- */
+
+static void on_open_json(GtkButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    quotes_save(d->q);   /* 先把当前模型落盘，避免编辑器里看到旧内容 */
+
+    const char *path = quotes_path(d->q);
+    if (!path || !path[0]) return;
+    char *qpath = g_shell_quote(path);
+    char *cmd = g_strdup_printf("xdg-open %s", qpath);
+    GError *err = NULL;
+    if (!g_spawn_command_line_async(cmd, &err)) {
+        if (err) g_error_free(err);
+        if (d->status)
+            gtk_label_set_text(GTK_LABEL(d->status), "打开失败：请手动编辑 quotes.json");
+    } else if (d->status) {
+        gtk_label_set_text(GTK_LABEL(d->status),
+            "已用默认程序打开 quotes.json；改完请点「重新载入」");
+    }
+    g_free(cmd);
+    g_free(qpath);
+}
+
+static void on_reload_json(GtkButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    quotes_reload(d->q);
+    /* 组数可能变了，修正选中下标，再整体回填 */
+    if (d->sel_group >= quotes_group_count(d->q))
+        d->sel_group = quotes_group_count(d->q) - 1;
+    if (d->sel_group < 0 && quotes_group_count(d->q) > 0) d->sel_group = 0;
+    refresh_freq_controls(d);
+    refresh_style_controls(d);
+    rebuild_groups(d);
+    rebuild_items(d);
+    refresh_preview(d);
+    if (d->changed_cb) d->changed_cb(d->cb_data);
+    if (d->status)
+        gtk_label_set_text(GTK_LABEL(d->status), "已从 quotes.json 重新载入");
 }
 
 /* ---------- 创建 ---------- */
@@ -372,11 +561,19 @@ static void apply_css(void) {
         "#qstatus { color: #9a8b76; font-size: 11px; }\n"
         "#qpreview { color: #6b5a44; font-size: 12px; }\n"
         "#qrow { padding: 1px 0; }\n"
+        "#qtext, #qtext text { background: #fffdf9; color: #3a342c;"
+        "  font-family: 'Noto Serif CJK SC', serif; font-size: 12.5px; }\n"
+        "scrolledwindow#qtvsw { background: #fffdf9; border: 1px solid #d6c6a6;"
+        "  border-radius: 6px; }\n"
+        "entry { min-height: 24px; font-size: 12.5px; }\n"
+        "spinbutton { font-size: 12.5px; }\n"
+        "combobox button { font-size: 12.5px; min-height: 24px; }\n"
         "button#qselect { background: transparent; border: none;"
         "  box-shadow: none; padding: 2px 4px; min-height: 0; }\n"
         "button#qselect.on { background: #f2e4cb; border-radius: 4px; }\n"
         "button#qselect:hover { background: #f8efe1; border-radius: 4px; }\n"
         "checkbutton#qcheck label { font-size: 12.5px; color: #3a342c; }\n"
+        "checkbutton#qitalic label { font-size: 12.5px; color: #3a342c; }\n"
         "button#mini { background: #fff; border: 1px solid #ddd0b8;"
         "  border-radius: 6px; box-shadow: none; padding: 2px 8px;"
         "  font-size: 11px; color: #6b5a44; min-height: 16px; }\n"
@@ -411,7 +608,7 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     d->win = win;
     gtk_window_set_title(GTK_WINDOW(win), "提示语管理");
-    gtk_window_set_default_size(GTK_WINDOW(win), 720, 520);
+    gtk_window_set_default_size(GTK_WINDOW(win), 760, 580);
     gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
     gtk_window_set_icon_name(GTK_WINDOW(win), "luntib");
     g_signal_connect(win, "delete-event", G_CALLBACK(on_win_delete), d);
@@ -420,30 +617,97 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     gtk_widget_set_name(root, "qdroot");
     gtk_container_add(GTK_CONTAINER(win), root);
 
-    /* 顶行：更新频率 */
-    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    gtk_container_set_border_width(GTK_CONTAINER(top), 10);
+    /* ---- 设置区：频率 + 样式 ---- */
+    GtkWidget *cfg = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_container_set_border_width(GTK_CONTAINER(cfg), 12);
+
+    /* 第一行：更新频率 —— 每 [数值] [单位] */
+    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *fl = gtk_label_new("更新频率");
     gtk_widget_set_name(fl, "qhead");
     gtk_box_pack_start(GTK_BOX(top), fl, FALSE, FALSE, 0);
 
-    d->rb_hourly = gtk_radio_button_new_with_label(NULL, "每小时换一条");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->rb_hourly),
-        quotes_get_freq(q) == QUOTES_HOURLY);
-    g_signal_connect(d->rb_hourly, "toggled", G_CALLBACK(on_freq_toggled), d);
-    gtk_box_pack_start(GTK_BOX(top), d->rb_hourly, FALSE, FALSE, 0);
+    GtkWidget *every = gtk_label_new("每");
+    gtk_widget_set_name(every, "qlabel");
+    gtk_box_pack_start(GTK_BOX(top), every, FALSE, FALSE, 4);
 
-    d->rb_daily = gtk_radio_button_new_with_label_from_widget(
-        GTK_RADIO_BUTTON(d->rb_hourly), "每天换一条");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->rb_daily),
-        quotes_get_freq(q) == QUOTES_DAILY);
-    g_signal_connect(d->rb_daily, "toggled", G_CALLBACK(on_freq_toggled), d);
-    gtk_box_pack_start(GTK_BOX(top), d->rb_daily, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(root), top, FALSE, FALSE, 0);
+    d->value_spin = gtk_spin_button_new_with_range(1, 999, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->value_spin), quotes_get_value(q));
+    gtk_entry_set_width_chars(GTK_ENTRY(d->value_spin), 3);
+    gtk_widget_set_tooltip_text(d->value_spin, "每隔多少个时间单位换一条提示语");
+    gtk_box_pack_start(GTK_BOX(top), d->value_spin, FALSE, FALSE, 0);
 
-    /* 主体：左组 / 右条目 */
+    d->unit_combo = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->unit_combo), "秒");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->unit_combo), "分钟");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->unit_combo), "小时");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->unit_combo), "天");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->unit_combo), (int)quotes_get_unit(q));
+    gtk_widget_set_tooltip_text(d->unit_combo, "更新周期单位：秒 / 分钟 / 小时 / 天");
+    g_signal_connect(d->value_spin, "value-changed", G_CALLBACK(on_value_changed), d);
+    g_signal_connect(d->unit_combo, "changed", G_CALLBACK(on_unit_changed), d);
+    gtk_box_pack_start(GTK_BOX(top), d->unit_combo, FALSE, FALSE, 0);
+
+    GtkWidget *fhint = gtk_label_new("换一条提示语（例如：每 5 分钟、每 1 小时、每 1 天）");
+    gtk_widget_set_name(fhint, "qlabel");
+    gtk_box_pack_start(GTK_BOX(top), fhint, FALSE, FALSE, 10);
+    gtk_box_pack_start(GTK_BOX(cfg), top, FALSE, FALSE, 0);
+
+    /* 第二行：提示语样式 —— 字体 / 字号 / 斜体 */
+    GtkWidget *srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *sl = gtk_label_new("提示语样式");
+    gtk_widget_set_name(sl, "qhead");
+    gtk_box_pack_start(GTK_BOX(srow), sl, FALSE, FALSE, 0);
+
+    GtkWidget *fontl = gtk_label_new("字体");
+    gtk_widget_set_name(fontl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(srow), fontl, FALSE, FALSE, 4);
+
+    d->font_entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->font_entry),
+                                   "留空 = 默认字体");
+    gtk_entry_set_width_chars(GTK_ENTRY(d->font_entry), 22);
+    gtk_widget_set_tooltip_text(d->font_entry,
+        "字体族名称，例如 Noto Serif CJK SC、Noto Sans CJK SC、KaiTi、serif；留空用默认");
+    g_signal_connect(d->font_entry, "changed", G_CALLBACK(on_font_changed), d);
+    gtk_box_pack_start(GTK_BOX(srow), d->font_entry, FALSE, FALSE, 0);
+
+    GtkWidget *sizel = gtk_label_new("字号");
+    gtk_widget_set_name(sizel, "qlabel");
+    gtk_box_pack_start(GTK_BOX(srow), sizel, FALSE, FALSE, 4);
+
+    d->size_spin = gtk_spin_button_new_with_range(0, 48, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->size_spin),
+                              quotes_get_style(q)->size);
+    gtk_entry_set_width_chars(GTK_ENTRY(d->size_spin), 3);
+    gtk_widget_set_tooltip_text(d->size_spin, "字号（像素）；0 = 默认 10.5px");
+    g_signal_connect(d->size_spin, "value-changed", G_CALLBACK(on_size_changed), d);
+    gtk_box_pack_start(GTK_BOX(srow), d->size_spin, FALSE, FALSE, 0);
+
+    GtkWidget *pxl = gtk_label_new("px（0 = 默认）");
+    gtk_widget_set_name(pxl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(srow), pxl, FALSE, FALSE, 0);
+
+    d->italic_check = gtk_check_button_new_with_label("斜体");
+    gtk_widget_set_name(d->italic_check, "qitalic");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->italic_check),
+                                 quotes_get_style(q)->italic ? TRUE : FALSE);
+    g_signal_connect(d->italic_check, "toggled", G_CALLBACK(on_italic_toggled), d);
+    gtk_box_pack_start(GTK_BOX(srow), d->italic_check, FALSE, FALSE, 6);
+
+    GtkWidget *breset = gtk_button_new_with_label("恢复默认");
+    gtk_widget_set_name(breset, "mini");
+    g_signal_connect(breset, "clicked", G_CALLBACK(on_style_reset), d);
+    gtk_box_pack_start(GTK_BOX(srow), breset, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(cfg), srow, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(root), cfg, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(root), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL),
+                       FALSE, FALSE, 0);
+
+    /* ---- 主体：左组 / 右条目 ---- */
     GtkWidget *body = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    gtk_container_set_border_width(GTK_CONTAINER(body), 6);
+    gtk_container_set_border_width(GTK_CONTAINER(body), 8);
     gtk_box_pack_start(GTK_BOX(root), body, TRUE, TRUE, 0);
 
     /* 左栏 */
@@ -498,33 +762,86 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     gtk_container_add(GTK_CONTAINER(isw), ilist);
     gtk_box_pack_start(GTK_BOX(right), isw, TRUE, TRUE, 0);
 
+    /* 新条目：多行文本框（回车换行，例如整首诗词） */
+    GtkWidget *addhint = gtk_label_new("新条目（可多行：回车换行，例如一首完整的诗词）");
+    gtk_widget_set_name(addhint, "qlabel");
+    gtk_label_set_xalign(GTK_LABEL(addhint), 0.0);
+    gtk_box_pack_start(GTK_BOX(right), addhint, FALSE, FALSE, 0);
+
     GtkWidget *addrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    d->item_entry = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(d->item_entry),
-                                   "输入一条新提示语，回车或点「添加」");
-    g_signal_connect(d->item_entry, "activate",
-                     G_CALLBACK(on_item_entry_activate), d);
-    gtk_box_pack_start(GTK_BOX(addrow), d->item_entry, TRUE, TRUE, 0);
+    GtkWidget *tvs = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tvs),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_size_request(tvs, -1, 64);
+    GtkWidget *tv = gtk_text_view_new();
+    gtk_widget_set_name(tv, "qtext");
+    gtk_widget_set_name(tvs, "qtvsw");
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 4);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 4);
+    d->item_view = tv;
+    gtk_container_add(GTK_CONTAINER(tvs), tv);
+    gtk_box_pack_start(GTK_BOX(addrow), tvs, TRUE, TRUE, 0);
+
     GtkWidget *badditem = gtk_button_new_with_label("添加");
     gtk_widget_set_name(badditem, "mini");
+    gtk_widget_set_valign(badditem, GTK_ALIGN_END);
     g_signal_connect(badditem, "clicked", G_CALLBACK(on_item_add), d);
     gtk_box_pack_start(GTK_BOX(addrow), badditem, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(right), addrow, FALSE, FALSE, 0);
 
-    /* 底部：预览 + 状态 */
-    GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    /* ---- 底部：预览 + JSON 编辑入口 + 状态 ---- */
+    GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_container_set_border_width(GTK_CONTAINER(foot), 10);
+
+    GtkWidget *prow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     d->preview = gtk_label_new("预览：");
     gtk_widget_set_name(d->preview, "qpreview");
     gtk_label_set_xalign(GTK_LABEL(d->preview), 0.0);
-    gtk_label_set_ellipsize(GTK_LABEL(d->preview), PANGO_ELLIPSIZE_END);
-    gtk_box_pack_start(GTK_BOX(foot), d->preview, TRUE, TRUE, 0);
+    gtk_label_set_line_wrap(GTK_LABEL(d->preview), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(d->preview), 52);
+    gtk_box_pack_start(GTK_BOX(prow), d->preview, TRUE, TRUE, 0);
+
+    /* 直接编辑 quotes.json 的入口放在这里（原来在浮窗右键菜单里） */
+    GtkWidget *bjson = gtk_button_new_with_label("编辑 JSON 文件…");
+    gtk_widget_set_name(bjson, "mini");
+    gtk_widget_set_tooltip_text(bjson,
+        "用系统默认编辑器打开 quotes.json，直接改配置；改完点「重新载入」");
+    g_signal_connect(bjson, "clicked", G_CALLBACK(on_open_json), d);
+    gtk_box_pack_end(GTK_BOX(prow), bjson, FALSE, FALSE, 0);
+
+    GtkWidget *breload = gtk_button_new_with_label("重新载入");
+    gtk_widget_set_name(breload, "mini");
+    gtk_widget_set_tooltip_text(breload, "从 quotes.json 重新读取配置（外部改完后点这里）");
+    g_signal_connect(breload, "clicked", G_CALLBACK(on_reload_json), d);
+    gtk_box_pack_end(GTK_BOX(prow), breload, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(foot), prow, FALSE, FALSE, 0);
+
+    GtkWidget *srow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     d->status = gtk_label_new("所有修改即时保存");
     gtk_widget_set_name(d->status, "qstatus");
-    gtk_box_pack_end(GTK_BOX(foot), d->status, FALSE, FALSE, 0);
+    gtk_label_set_xalign(GTK_LABEL(d->status), 0.0);
+    gtk_box_pack_start(GTK_BOX(srow2), d->status, TRUE, TRUE, 0);
+    GtkWidget *jpath = gtk_label_new("");
+    {
+        const char *pp = quotes_path(q);
+        if (pp) {
+            char *t = g_strdup_printf("配置文件：%s", pp);
+            gtk_label_set_text(GTK_LABEL(jpath), t);
+            gtk_widget_set_tooltip_text(jpath, pp);
+            g_free(t);
+        }
+    }
+    gtk_widget_set_name(jpath, "qstatus");
+    gtk_label_set_ellipsize(GTK_LABEL(jpath), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_max_width_chars(GTK_LABEL(jpath), 46);
+    gtk_box_pack_end(GTK_BOX(srow2), jpath, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(foot), srow2, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(root), foot, FALSE, FALSE, 0);
 
     d->lock = TRUE;
+    refresh_freq_controls(d);
+    refresh_style_controls(d);
     rebuild_groups(d);
     rebuild_items(d);
     refresh_preview(d);
@@ -541,6 +858,8 @@ void quotedlg_present(QuoteDlg *d) {
     gtk_widget_show_all(d->win);
     /* show_all 会把锁状态重置，重新回填一次选中态 */
     d->lock = TRUE;
+    refresh_freq_controls(d);
+    refresh_style_controls(d);
     rebuild_groups(d);
     rebuild_items(d);
     refresh_preview(d);
@@ -556,10 +875,14 @@ void quotedlg_destroy(QuoteDlg *d) {
 
 void quotedlg_reload(QuoteDlg *d) {
     if (!d) return;
+    /* 外部可能改过 quotes.json，先重读文件再回填界面 */
+    quotes_reload(d->q);
+    if (d->sel_group >= quotes_group_count(d->q))
+        d->sel_group = quotes_group_count(d->q) - 1;
+    if (d->sel_group < 0 && quotes_group_count(d->q) > 0) d->sel_group = 0;
     d->lock = TRUE;
-    if (d->rb_hourly)
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->rb_hourly),
-            quotes_get_freq(d->q) == QUOTES_HOURLY);
+    refresh_freq_controls(d);
+    refresh_style_controls(d);
     rebuild_groups(d);
     rebuild_items(d);
     refresh_preview(d);
