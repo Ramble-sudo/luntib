@@ -9,6 +9,8 @@
 #include "engine.h"
 #include "mainwin.h"
 #include "widget.h"
+#include "quotedlg.h"
+#include "quotes.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -186,6 +188,20 @@ int main(int argc, char **argv) {
         snprintf(path, sizeof(path), "%s-no-detail.png", prefix);
         dump_widget(mainwin_widget(mw), path, 1);
         mainwin_set_detail_visible(mw, TRUE);
+    }
+
+    /* ---- 10) 提示语管理对话框 ---- */
+    {
+        char *qp = g_build_filename(dir, "quotes.json", NULL);
+        Quotes *q = quotes_new(qp);
+        QuoteDlg *qd = quotedlg_create(q, NULL, NULL);
+        quotedlg_present(qd);
+        pump(6);
+        snprintf(path, sizeof(path), "%s-quotedlg.png", prefix);
+        dump_widget(quotedlg_window(qd), path, 1);
+        quotedlg_destroy(qd);
+        quotes_free(q);
+        g_free(qp);
     }
 
     mainwin_destroy(mw);

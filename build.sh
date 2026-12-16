@@ -25,7 +25,7 @@ LIBS="-lduktape -lm"
 
 # 全部源码（不含测试）
 SRCS_CORE="src/engine.c src/cache.c src/json.c"
-SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c"
+SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c src/quotedlg.c"
 SRCS_MAIN="$SRCS_CORE $SRCS_UI src/tray.c"
 
 pkg_flags() { pkg-config --cflags --libs "$@" 2>/dev/null || return 1; }
@@ -110,7 +110,7 @@ test)
 
     echo ""
     echo "===== 4. 挂件行为 ====="
-    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c
+    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c
     ./build/test_widget
 
     echo ""

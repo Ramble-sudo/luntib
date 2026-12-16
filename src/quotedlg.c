@@ -1,0 +1,567 @@
+/* quotedlg.c —— 提示语管理对话框
+ *
+ * 布局：
+ *   ┌───────────────────────────────────────────────┐
+ *   │ 更新频率： (·) 每小时  ( ) 每天                │
+ *   ├──────────────────┬────────────────────────────┤
+ *   │ 组列表（复选）    │ 选中组的条目列表           │
+ *   │ ☑ 格言            │  · 勿以善小而不为…  [改][删]│
+ *   │ ☑ 诗词            │  · 己所不欲…        [改][删]│
+ *   │ ☐ 藏文            │                            │
+ *   │ [新建组][改名][删] │ [输入框 ................][添加]│
+ *   ├──────────────────┴────────────────────────────┤
+ *   │ 预览： “……”                          [保存并关闭]│
+ *   └───────────────────────────────────────────────┘
+ *
+ * 所有编辑操作直接改进内存模型（Quotes），每次改动后立即 quotes_save()
+ * 落盘并通知宿主刷新浮窗 —— 不需要「保存」按钮也不会丢。
+ */
+#include "quotedlg.h"
+#include "json.h"
+#include <string.h>
+
+struct QuoteDlg {
+    Quotes *q;
+    void (*changed_cb)(void *);
+    void *cb_data;
+
+    GtkWidget *win;
+    GtkWidget *rb_hourly;
+    GtkWidget *rb_daily;
+    GtkWidget *group_list;    /* GtkBox 装组行 */
+    GtkWidget *item_title;    /* 右栏标题：当前组名 */
+    GtkWidget *item_list;     /* GtkBox 装条目行 */
+    GtkWidget *item_entry;    /* 新条目输入框 */
+    GtkWidget *preview;       /* 预览标签 */
+    GtkWidget *status;        /* 底部小字提示 */
+    int sel_group;            /* 当前选中的组下标，-1 表示无 */
+    gboolean lock;            /* 控件回填时屏蔽 changed 回调 */
+};
+
+static void rebuild_groups(QuoteDlg *d);
+static void rebuild_items(QuoteDlg *d);
+static void refresh_preview(QuoteDlg *d);
+
+/* 统一收尾：保存 + 通知 + 刷新预览与状态 */
+static void commit(QuoteDlg *d, const char *msg) {
+    quotes_save(d->q);
+    refresh_preview(d);
+    if (d->changed_cb) d->changed_cb(d->cb_data);
+    if (d->status) {
+        if (msg) gtk_label_set_text(GTK_LABEL(d->status), msg);
+        else gtk_label_set_text(GTK_LABEL(d->status), "已保存");
+    }
+}
+
+/* ---------- 频率 ---------- */
+
+static void on_freq_toggled(GtkToggleButton *b, gpointer data) {
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (d->lock) return;
+    if (!gtk_toggle_button_get_active(b)) return;
+    quotes_set_freq(d->q, (b == GTK_TOGGLE_BUTTON(d->rb_daily))
+                               ? QUOTES_DAILY : QUOTES_HOURLY);
+    commit(d, "更新频率已保存");
+}
+
+/* ---------- 预览 ---------- */
+
+static void refresh_preview(QuoteDlg *d) {
+    if (!d->preview) return;
+    char *p = quotes_pick(d->q);
+    if (p && p[0]) {
+        gchar *t = g_strdup_printf("预览（%s）： “%s”",
+            quotes_get_freq(d->q) == QUOTES_DAILY ? "每日" : "每小时", p);
+        gtk_label_set_text(GTK_LABEL(d->preview), t);
+        g_free(t);
+    } else {
+        gtk_label_set_text(GTK_LABEL(d->preview), "预览： 当前没有启用的条目");
+    }
+    free(p);
+}
+
+/* ---------- 左栏：组列表 ---------- */
+
+static void on_group_check(GtkToggleButton *b, gpointer data) {
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (d->lock) return;
+    int gi = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "gi"));
+    quotes_group_set_enabled(d->q, gi, gtk_toggle_button_get_active(b));
+    commit(d, "已切换组启用状态");
+}
+
+static void on_group_clicked(GtkButton *b, gpointer data) {
+    QuoteDlg *d = (QuoteDlg *)data;
+    int gi = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "gi"));
+    if (gi < 0 || gi >= quotes_group_count(d->q)) return;
+    if (d->sel_group == gi) return;
+    d->sel_group = gi;
+    rebuild_groups(d);
+    rebuild_items(d);
+}
+
+/* 新建组 / 改名 / 删除组 —— 统一用一个小输入框弹窗 */
+typedef enum { GR_OP_ADD, GR_OP_RENAME } GroupOp;
+
+static void do_group_op(QuoteDlg *d, GroupOp op) {
+    GtkWidget *dlg = gtk_dialog_new_with_buttons(
+        op == GR_OP_ADD ? "新建组" : "改组名",
+        GTK_WINDOW(d->win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        "取消", GTK_RESPONSE_CANCEL, "确定", GTK_RESPONSE_OK, NULL);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 300, -1);
+
+    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_container_set_border_width(GTK_CONTAINER(box), 12);
+    gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
+
+    GtkWidget *lab = gtk_label_new(op == GR_OP_ADD ? "组名（例如：格言、诗词、藏文）"
+                                                   : "新的组名");
+    gtk_label_set_xalign(GTK_LABEL(lab), 0.0);
+    gtk_box_pack_start(GTK_BOX(box), lab, FALSE, FALSE, 0);
+
+    GtkWidget *ent = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(ent), "组名");
+    if (op == GR_OP_RENAME && d->sel_group >= 0) {
+        gtk_entry_set_text(GTK_ENTRY(ent),
+                           quotes_group_name(d->q, d->sel_group));
+        gtk_editable_select_region(GTK_EDITABLE(ent), 0, -1);
+    }
+    gtk_box_pack_start(GTK_BOX(box), ent, FALSE, FALSE, 0);
+    gtk_widget_show_all(dlg);
+
+    gboolean ok = FALSE;
+    char *new_name = NULL;
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
+        const char *t = gtk_entry_get_text(GTK_ENTRY(ent));
+        if (t && *t) new_name = g_strdup(t);
+    }
+
+    if (new_name) {
+        if (op == GR_OP_ADD) {
+            int idx = quotes_group_add(d->q, new_name);
+            if (idx >= 0) {
+                d->sel_group = idx;
+                ok = TRUE;
+                commit(d, "已新建组");
+            } else {
+                commit(d, "新建失败：组名为空或与已有组重名");
+            }
+        } else if (d->sel_group >= 0) {
+            if (quotes_group_rename(d->q, d->sel_group, new_name)) {
+                ok = TRUE;
+                commit(d, "已改名");
+            } else {
+                commit(d, "改名失败：组名为空或与已有组重名");
+            }
+        }
+        g_free(new_name);
+    }
+    gtk_widget_destroy(dlg);
+
+    if (ok) {
+        rebuild_groups(d);
+        rebuild_items(d);
+    }
+}
+
+static void on_group_add(GtkButton *b, gpointer data) {
+    (void)b;
+    do_group_op((QuoteDlg *)data, GR_OP_ADD);
+}
+
+static void on_group_rename(GtkButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (d->sel_group < 0) return;
+    do_group_op(d, GR_OP_RENAME);
+}
+
+static void on_group_remove(GtkButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (d->sel_group < 0) return;
+    int gi = d->sel_group;
+    const char *name = quotes_group_name(d->q, gi);
+    GtkWidget *dlg = gtk_message_dialog_new(GTK_WINDOW(d->win),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL,
+        "删除「%s」整组（含其中所有条目）？", name);
+    gtk_window_set_title(GTK_WINDOW(dlg), "删除组");
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
+        if (quotes_group_remove(d->q, gi)) {
+            if (d->sel_group >= quotes_group_count(d->q))
+                d->sel_group = quotes_group_count(d->q) - 1;
+            commit(d, "已删除组");
+            rebuild_groups(d);
+            rebuild_items(d);
+        } else {
+            commit(d, "至少需要保留一个组，不能删");
+        }
+    }
+    gtk_widget_destroy(dlg);
+}
+
+static void clear_box(GtkWidget *box) {
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(box));
+    for (GList *i = ch; i; i = i->next) gtk_widget_destroy(GTK_WIDGET(i->data));
+    g_list_free(ch);
+}
+
+static void rebuild_groups(QuoteDlg *d) {
+    /* 选中的组已被删掉时修正下标 */
+    int n = quotes_group_count(d->q);
+    if (d->sel_group < 0 || d->sel_group >= n) d->sel_group = n > 0 ? 0 : -1;
+
+    d->lock = TRUE;
+    clear_box(d->group_list);
+    for (int gi = 0; gi < n; gi++) {
+        GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+        gtk_widget_set_name(line, "qline");
+
+        /* 复选框只管启用/停用，不带文字 */
+        GtkWidget *ck = gtk_check_button_new();
+        gtk_widget_set_name(ck, "qcheck");
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ck),
+                                     quotes_group_enabled(d->q, gi));
+        gtk_widget_set_tooltip_text(ck, "勾选后该组参与随机抽取");
+        g_object_set_data(G_OBJECT(ck), "gi", GINT_TO_POINTER(gi));
+        g_signal_connect(ck, "toggled", G_CALLBACK(on_group_check), d);
+        gtk_box_pack_start(GTK_BOX(line), ck, FALSE, FALSE, 0);
+
+        /* 组名按钮：点击选中该组，选中态加 on 类高亮 */
+        GtkWidget *sel = gtk_button_new_with_label(quotes_group_name(d->q, gi));
+        gtk_widget_set_name(sel, "qselect");
+        g_object_set_data(G_OBJECT(sel), "gi", GINT_TO_POINTER(gi));
+        g_signal_connect(sel, "clicked", G_CALLBACK(on_group_clicked), d);
+        if (gi == d->sel_group) {
+            GtkStyleContext *sc = gtk_widget_get_style_context(sel);
+            gtk_style_context_add_class(sc, "on");
+        }
+        gtk_box_pack_start(GTK_BOX(line), sel, TRUE, TRUE, 0);
+
+        gtk_box_pack_start(GTK_BOX(d->group_list), line, FALSE, FALSE, 0);
+        gtk_widget_show_all(line);
+    }
+    d->lock = FALSE;
+}
+
+/* ---------- 右栏：条目列表 ---------- */
+
+static void on_item_edit_open(GtkButton *b, gpointer data) {
+    QuoteDlg *d = (QuoteDlg *)data;
+    int ii = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "ii"));
+    if (d->sel_group < 0) return;
+    const char *cur = quotes_item_get(d->q, d->sel_group, ii);
+
+    GtkWidget *dlg = gtk_dialog_new_with_buttons("编辑条目", GTK_WINDOW(d->win),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        "取消", GTK_RESPONSE_CANCEL, "确定", GTK_RESPONSE_OK, NULL);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 420, -1);
+    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_container_set_border_width(GTK_CONTAINER(box), 12);
+    gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
+    GtkWidget *ent = gtk_entry_new();
+    gtk_entry_set_text(GTK_ENTRY(ent), cur);
+    gtk_editable_select_region(GTK_EDITABLE(ent), 0, -1);
+    gtk_box_pack_start(GTK_BOX(box), ent, FALSE, FALSE, 0);
+    gtk_widget_show_all(dlg);
+
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
+        if (quotes_item_set(d->q, d->sel_group, ii,
+                            gtk_entry_get_text(GTK_ENTRY(ent)))) {
+            commit(d, "已修改");
+        }
+    }
+    gtk_widget_destroy(dlg);
+    rebuild_items(d);
+}
+
+static void on_item_remove(GtkButton *b, gpointer data) {
+    QuoteDlg *d = (QuoteDlg *)data;
+    int ii = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "ii"));
+    if (d->sel_group < 0) return;
+    if (quotes_item_remove(d->q, d->sel_group, ii)) {
+        commit(d, "已删除条目");
+        rebuild_items(d);
+    }
+}
+
+static void on_item_add(GtkButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (d->sel_group < 0 || !d->item_entry) return;
+    const char *t = gtk_entry_get_text(GTK_ENTRY(d->item_entry));
+    if (!t || !*t) return;
+    if (quotes_item_add(d->q, d->sel_group, t) >= 0) {
+        gtk_entry_set_text(GTK_ENTRY(d->item_entry), "");
+        commit(d, "已添加条目");
+        rebuild_items(d);
+    }
+}
+
+static void on_item_entry_activate(GtkEntry *e, gpointer data) {
+    on_item_add(NULL, data);
+    (void)e;
+}
+
+static void rebuild_items(QuoteDlg *d) {
+    clear_box(d->item_list);
+    if (d->sel_group < 0 || d->sel_group >= quotes_group_count(d->q)) {
+        gtk_label_set_text(GTK_LABEL(d->item_title), "（请选择左侧的组）");
+        return;
+    }
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%s（%d 条）",
+             quotes_group_name(d->q, d->sel_group),
+             quotes_item_count(d->q, d->sel_group));
+    gtk_label_set_text(GTK_LABEL(d->item_title), buf);
+
+    int n = quotes_item_count(d->q, d->sel_group);
+    if (n == 0) {
+        GtkWidget *empty = gtk_label_new("这一组还没有条目，在下方输入框里添加");
+        gtk_widget_set_name(empty, "qempty");
+        gtk_label_set_xalign(GTK_LABEL(empty), 0.0);
+        gtk_box_pack_start(GTK_BOX(d->item_list), empty, FALSE, FALSE, 4);
+        gtk_widget_show(empty);
+        return;
+    }
+    for (int ii = 0; ii < n; ii++) {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        gtk_widget_set_name(row, "qrow");
+        GtkWidget *lab = gtk_label_new(quotes_item_get(d->q, d->sel_group, ii));
+        gtk_widget_set_name(lab, "qitem");
+        gtk_label_set_xalign(GTK_LABEL(lab), 0.0);
+        gtk_label_set_line_wrap(GTK_LABEL(lab), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(lab), 40);
+        gtk_box_pack_start(GTK_BOX(row), lab, TRUE, TRUE, 0);
+
+        /* pack_end 从右往左排：先塞「删」，再塞「改」，最终自左向右
+         * 就是「改 · 删」—— 右侧是破坏性操作，符合习惯。 */
+        GtkWidget *bd = gtk_button_new_with_label("删");
+        gtk_widget_set_name(bd, "mini_danger");
+        g_object_set_data(G_OBJECT(bd), "ii", GINT_TO_POINTER(ii));
+        g_signal_connect(bd, "clicked", G_CALLBACK(on_item_remove), d);
+        gtk_box_pack_end(GTK_BOX(row), bd, FALSE, FALSE, 0);
+
+        GtkWidget *be = gtk_button_new_with_label("改");
+        gtk_widget_set_name(be, "mini");
+        g_object_set_data(G_OBJECT(be), "ii", GINT_TO_POINTER(ii));
+        g_signal_connect(be, "clicked", G_CALLBACK(on_item_edit_open), d);
+        gtk_box_pack_end(GTK_BOX(row), be, FALSE, FALSE, 0);
+
+        gtk_box_pack_start(GTK_BOX(d->item_list), row, FALSE, FALSE, 0);
+        gtk_widget_show_all(row);
+    }
+}
+
+/* ---------- 创建 ---------- */
+
+static void apply_css(void) {
+    GtkCssProvider *css = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(css,
+        "#qdroot { background: #fbf8f2; }\n"
+        "#qdroot label { font-family: 'Noto Serif CJK SC', serif; }\n"
+        "#qdcol { background: #fffdf9; border: 1px solid #e8dfcf;"
+        "  border-radius: 8px; padding: 8px; }\n"
+        "#qlabel { font-size: 11.5px; color: #8b8275; }\n"
+        "#qhead { font-size: 13px; color: #6b4a2a; font-weight: bold; }\n"
+        "#qitem { font-size: 12.5px; color: #3a342c; }\n"
+        "#qempty { color: #a89e8e; font-size: 12px; }\n"
+        "#qstatus { color: #9a8b76; font-size: 11px; }\n"
+        "#qpreview { color: #6b5a44; font-size: 12px; }\n"
+        "#qrow { padding: 1px 0; }\n"
+        "button#qselect { background: transparent; border: none;"
+        "  box-shadow: none; padding: 2px 4px; min-height: 0; }\n"
+        "button#qselect.on { background: #f2e4cb; border-radius: 4px; }\n"
+        "button#qselect:hover { background: #f8efe1; border-radius: 4px; }\n"
+        "checkbutton#qcheck label { font-size: 12.5px; color: #3a342c; }\n"
+        "button#mini { background: #fff; border: 1px solid #ddd0b8;"
+        "  border-radius: 6px; box-shadow: none; padding: 2px 8px;"
+        "  font-size: 11px; color: #6b5a44; min-height: 16px; }\n"
+        "button#mini:hover { background: #fff8ee; border-color: #c9a86a; }\n"
+        "button#mini_danger { background: #fff; border: 1px solid #e8cfc9;"
+        "  border-radius: 6px; box-shadow: none; padding: 2px 8px;"
+        "  font-size: 11px; color: #a63a2b; min-height: 16px; }\n"
+        "button#mini_danger:hover { background: #fdf1ef; }\n"
+        "scrollbar { background: transparent; }\n"
+        "scrollbar slider { background: rgba(150,135,110,0.35);"
+        "  border-radius: 3px; min-width: 5px; }\n", -1, NULL);
+    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
+        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
+}
+
+static gboolean on_win_delete(GtkWidget *w, GdkEvent *e, gpointer data) {
+    (void)e; (void)data;
+    gtk_widget_hide(w);
+    return TRUE;
+}
+
+QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) {
+    QuoteDlg *d = g_new0(QuoteDlg, 1);
+    d->q = q;
+    d->changed_cb = changed_cb;
+    d->cb_data = cb_data;
+    d->sel_group = quotes_group_count(q) > 0 ? 0 : -1;
+
+    apply_css();
+
+    GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    d->win = win;
+    gtk_window_set_title(GTK_WINDOW(win), "提示语管理");
+    gtk_window_set_default_size(GTK_WINDOW(win), 720, 520);
+    gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
+    gtk_window_set_icon_name(GTK_WINDOW(win), "luntib");
+    g_signal_connect(win, "delete-event", G_CALLBACK(on_win_delete), d);
+
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(root, "qdroot");
+    gtk_container_add(GTK_CONTAINER(win), root);
+
+    /* 顶行：更新频率 */
+    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_container_set_border_width(GTK_CONTAINER(top), 10);
+    GtkWidget *fl = gtk_label_new("更新频率");
+    gtk_widget_set_name(fl, "qhead");
+    gtk_box_pack_start(GTK_BOX(top), fl, FALSE, FALSE, 0);
+
+    d->rb_hourly = gtk_radio_button_new_with_label(NULL, "每小时换一条");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->rb_hourly),
+        quotes_get_freq(q) == QUOTES_HOURLY);
+    g_signal_connect(d->rb_hourly, "toggled", G_CALLBACK(on_freq_toggled), d);
+    gtk_box_pack_start(GTK_BOX(top), d->rb_hourly, FALSE, FALSE, 0);
+
+    d->rb_daily = gtk_radio_button_new_with_label_from_widget(
+        GTK_RADIO_BUTTON(d->rb_hourly), "每天换一条");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->rb_daily),
+        quotes_get_freq(q) == QUOTES_DAILY);
+    g_signal_connect(d->rb_daily, "toggled", G_CALLBACK(on_freq_toggled), d);
+    gtk_box_pack_start(GTK_BOX(top), d->rb_daily, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(root), top, FALSE, FALSE, 0);
+
+    /* 主体：左组 / 右条目 */
+    GtkWidget *body = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_container_set_border_width(GTK_CONTAINER(body), 6);
+    gtk_box_pack_start(GTK_BOX(root), body, TRUE, TRUE, 0);
+
+    /* 左栏 */
+    GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_set_name(left, "qdcol");
+    gtk_widget_set_size_request(left, 220, -1);
+    gtk_box_pack_start(GTK_BOX(body), left, FALSE, FALSE, 0);
+
+    GtkWidget *lh = gtk_label_new("语料组");
+    gtk_widget_set_name(lh, "qhead");
+    gtk_label_set_xalign(GTK_LABEL(lh), 0.0);
+    gtk_box_pack_start(GTK_BOX(left), lh, FALSE, FALSE, 0);
+
+    GtkWidget *lsw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(lsw),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    GtkWidget *glist = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    d->group_list = glist;
+    gtk_container_add(GTK_CONTAINER(lsw), glist);
+    gtk_box_pack_start(GTK_BOX(left), lsw, TRUE, TRUE, 0);
+
+    GtkWidget *gb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *badd = gtk_button_new_with_label("新建组");
+    gtk_widget_set_name(badd, "mini");
+    g_signal_connect(badd, "clicked", G_CALLBACK(on_group_add), d);
+    gtk_box_pack_start(GTK_BOX(gb), badd, FALSE, FALSE, 0);
+    GtkWidget *bren = gtk_button_new_with_label("改名");
+    gtk_widget_set_name(bren, "mini");
+    g_signal_connect(bren, "clicked", G_CALLBACK(on_group_rename), d);
+    gtk_box_pack_start(GTK_BOX(gb), bren, FALSE, FALSE, 0);
+    GtkWidget *bdel = gtk_button_new_with_label("删除组");
+    gtk_widget_set_name(bdel, "mini_danger");
+    g_signal_connect(bdel, "clicked", G_CALLBACK(on_group_remove), d);
+    gtk_box_pack_start(GTK_BOX(gb), bdel, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(left), gb, FALSE, FALSE, 0);
+
+    /* 右栏 */
+    GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_set_name(right, "qdcol");
+    gtk_box_pack_start(GTK_BOX(body), right, TRUE, TRUE, 0);
+
+    d->item_title = gtk_label_new("");
+    gtk_widget_set_name(d->item_title, "qhead");
+    gtk_label_set_xalign(GTK_LABEL(d->item_title), 0.0);
+    gtk_box_pack_start(GTK_BOX(right), d->item_title, FALSE, FALSE, 0);
+
+    GtkWidget *isw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(isw),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    GtkWidget *ilist = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    d->item_list = ilist;
+    gtk_container_add(GTK_CONTAINER(isw), ilist);
+    gtk_box_pack_start(GTK_BOX(right), isw, TRUE, TRUE, 0);
+
+    GtkWidget *addrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    d->item_entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->item_entry),
+                                   "输入一条新提示语，回车或点「添加」");
+    g_signal_connect(d->item_entry, "activate",
+                     G_CALLBACK(on_item_entry_activate), d);
+    gtk_box_pack_start(GTK_BOX(addrow), d->item_entry, TRUE, TRUE, 0);
+    GtkWidget *badditem = gtk_button_new_with_label("添加");
+    gtk_widget_set_name(badditem, "mini");
+    g_signal_connect(badditem, "clicked", G_CALLBACK(on_item_add), d);
+    gtk_box_pack_start(GTK_BOX(addrow), badditem, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(right), addrow, FALSE, FALSE, 0);
+
+    /* 底部：预览 + 状态 */
+    GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_container_set_border_width(GTK_CONTAINER(foot), 10);
+    d->preview = gtk_label_new("预览：");
+    gtk_widget_set_name(d->preview, "qpreview");
+    gtk_label_set_xalign(GTK_LABEL(d->preview), 0.0);
+    gtk_label_set_ellipsize(GTK_LABEL(d->preview), PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start(GTK_BOX(foot), d->preview, TRUE, TRUE, 0);
+    d->status = gtk_label_new("所有修改即时保存");
+    gtk_widget_set_name(d->status, "qstatus");
+    gtk_box_pack_end(GTK_BOX(foot), d->status, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(root), foot, FALSE, FALSE, 0);
+
+    d->lock = TRUE;
+    rebuild_groups(d);
+    rebuild_items(d);
+    refresh_preview(d);
+    d->lock = FALSE;
+    return d;
+}
+
+GtkWidget *quotedlg_window(QuoteDlg *d) {
+    return d ? d->win : NULL;
+}
+
+void quotedlg_present(QuoteDlg *d) {
+    if (!d) return;
+    gtk_widget_show_all(d->win);
+    /* show_all 会把锁状态重置，重新回填一次选中态 */
+    d->lock = TRUE;
+    rebuild_groups(d);
+    rebuild_items(d);
+    refresh_preview(d);
+    d->lock = FALSE;
+    gtk_window_present(GTK_WINDOW(d->win));
+}
+
+void quotedlg_destroy(QuoteDlg *d) {
+    if (!d) return;
+    if (d->win) gtk_widget_destroy(d->win);
+    g_free(d);
+}
+
+void quotedlg_reload(QuoteDlg *d) {
+    if (!d) return;
+    d->lock = TRUE;
+    if (d->rb_hourly)
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->rb_hourly),
+            quotes_get_freq(d->q) == QUOTES_HOURLY);
+    rebuild_groups(d);
+    rebuild_items(d);
+    refresh_preview(d);
+    d->lock = FALSE;
+}

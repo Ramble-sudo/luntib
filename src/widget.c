@@ -9,6 +9,7 @@
  */
 #include "widget.h"
 #include "quotes.h"
+#include "quotedlg.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,7 @@ struct WidgetCtx {
     GtkWidget *lab_quote;     /* 每日/每小时随机提示语 */
     GtkWidget *quote_sep;
     Quotes *quotes;           /* 提示语系统 */
+    void *quote_dlg;          /* 提示语管理对话框 QuoteDlg*（懒创建） */
     WidgetOpenPanelFn open_panel;
     gpointer open_panel_data;
     gint press_root_x;
@@ -244,7 +246,9 @@ void widget_refresh(GtkWidget *win) {
     }
     free(json);
 
-    /* 提示语：同一时段内 quotes_pick 稳定，刷新不会乱跳 */
+    /* 提示语：同一时段内 quotes_pick 稳定，刷新不会乱跳。
+     * 先看文件是否被别处（提示语管理对话框）改过，改过就重新载入。 */
+    if (ctx->quotes) quotes_reload_if_changed(ctx->quotes);
     if (ctx->quotes && ctx->lab_quote) {
         char *q = quotes_pick(ctx->quotes);
         if (q && q[0]) {
@@ -378,14 +382,16 @@ static void on_menu_quote_freq(GtkCheckMenuItem *i, gpointer data) {
     if (!ctx->quotes) return;
     QuotesFreq f = gtk_check_menu_item_get_active(i) ? QUOTES_DAILY : QUOTES_HOURLY;
     quotes_set_freq(ctx->quotes, f);
+    quotes_save(ctx->quotes);
     widget_refresh(ctx->window);
 }
 
-/* 换一条提示语：重新以"下一时段"种子挑，立即可见 */
+/* 换一条提示语：把游标往后拨一格，立即可见 */
 static void on_menu_quote_next(GtkMenuItem *i, gpointer data) {
     (void)i;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     if (!ctx->quotes || !ctx->lab_quote) return;
+    quotes_rotate(ctx->quotes);
     char *q = quotes_pick(ctx->quotes);
     if (q && q[0]) {
         gchar *line = g_strdup_printf("“%s”", q);
@@ -395,7 +401,24 @@ static void on_menu_quote_next(GtkMenuItem *i, gpointer data) {
     free(q);
 }
 
-/* 打开提示语配置文件（用默认文本编辑器） */
+/* 打开「提示语管理」图形界面 */
+static void on_quote_dlg_changed(void *data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (ctx && ctx->window) widget_refresh(ctx->window);
+}
+
+static void on_menu_quote_manage(GtkMenuItem *i, gpointer data) {
+    (void)i;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx || !ctx->quotes) return;
+    if (!ctx->quote_dlg)
+        ctx->quote_dlg = quotedlg_create(ctx->quotes, on_quote_dlg_changed, ctx);
+    /* 每次打开前重新载入，避免外部改过文件后界面还是旧的 */
+    quotedlg_reload(ctx->quote_dlg);
+    quotedlg_present(ctx->quote_dlg);
+}
+
+/* 打开提示语配置文件（用默认文本编辑器）——保留作高级编辑入口 */
 static void on_menu_quote_edit(GtkMenuItem *i, gpointer data) {
     (void)i; (void)data;
     char *path = quotes_default_path();
@@ -454,6 +477,10 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     GtkWidget *qn = gtk_menu_item_new_with_label("换一条");
     g_signal_connect(qn, "activate", G_CALLBACK(on_menu_quote_next), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), qn);
+
+    GtkWidget *qm = gtk_menu_item_new_with_label("管理提示语…");
+    g_signal_connect(qm, "activate", G_CALLBACK(on_menu_quote_manage), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), qm);
 
     GtkWidget *qe = gtk_menu_item_new_with_label("编辑语料（quotes.json）");
     g_signal_connect(qe, "activate", G_CALLBACK(on_menu_quote_edit), ctx);
@@ -530,6 +557,10 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer data) {
 static void on_widget_destroy(GtkWidget *w, gpointer data) {
     (void)w;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (ctx && ctx->quote_dlg) {
+        quotedlg_destroy((QuoteDlg *)ctx->quote_dlg);
+        ctx->quote_dlg = NULL;
+    }
     if (ctx && ctx->quotes) { quotes_free(ctx->quotes); ctx->quotes = NULL; }
 }
 

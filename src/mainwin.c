@@ -24,6 +24,8 @@
 #include "mainwin.h"
 #include "json.h"
 #include "festdlg.h"
+#include "quotedlg.h"
+#include "quotes.h"
 #include "bg.h"
 #include "theme.h"
 #include <gtk/gtk.h>
@@ -65,6 +67,8 @@ struct MainWin {
     Json *upc_data;
 
     FestDlg *fest_dlg;        /* 节日管理对话框（懒创建，指针由它自己释放） */
+    void *quote_dlg;          /* 提示语管理对话框 QuoteDlg*（懒创建） */
+    Quotes *quotes;           /* 提示语语料模型（供对话框读写） */
 
     /* ---- 显示设置 ---- */
     MainWinView view;
@@ -79,6 +83,7 @@ struct MainWin {
     GtkWidget *week_view;     /* 周视图容器 */
     GtkWidget *day_view;      /* 日视图容器 */
     GtkWidget *detail_sw;     /* 右侧详情滚动窗，折叠时整体隐藏 */
+    GtkWidget *detail_expand; /* 详情栏收起后，右缘的「展开」窄条按钮 */
     GtkWidget *hamburger;     /* 右上角 ☰ 菜单按钮 */
     GtkWidget *week_grid;     /* 周视图的格子容器 */
     GtkWidget *day_box;       /* 日视图的详情容器 */
@@ -189,6 +194,10 @@ static void render_detail(MainWin *mw, const char *ymd);
 static void schedule_upcoming(MainWin *mw, const char *ymd);
 static void update_title(MainWin *mw);
 static void save_view(MainWin *mw);
+static void on_detail_toggle(GtkCheckMenuItem *it, gpointer data);
+static void on_detail_collapse(GtkButton *b, gpointer data);
+static void on_detail_expand(GtkButton *b, gpointer data);
+static void on_menu_quotes(GtkMenuItem *it, gpointer data);
 
 /* 把某日详情渲染到指定容器。右侧详情栏与「日视图」共用这一套渲染，
  * async_upcoming=1 时占位并在 idle 里补算近期节日（详情栏），日视图可关掉。 */
@@ -737,8 +746,12 @@ static void apply_mode(MainWin *mw) {
 
     /* 日视图本身已铺满完整详情，右侧栏若再显示就是重复，自动收起。
      * 注意不写 show_detail，用户退出日视图后仍恢复原来的选择。 */
-    if (mw->detail_sw)
-        gtk_widget_set_visible(mw->detail_sw, mw->show_detail && mw->mode != MAINVIEW_DAY);
+    gboolean show_d = mw->show_detail && mw->mode != MAINVIEW_DAY;
+    if (mw->detail_sw) gtk_widget_set_visible(mw->detail_sw, show_d);
+    /* 详情栏收起时，右缘显示「展开」窄条；日视图下不需要 */
+    if (mw->detail_expand)
+        gtk_widget_set_visible(mw->detail_expand,
+                               !show_d && mw->mode != MAINVIEW_DAY);
 
     if (mw->mode == MAINVIEW_WEEK) rebuild_week(mw);
     else if (mw->mode == MAINVIEW_DAY) rebuild_day(mw);
@@ -761,7 +774,45 @@ void mainwin_set_detail_visible(MainWin *mw, gboolean visible) {
     mw->show_detail = !!visible;
     if (mw->detail_sw)
         gtk_widget_set_visible(mw->detail_sw, mw->show_detail && mw->mode != MAINVIEW_DAY);
+    if (mw->detail_expand)
+        gtk_widget_set_visible(mw->detail_expand,
+                               !mw->show_detail && mw->mode != MAINVIEW_DAY);
     save_view(mw);
+}
+
+/* 让汉堡菜单里的「显示详情栏」勾选框与当前状态保持一致。
+ * 从按钮改可见性时调用，避免菜单里还打着勾、看起来自相矛盾。 */
+static void sync_detail_menu_check(MainWin *mw, gboolean on) {
+    if (!mw->hamburger) return;
+    GtkMenu *pop = gtk_menu_button_get_popup(GTK_MENU_BUTTON(mw->hamburger));
+    if (!pop) return;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(pop));
+    for (GList *i = ch; i; i = i->next) {
+        GtkWidget *w = GTK_WIDGET(i->data);
+        if (GTK_IS_CHECK_MENU_ITEM(w) &&
+            g_object_get_data(G_OBJECT(w), "is_detail")) {
+            g_signal_handlers_block_by_func(w, on_detail_toggle, mw);
+            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(w), on);
+            g_signal_handlers_unblock_by_func(w, on_detail_toggle, mw);
+        }
+    }
+    g_list_free(ch);
+}
+
+/* 详情栏上的「收起」按钮 */
+static void on_detail_collapse(GtkButton *b, gpointer data) {
+    (void)b;
+    MainWin *mw = (MainWin *)data;
+    mainwin_set_detail_visible(mw, FALSE);
+    sync_detail_menu_check(mw, FALSE);
+}
+
+/* 右缘窄条上的「展开」按钮 */
+static void on_detail_expand(GtkButton *b, gpointer data) {
+    (void)b;
+    MainWin *mw = (MainWin *)data;
+    mainwin_set_detail_visible(mw, TRUE);
+    sync_detail_menu_check(mw, TRUE);
 }
 
 gboolean mainwin_get_detail_visible(MainWin *mw) {
@@ -1105,6 +1156,25 @@ static void on_menu_festivals(GtkMenuItem *it, gpointer data) {
     mainwin_open_festivals((MainWin *)data);
 }
 
+static void on_menu_quotes(GtkMenuItem *it, gpointer data) {
+    (void)it;
+    MainWin *mw = (MainWin *)data;
+    if (!mw) return;
+    /* 懒创建，整个进程共用一份语料模型 —— 浮窗那边也用同一个 quotes.json，
+     * 所以这里改完，浮窗下一次刷新会通过 mtime 检测到并重载。 */
+    if (!mw->quote_dlg) {
+        char *qp = quotes_default_path();
+        mw->quotes = quotes_new(qp);
+        g_free(qp);
+        mw->quote_dlg = quotedlg_create(mw->quotes, NULL, NULL);
+        if (mw->win && quotedlg_window(mw->quote_dlg))
+            gtk_window_set_transient_for(GTK_WINDOW(quotedlg_window(mw->quote_dlg)),
+                GTK_WINDOW(mw->win));
+    }
+    quotedlg_reload(mw->quote_dlg);
+    quotedlg_present(mw->quote_dlg);
+}
+
 static void on_menu_about(GtkMenuItem *it, gpointer data) {
     (void)it; (void)data;
     mainwin_open_about(NULL);
@@ -1146,6 +1216,7 @@ static GtkWidget *build_hamburger_menu(MainWin *mw) {
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
     GtkWidget *ck = gtk_check_menu_item_new_with_label("显示详情栏");
+    g_object_set_data(G_OBJECT(ck), "is_detail", GINT_TO_POINTER(1));
     gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ck), mw->show_detail);
     g_signal_connect(ck, "toggled", G_CALLBACK(on_detail_toggle), mw);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), ck);
@@ -1154,6 +1225,10 @@ static GtkWidget *build_hamburger_menu(MainWin *mw) {
 
     GtkWidget *it = gtk_menu_item_new_with_label("节日管理");
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_festivals), mw);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+
+    it = gtk_menu_item_new_with_label("提示语管理");
+    g_signal_connect(it, "activate", G_CALLBACK(on_menu_quotes), mw);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
     GtkWidget *cfg = gtk_menu_item_new_with_label("系统配置");
@@ -1322,18 +1397,48 @@ MainWin *mainwin_create(Engine *engine) {
     gtk_container_add(GTK_CONTAINER(day_view), day_box);
     gtk_box_pack_start(GTK_BOX(body), day_view, TRUE, TRUE, 0);
 
-    /* 右侧详情（可滚动） */
+    /* 右侧详情：头部（标题 + 收起按钮）+ 可滚动正文。
+     * 收起按钮放在这里而不是详情正文里 —— 详情正文每次渲染都会被
+     * mainwin_clear_box() 清空重建，放进去的按钮会被一起销毁。 */
+    GtkWidget *dwrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(dwrap, "detailwrap");
+    gtk_widget_set_size_request(dwrap, 284, -1);
+    mw->detail_sw = dwrap;
+    gtk_box_pack_end(GTK_BOX(body), dwrap, FALSE, FALSE, 0);
+
+    GtkWidget *dhead = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_name(dhead, "detailhead");
+    GtkWidget *dtitle = gtk_label_new("当日详情");
+    gtk_widget_set_name(dtitle, "detailtitle");
+    gtk_box_pack_start(GTK_BOX(dhead), dtitle, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(dhead), gtk_label_new(""), TRUE, TRUE, 0);
+
+    GtkWidget *collapse = gtk_button_new_with_label("›");
+    gtk_widget_set_name(collapse, "detailcollapse");
+    gtk_widget_set_tooltip_text(collapse, "收起详情栏（也可在 ☰ 菜单里开关）");
+    g_signal_connect(collapse, "clicked", G_CALLBACK(on_detail_collapse), mw);
+    gtk_box_pack_end(GTK_BOX(dhead), collapse, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(dwrap), dhead, FALSE, FALSE, 0);
+
     GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_widget_set_size_request(sw, 268, -1);
-    mw->detail_sw = sw;
-    gtk_box_pack_end(GTK_BOX(body), sw, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(dwrap), sw, TRUE, TRUE, 0);
 
     GtkWidget *detail = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
     mw->detail_box = detail;
     gtk_widget_set_name(detail, "detail");
     gtk_container_add(GTK_CONTAINER(sw), detail);
+
+    /* 详情栏收起后贴在窗口右缘的展开窄条。
+     * 没有它的话，收起后用户只能去 ☰ 菜单里重新勾「显示详情栏」，
+     * 不够直白。 */
+    GtkWidget *dexp = gtk_button_new_with_label("‹");
+    gtk_widget_set_name(dexp, "detailexpand");
+    gtk_widget_set_tooltip_text(dexp, "展开详情栏");
+    g_signal_connect(dexp, "clicked", G_CALLBACK(on_detail_expand), mw);
+    mw->detail_expand = dexp;
+    gtk_box_pack_end(GTK_BOX(body), dexp, FALSE, FALSE, 0);
 
     /* 初始定位到今天 */
     GDateTime *dt = g_date_time_new_now_local();
@@ -1355,6 +1460,8 @@ void mainwin_destroy(MainWin *mw) {
     if (mw->warm_id) { g_source_remove(mw->warm_id); mw->warm_id = 0; }
     if (mw->upc_id) { g_source_remove(mw->upc_id); mw->upc_id = 0; }
     if (mw->fest_dlg) { festdlg_destroy(mw->fest_dlg); mw->fest_dlg = NULL; }
+    if (mw->quote_dlg) { quotedlg_destroy(mw->quote_dlg); mw->quote_dlg = NULL; }
+    if (mw->quotes) { quotes_free(mw->quotes); mw->quotes = NULL; }
     if (mw->month_data) { json_free(mw->month_data); mw->month_data = NULL; }
     if (mw->upc_data) { json_free(mw->upc_data); mw->upc_data = NULL; }
     if (mw->css) {
@@ -1378,6 +1485,14 @@ void mainwin_show(MainWin *mw) {
         go_today(mw);
     }
     gtk_widget_show_all(mw->win);
+    /* 关键：show_all 会递归把所有子控件置为可见，把 apply_mode() 里对
+     * month_view / week_view / day_view / detail_sw 的 set_visible(FALSE)
+     * 全部覆盖掉 —— 于是月 / 周 / 日三个视图同时摊在一屏上，右侧详情栏
+     * 也收不起来，还因为三视图瓜分宽度被挤成一条一字一行的窄条。
+     *
+     * 所以 show_all 之后必须重新 apply_mode() 一次，把「当前视图 + 详情栏」
+     * 的可见性重建为唯一真相。 */
+    apply_mode(mw);
     gtk_window_present(GTK_WINDOW(mw->win));
 }
 
@@ -1422,7 +1537,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.1.0　·　MIT 许可");
+        "版本 1.1.1　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

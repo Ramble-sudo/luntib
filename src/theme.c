@@ -98,10 +98,20 @@ char *theme_make_css(const Theme *t) {
         /* 今日角标：与旧版「今」字徽标一致 */
         "#todaybadge { background: %s; color: #fff; font-size: 9px;"
         "  border-radius: 3px; padding: 0 3px; font-family: sans-serif; }\n"
-        /* 右侧详情 */
-        "#detail { background: %s; border-left: 1px solid %s;"
-        "  padding: 18px 17px; }\n"
-        "#detail label { font-family: 'Noto Serif CJK SC', serif;"
+        /* 右侧详情：外层 dwrap 撑卡片底与左边框，头部一行放标题和收起按钮 */
+        "#detailwrap { background: %s; border-left: 1px solid %s; }\n"
+        "#detailhead { padding: 9px 8px 7px 16px; border-bottom: 1px solid %s; }\n"
+        "#detailtitle { font-family: 'Noto Serif CJK SC', serif; font-size: 12px;"
+        "  font-weight: bold; color: %s; letter-spacing: 1px; }\n"
+        "button#detailcollapse, button#detailexpand { background: transparent;"
+        "  border: none; box-shadow: none; color: %s; font-size: 15px;"
+        "  padding: 0 5px; min-height: 20px; min-width: 20px; }\n"
+        "button#detailcollapse:hover, button#detailexpand:hover { color: %s; }\n"
+        "button#detailexpand { background: %s; border-left: 1px solid %s;"
+        "  border-radius: 0; padding: 0 4px; }\n"
+        /* 正文容器（右侧栏正文与日视图正文同名处理） */
+        "#detail, #daydetail { background: transparent; padding: 14px 17px; }\n"
+        "#detail label, #daydetail label { font-family: 'Noto Serif CJK SC', serif;"
         "  font-size: 13px; color: %s; }\n"
         "#dkey { color: %s; font-size: 12px; }\n"
         "#dsection { color: %s; font-size: 11.5px; font-weight: bold;"
@@ -166,8 +176,14 @@ char *theme_make_css(const Theme *t) {
         C_RED,                 /* today #cellday */
         C_RED,                 /* selected #cellday */
         C_RED,                 /* #todaybadge */
-        t->card,               /* #detail */
-        t->line,
+        t->card,               /* #detailwrap */
+        t->line,               /* #detailwrap border-left */
+        t->line,               /* #detailhead border-bottom */
+        t->ink3,               /* #detailtitle */
+        t->ink3,               /* #detailcollapse / #detailexpand */
+        C_RED,                 /* hover */
+        t->card2,              /* #detailexpand 底 */
+        t->line,               /* #detailexpand 左边框 */
         t->ink,                /* #detail label */
         t->ink3,               /* #dkey */
         t->ink3,               /* #dsection */

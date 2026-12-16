@@ -73,7 +73,9 @@
 - **逐节日提醒**：每个自定义节日可单独设**提醒时刻**、**自定义提醒语句**、
   **重复提醒**与**间隔分钟数**（防错过）；通过系统桌面通知弹出
 - **提示语**：挂件底部显示一条随机提示语，支持**每日 / 每小时**更新；
-  内置格言、诗词、偈颂、藏文、English 五组，可在 `quotes.json` 里自由增删组（多语言均可）
+  内置格言、诗词、偈颂、藏文、English 五组；**☰ → 提示语管理**（或浮窗右键
+  「提示语 → 管理提示语…」）提供图形界面：勾选启用组、新建/改名/删除组、
+  增改删条目、实时预览，改完即时落盘，无需碰 JSON
 - **当日详情**：公历/农历/藏历、干支四柱、节气交节日期、宜忌、冲煞、纳音、近期节日
 - **挂件常驻**：拖动记位置，双击开主界面；右键可隐藏 / 始终置顶 / 所有工作区显示 /
   切换提示语频率与换一条 / 退出；隐藏后可从托盘「显示桌面挂件」恢复
@@ -90,31 +92,31 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.1.0-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.1.0-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.1.1-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.1.1-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.1.0/luntib-1.1.0-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.1.0/luntib-1.1.0-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.1.1/luntib-1.1.1-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.1.1/luntib-1.1.1-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.1.0-x86_64.AppImage
-./luntib-1.1.0-x86_64.AppImage
+chmod +x luntib-1.1.1-x86_64.AppImage
+./luntib-1.1.1-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.1.0-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.1.0-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.1.0-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.1.1-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.1.1-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.1.1-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：从源码构建
@@ -182,7 +184,7 @@ chmod +x luntib-1.1.0-x86_64.AppImage
 | 右键 → 始终置顶 | 永远显示在其他窗口之上 |
 | 右键 → 所有工作区显示 | 切换虚拟桌面时挂件始终可见 |
 | 右键 → 隐藏挂件 | 暂时收起，从托盘「显示桌面挂件」恢复 |
-| 右键 → 提示语 | 每日/每小时更新、换一条、编辑语料 |
+| 右键 → 提示语 | 每日/每小时更新、换一条、管理提示语…（图形界面）、编辑语料 |
 | 右键 → 关闭 | 退出程序 |
 
 ### 配置文件
@@ -197,7 +199,9 @@ chmod +x luntib-1.1.0-x86_64.AppImage
 | `quotes.json` | 提示语频率与语料分组（可自由编辑，支持中文/英文/藏文） |
 
 提示语配置格式（`quotes.json`）：`freq` 取 `hourly` / `daily`；`active` 列出启用的组名；
-`groups` 是数组，每项 `{"name":"组名","items":["句子1","句子2"]}`。编辑后重启程序生效。
+`groups` 是数组，每项 `{"name":"组名","items":["句子1","句子2"]}`。
+推荐用 **☰ → 提示语管理** 图形界面改（改完即时保存，浮窗自动刷新）；
+手工编辑后重启程序或重开对话框生效。
 
 > **从旧版本升级**：项目原名 `lunar-tray`，配置在 `~/.config/lunar-tray/`。
 > 首次启动新版本时会自动复制过来，已添加的节日不会丢。旧目录原样保留不删，
@@ -289,6 +293,7 @@ luntib/
 │   ├── festdlg.c/.h      节日管理对话框（含逐节日提醒配置）
 │   ├── widget.c/.h       桌面挂件（置顶/工作区/隐藏/提示语）
 │   ├── quotes.c/.h       提示语系统（多组多语言，按时段轮换）
+│   ├── quotedlg.c/.h     提示语管理对话框（增删改组/条目）
 │   ├── engine.c/.h       历法引擎（Duktape 桥接）
 │   ├── cache.c           Cal.info 缓存 + 预热
 │   ├── json.c/.h         JSON 解析器 + 字符串转义
@@ -298,7 +303,8 @@ luntib/
 ├── tools/
 │   └── embed_js.py       JS → C 字符串
 ├── assets/
-│   ├── icons/            应用图标
+│   ├── luntib.svg        图标源文件（藏红底金色月牙 + 日轮）
+│   ├── icons/            各尺寸应用图标（由 luntib.svg 导出）
 │   └── daily/            背景纹样 group1..3/p-1..8.svg（24 张）
 └── pack/
     └── luntib.desktop

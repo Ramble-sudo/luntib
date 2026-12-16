@@ -244,22 +244,59 @@ static GtkWidget *build_menu(GApplication *app) {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
+/* 在图标目录里按优先级找一个 PNG 文件，返回绝对路径（找不到返回 NULL）。
+ * 用于托盘宿主不支持按主题名查找时退回「绝对路径式」图标名。 */
+static gchar *find_icon_file(const char *icon_path) {
+    static const char *rels[] = {
+        "hicolor/48x48/apps/luntib.png",
+        "hicolor/32x32/apps/luntib.png",
+        "hicolor/22x22/apps/luntib.png",
+    };
+    for (size_t i = 0; i < G_N_ELEMENTS(rels); i++) {
+        gchar *p = g_build_filename(icon_path, rels[i], NULL);
+        if (g_file_test(p, G_FILE_TEST_IS_REGULAR)) return p;
+        g_free(p);
+    }
+    return NULL;
+}
+
 static AppIndicator *indicator_create(const char *id, const char *icon_path,
                                       GtkWidget *menu, const char *title) {
     /* 用 app_indicator_new + 把图标目录挂进 GtkIconTheme，效果等同于已被
      * 弃用的 app_indicator_new_with_path（后者内部就是干这件事）。 */
     GtkIconTheme *theme = gtk_icon_theme_get_default();
     gtk_icon_theme_append_search_path(theme, icon_path);
-    if (!gtk_icon_theme_has_icon(theme, "luntib"))
-        fprintf(stderr, "图标主题里没有 luntib，托盘可能显示空白图标"
-                        "（开发态常见，安装后即可）\n");
 
     AppIndicator *ind = app_indicator_new(
         id, "luntib", APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
     if (!ind) return NULL;
     app_indicator_set_status(ind, APP_INDICATOR_STATUS_ACTIVE);
     app_indicator_set_title(ind, title);
-    app_indicator_set_icon_full(ind, "luntib", title);
+
+    /* 关键：把图标目录通过 IconThemePath 属性告诉 SNI 面板。
+     *
+     * 托盘宿主（面板）是**另一个进程**，它读不到本进程 GtkIconTheme 里
+     * append_search_path 追加的路径。之前只做了上面那句 append，面板侧
+     * 按 "luntib" 找不到图标，于是画出来是空白。set_icon_theme_path 会把
+     * 目录写进 StatusNotifierItem 的 IconThemePath，宿主据此去找
+     * hicolor/<size>/apps/luntib.png。 */
+    app_indicator_set_icon_theme_path(ind, icon_path);
+
+    if (gtk_icon_theme_has_icon(theme, "luntib")) {
+        app_indicator_set_icon_full(ind, "luntib", title);
+    } else {
+        /* 主题里确实查不到（例如素材没装全）。退回绝对路径式图标名，
+         * 至少 KDE 等支持 "IconName 以 / 开头" 的宿主还能正常显示。 */
+        gchar *abs = find_icon_file(icon_path);
+        if (abs) {
+            app_indicator_set_icon_full(ind, abs, title);
+            g_free(abs);
+        } else {
+            app_indicator_set_icon_full(ind, "luntib", title);
+            fprintf(stderr, "图标主题里没有 luntib，也没找到 PNG 文件（%s），"
+                            "托盘图标会是空白\n", icon_path);
+        }
+    }
     app_indicator_set_menu(ind, GTK_MENU(menu));
     return ind;
 }

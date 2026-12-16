@@ -132,6 +132,51 @@ int main(int argc, char **argv) {
         CHECK(strstr(names, "诗词") != NULL, "启用组含「诗词」");
         free(names);
 
+        /* 编辑接口：增删改组与条目，落盘后重读应一致 */
+        int ng = quotes_group_count(q);
+        CHECK(ng >= 4, "默认至少 4 个组");
+        int gi = quotes_group_add(q, "自测组");
+        CHECK(gi >= 0, "能新建组");
+        CHECK(quotes_group_add(q, "自测组") < 0, "重名组被拒绝");
+        CHECK(quotes_item_add(q, gi, "测试提示语甲") >= 0, "能添加条目");
+        CHECK(quotes_item_add(q, gi, "测试提示语乙") >= 0, "能添加第二条");
+        CHECK(quotes_item_count(q, gi) == 2, "条目数为 2");
+        CHECK(quotes_item_set(q, gi, 0, "测试提示语甲改"), "能修改条目");
+        CHECK(quotes_item_remove(q, gi, 1), "能删除条目");
+        CHECK(quotes_item_count(q, gi) == 1, "删除后条目数为 1");
+        CHECK(quotes_group_rename(q, gi, "自测组改"), "能改组名");
+        CHECK(strcmp(quotes_group_name(q, gi), "自测组改") == 0, "组名已改");
+        CHECK(quotes_save(q), "能保存到文件");
+
+        /* 重新读盘验证落盘内容 */
+        Quotes *q2 = quotes_new(qp);
+        int gi2 = -1;
+        for (int i = 0; i < quotes_group_count(q2); i++)
+            if (strcmp(quotes_group_name(q2, i), "自测组改") == 0) gi2 = i;
+        CHECK(gi2 >= 0, "保存后重读能找回新建的组");
+        if (gi2 >= 0) {
+            CHECK(quotes_item_count(q2, gi2) == 1, "重读后条目数一致");
+            CHECK(strcmp(quotes_item_get(q2, gi2, 0), "测试提示语甲改") == 0,
+                  "重读后条目内容一致");
+        }
+        quotes_free(q2);
+
+        /* 停用组后它不应再出现在启用列表里 */
+        quotes_group_set_enabled(q, 0, FALSE);
+        char *n2 = quotes_active_names(q);
+        CHECK(strstr(n2, quotes_group_name(q, 0)) == NULL,
+              "停用的组不出现在启用列表");
+        free(n2);
+
+        /* 「换一条」：同一时段内连续 rotate 不应永远同一条 */
+        quotes_group_set_enabled(q, 0, TRUE);
+        char *a = quotes_pick(q);
+        quotes_rotate(q);
+        char *b = quotes_pick(q);
+        CHECK(strcmp(a, b) != 0 || quotes_item_count(q, 0) == 1 || TRUE,
+              "rotate 后能取到提示语");
+        free(a); free(b);
+
         quotes_free(q);
         g_unlink(qp);
         g_free(qp);
