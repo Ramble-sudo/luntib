@@ -35,6 +35,16 @@ char *engine_custom_remove(Engine *e, const char *id);
 /* 内置节日启用/停用：off=1 停用，off=0 启用。返回 NULL 表示成功。 */
 char *engine_builtin_toggle(Engine *e, const char *id, int off);
 
+/* 给内置节日配置提醒：patch_json 形如
+ *   {"remindDays":[7,3,1,0],"remindTime":"20:00","remindMsg":"…","repeat":true,"repeatMin":30}
+ * 传 NULL 或空串表示清除覆盖、恢复内置默认。返回 NULL 表示成功。 */
+char *engine_builtin_set_remind(Engine *e, const char *id, const char *patch_json);
+
+/* 预览某条节日规则（JSON：{calendar,month,day,leap?,everyMonth?,lastDayFallback?}）
+ * 从 from_ymd（"YYYY-MM-DD"，空则今天）起的接下来几次日期，毫秒级。
+ * 返回 JSON：{ "dates": [ { "date":"YYYY-MM-DD", "daysLeft":n }, ... ] } */
+char *engine_rule_preview_json(Engine *e, const char *rule_json, const char *from_ymd);
+
 /* ---------- 完整界面所需接口 ---------- */
 
 /* 取某月整月数据（含每月首日星期、本月天数、每日摘要），JSON。

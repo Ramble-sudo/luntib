@@ -98,12 +98,130 @@ int main(int argc, char **argv) {
     }
     CHECK(!crashed, "连续刷新 30 次正常");
 
-    printf("\n[6] 挂件尺寸\n");
+    printf("\n[6] 挂件尺寸与可调整大小\n");
     GtkAllocation alloc;
     gtk_widget_get_allocation(w, &alloc);
     printf("     尺寸: %dx%d\n", alloc.width, alloc.height);
     CHECK(alloc.width > 100 && alloc.width < 400, "宽度合理");
     CHECK(alloc.height > 50 && alloc.height < 250, "高度合理");
+    CHECK(gtk_window_get_resizable(GTK_WINDOW(w)), "挂件窗口允许调整大小");
+
+    /* 记住尺寸：写 4 字段配置后重新应用/摆放，窗口尺寸应恢复 */
+    {
+        gchar *p = pos_file();
+        gchar *dir = g_path_get_dirname(p);
+        g_mkdir_with_parents(dir, 0700);
+        gchar *d = g_strdup_printf("300,200,320,190\n");
+        g_file_set_contents(p, d, -1, NULL);
+        g_free(d);
+        g_free(dir);
+        g_free(p);
+
+        /* 新建窗口走 widget_show，应读取并应用记住的尺寸与位置 */
+        GtkWidget *w2 = widget_create(e, NULL, NULL);
+        widget_show(w2);
+        pump();
+        gint ww = 0, hh = 0, xx = 0, yy = 0;
+        gtk_window_get_size(GTK_WINDOW(w2), &ww, &hh);
+        gtk_window_get_position(GTK_WINDOW(w2), &xx, &yy);
+        printf("     恢复尺寸: %dx%d @ (%d,%d)\n", ww, hh, xx, yy);
+        CHECK(ww == 320 && hh == 190, "记住的尺寸 320x190 已恢复");
+        CHECK(xx == 300 || yy == 200, "记住的位置已应用");
+        gtk_widget_destroy(w2);
+    }
+
+    /* 模拟拖右下角改大小：按下右边缘 → 移动 +40,+30 → 松开 */
+    {
+        gint ww0 = 0, hh0 = 0;
+        gtk_window_get_size(GTK_WINDOW(w), &ww0, &hh0);
+        GdkEventButton be;
+        memset(&be, 0, sizeof(be));
+        be.type = GDK_BUTTON_PRESS;
+        be.button = 1;
+        be.window = gtk_widget_get_window(w);
+        be.x = (gdouble)(ww0 - 2);
+        be.y = (gdouble)(hh0 - 2);
+        gint rx0 = 0, ry0 = 0;
+        gtk_window_get_position(GTK_WINDOW(w), &rx0, &ry0);
+        be.x_root = rx0 + ww0 - 2;
+        be.y_root = ry0 + hh0 - 2;
+        gtk_widget_event(w, (GdkEvent *)&be);
+
+        GdkEventMotion me;
+        memset(&me, 0, sizeof(me));
+        me.type = GDK_MOTION_NOTIFY;
+        me.window = gtk_widget_get_window(w);
+        me.state = GDK_BUTTON1_MASK;
+        me.x = be.x + 40;
+        me.y = be.y + 30;
+        me.x_root = be.x_root + 40;
+        me.y_root = be.y_root + 30;
+        gtk_widget_event(w, (GdkEvent *)&me);
+
+        GdkEventButton re;
+        memset(&re, 0, sizeof(re));
+        re.type = GDK_BUTTON_RELEASE;
+        re.button = 1;
+        re.window = gtk_widget_get_window(w);
+        gtk_widget_event(w, (GdkEvent *)&re);
+        pump();
+
+        gint ww1 = 0, hh1 = 0;
+        gtk_window_get_size(GTK_WINDOW(w), &ww1, &hh1);
+        printf("     拖右下角: %dx%d -> %dx%d\n", ww0, hh0, ww1, hh1);
+        CHECK(ww1 > ww0 && hh1 > hh0, "拖右下角后窗口变大了");
+
+        /* 松手后配置应含 4 个字段（x,y,w,h） */
+        gchar *p = pos_file();
+        gchar *txt = NULL;
+        if (g_file_get_contents(p, &txt, NULL, NULL)) {
+            gint x = 0, y = 0, ww = 0, hh = 0;
+            int n = sscanf(txt, "%d,%d,%d,%d", &x, &y, &ww, &hh);
+            printf("     落盘: %s", txt);
+            CHECK(n == 4 && ww == ww1 && hh == hh1, "尺寸已落盘（4 字段）");
+            g_free(txt);
+        }
+        g_free(p);
+    }
+
+    /* 下限约束：把右边缘往左拖很远，宽度不能小于最小宽度 140 */
+    {
+        gint ww0 = 0, hh0 = 0;
+        gtk_window_get_size(GTK_WINDOW(w), &ww0, &hh0);
+        GdkEventButton be;
+        memset(&be, 0, sizeof(be));
+        be.type = GDK_BUTTON_PRESS;
+        be.button = 1;
+        be.window = gtk_widget_get_window(w);
+        be.x = (gdouble)(ww0 - 2);
+        be.y = (gdouble)(hh0 / 2);
+        gint rx0 = 0, ry0 = 0;
+        gtk_window_get_position(GTK_WINDOW(w), &rx0, &ry0);
+        be.x_root = rx0 + ww0 - 2;
+        be.y_root = ry0 + hh0 / 2;
+        gtk_widget_event(w, (GdkEvent *)&be);
+
+        GdkEventMotion me;
+        memset(&me, 0, sizeof(me));
+        me.type = GDK_MOTION_NOTIFY;
+        me.window = gtk_widget_get_window(w);
+        me.state = GDK_BUTTON1_MASK;
+        me.x_root = be.x_root - 2000;
+        me.y_root = be.y_root;
+        gtk_widget_event(w, (GdkEvent *)&me);
+
+        GdkEventButton re;
+        memset(&re, 0, sizeof(re));
+        re.type = GDK_BUTTON_RELEASE;
+        re.button = 1;
+        re.window = gtk_widget_get_window(w);
+        gtk_widget_event(w, (GdkEvent *)&re);
+        pump();
+        gint ww1 = 0, hh1 = 0;
+        gtk_window_get_size(GTK_WINDOW(w), &ww1, &hh1);
+        printf("     极限缩小后: %dx%d\n", ww1, hh1);
+        CHECK(ww1 >= 140, "宽度被下限 140 夹住");
+    }
 
     printf("\n[7] 提示语系统\n");
     {
@@ -239,6 +357,53 @@ int main(int argc, char **argv) {
             CHECK(gi4 >= 0 && strcmp(quotes_item_get(q3, gi4, 0), poem) == 0,
                   "重读后多行条目换行保留");
             quotes_free(q3);
+        }
+
+        /* ---- 文本导入：独立一行 -- 分隔，条目内部换行保留 ---- */
+        {
+            int gimp = quotes_group_add(q, "导入测试");
+            CHECK(gimp >= 0, "能新建导入测试组");
+            if (gimp >= 0) {
+                int n0 = quotes_item_count(q, gimp);
+                int a1 = quotes_import_text(q, gimp,
+                    "第一条\n--\n第二条\n--\n第三条");
+                CHECK(a1 == 3, "三条用独立 -- 分隔 → 导入 3 条");
+                CHECK(quotes_item_count(q, gimp) == n0 + 3, "条目数增加 3");
+
+                int a2 = quotes_import_text(q, gimp,
+                    "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡\n--\n白日依山尽");
+                CHECK(a2 == 2, "多行诗词 + -- 分隔 → 导入 2 条");
+                CHECK(strcmp(quotes_item_get(q, gimp, n0 + 3),
+                             "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡") == 0,
+                      "诗词内部换行原样保留");
+
+                int a3 = quotes_import_text(q, gimp,
+                    "行内 -- 不是分隔符\n--\n破折号 —— 也不是\n--\n  --  \n  第三条前后空白  ");
+                CHECK(a3 == 3, "行内 -- / —— 不分割；带空白的独立 -- 仍分割");
+                CHECK(strstr(quotes_item_get(q, gimp, n0 + 5), "行内 --") != NULL,
+                      "行内 -- 留在条目里");
+                CHECK(strcmp(quotes_item_get(q, gimp, n0 + 6),
+                             "破折号 —— 也不是") == 0, "破折号条目完整");
+                CHECK(strcmp(quotes_item_get(q, gimp, n0 + 7),
+                             "第三条前后空白") == 0, "条目首尾空白被清理");
+
+                int a4 = quotes_import_text(q, gimp,
+                    "甲\r\n--\r\n乙\r\n\r\n--\r\n\r\n丙\r\n");
+                CHECK(a4 == 3, "CRLF 换行同样按独立 -- 分割");
+                CHECK(strchr(quotes_item_get(q, gimp, n0 + 8), '\r') == NULL,
+                      "CRLF 的 \\r 不会残留在条目里");
+
+                int a5 = quotes_import_text(q, gimp, "--\n\n--\n   \n--");
+                CHECK(a5 == 0, "只有分隔与空白 → 导入 0 条");
+                int a6 = quotes_import_text(q, gimp, "");
+                CHECK(a6 == 0, "空文本 → 导入 0 条");
+                int a7 = quotes_import_text(q, gimp, "只有一条没有分隔");
+                CHECK(a7 == 1, "单条无分隔 → 导入 1 条");
+                CHECK(quotes_import_text(q, -1, "x") == -1, "非法组号返回 -1");
+                CHECK(quotes_import_text(NULL, gimp, "x") == -1, "空上下文返回 -1");
+                CHECK(quotes_import_text(q, gimp, NULL) == -1, "空文本指针返回 -1");
+                CHECK(quotes_save(q), "导入后可保存");
+            }
         }
 
         /* ---- 旧版 quotes.json（只有 freq=hourly）向后兼容 ---- */

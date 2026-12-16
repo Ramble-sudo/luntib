@@ -4,6 +4,8 @@
  * CSS 里所有颜色都从主题结构体取，切换主题只需重新 load 一次样式表。
  */
 #include "theme.h"
+#include <glib.h>
+#include <stdio.h>
 #include <string.h>
 
 static const Theme g_themes[] = {
@@ -212,5 +214,116 @@ char *theme_make_css(const Theme *t) {
         C_BLUE,
         C_GREEN);
 
+    return g_string_free(s, FALSE);
+}
+
+
+/* 从 view.json 里取当前主题 id。对话框自己创建时（例如浮窗里直接打开
+ * 提示语管理）拿不到 MainWin，就靠这个函数跟上主界面当前的主题。 */
+const char *theme_saved_id(void) {
+    static char buf[24];
+    snprintf(buf, sizeof(buf), "%s", theme_default()->id);
+    char *dir = g_build_filename(g_get_user_config_dir(), "luntib", NULL);
+    char *path = g_build_filename(dir, "view.json", NULL);
+    g_free(dir);
+    char *txt = NULL;
+    if (g_file_get_contents(path, &txt, NULL, NULL) && txt) {
+        const char *p = strstr(txt, "\"theme\"");
+        if (p) {
+            p = strchr(p, ':');
+            if (p) {
+                p++;
+                while (*p == ' ' || *p == '\t') p++;
+                if (*p == '"') {
+                    p++;
+                    const char *e = strchr(p, '"');
+                    if (e) {
+                        size_t n = (size_t)(e - p);
+                        if (n >= sizeof(buf)) n = sizeof(buf) - 1;
+                        memcpy(buf, p, n);
+                        buf[n] = 0;
+                        /* 校验 id 有效，避免坏配置让界面用不上主题 */
+                        if (strcmp(theme_by_id(buf)->id, buf) != 0)
+                            snprintf(buf, sizeof(buf), "%s", theme_default()->id);
+                    }
+                }
+            }
+        }
+        g_free(txt);
+    }
+    g_free(path);
+    return buf;
+}
+
+/* 对话框共用主题样式。fdroot = 节日管理，qdroot = 提示语管理。
+ * 所有颜色都取主题字段，切换主题时重新生成并替换 provider 即可生效。 */
+char *theme_make_dialog_css(const Theme *t) {
+    if (!t) t = theme_default();
+    GString *s = g_string_new(NULL);
+    g_string_append_printf(s,
+        /* ---- 窗口与通用文字 ---- */
+        "#fdroot, #qdroot { background: %s; }\n"
+        "#fdroot label, #qdroot label { font-family: 'Noto Serif CJK SC', serif; }\n"
+        /* ---- 节日管理 ---- */
+        "#festname { font-size: 13px; color: %s; font-weight: bold; }\n"
+        "#festdesc { font-size: 11px; color: %s; }\n"
+        "#grouphead { font-size: 11.5px; color: %s; font-weight: bold;"
+        "  letter-spacing: 1px; }\n"
+        "#empty { color: %s; font-size: 12px; }\n"
+        "#count { color: %s; font-size: 11px; }\n"
+        "#festrow { padding: 1px 0; }\n"
+        "#formpanel { background: %s; border: 1px solid %s;"
+        "  border-radius: 8px; padding: 14px; }\n"
+        "#formpanel label { font-size: 11.5px; color: %s; }\n"
+        "#formtitle { font-size: 13px; color: %s; font-weight: bold; }\n"
+        /* ---- 提示语管理 ---- */
+        "#qdcol { background: %s; border: 1px solid %s;"
+        "  border-radius: 8px; padding: 8px; }\n"
+        "#qlabel { font-size: 11.5px; color: %s; }\n"
+        "#qhead { font-size: 13px; color: %s; font-weight: bold; }\n"
+        "#qitem { font-size: 12.5px; color: %s; }\n"
+        "#qempty { color: %s; font-size: 12px; }\n"
+        "#qstatus { color: %s; font-size: 11px; }\n"
+        "#qpreview { color: %s; font-size: 12px; }\n"
+        "#qrow { padding: 1px 0; }\n"
+        "#qtext, #qtext text { background: %s; color: %s;"
+        "  font-family: 'Noto Serif CJK SC', serif; font-size: 12.5px; }\n"
+        "scrolledwindow#qtvsw { background: %s; border: 1px solid %s;"
+        "  border-radius: 6px; }\n"
+        /* ---- 两窗共用的控件 ---- */
+        "button#mini { background: %s; border: 1px solid %s;"
+        "  border-radius: 6px; box-shadow: none; padding: 2px 9px;"
+        "  font-size: 11.5px; color: %s; min-height: 18px; }\n"
+        "button#mini:hover { background: %s; border-color: %s; }\n"
+        "button#mini_danger { background: %s; border: 1px solid %s;"
+        "  border-radius: 6px; box-shadow: none; padding: 2px 9px;"
+        "  font-size: 11.5px; color: %s; min-height: 18px; }\n"
+        "button#mini_danger:hover { background: %s; }\n"
+        "button#qselect { background: transparent; border: none;"
+        "  box-shadow: none; padding: 2px 4px; min-height: 0; color: %s; }\n"
+        "button#qselect.on { background: %s; border-radius: 4px; }\n"
+        "button#qselect:hover { background: %s; border-radius: 4px; }\n"
+        "checkbutton#qcheck label, checkbutton#qitalic label {"
+        "  font-size: 12.5px; color: %s; }\n"
+        "#fdroot entry, #qdroot entry { background: %s; color: %s;"
+        "  border: 1px solid %s; border-radius: 6px; box-shadow: none;"
+        "  padding: 2px 6px; }\n"
+        "#fdroot entry:focus, #qdroot entry:focus { border-color: %s; }\n"
+        "entry { min-height: 24px; font-size: 12.5px; }\n"
+        "spinbutton { font-size: 12.5px; }\n"
+        "combobox button { font-size: 12.5px; min-height: 24px; }\n"
+        "notebook tab { padding: 6px 18px; }\n"
+        "scrollbar { background: transparent; }\n"
+        "scrollbar slider { background: rgba(150,135,110,0.35);"
+        "  border-radius: 3px; min-width: 5px; }\n",
+        t->paper,
+        t->ink, t->ink3, C_GOLD, t->ink3, t->ink2,
+        t->card, t->line, t->ink2, t->ink,
+        t->card, t->line, t->ink2, t->ink, t->ink, t->ink3, t->ink2, t->ink2,
+        t->card, t->ink, t->card, t->line,
+        t->card, t->line, t->ink2, t->card2, C_GOLD,
+        t->card, t->line, C_RED, C_RED_SOFT,
+        t->ink, t->card2, t->paper2, t->ink,
+        t->paper2, t->ink, t->line, C_GOLD);
     return g_string_free(s, FALSE);
 }

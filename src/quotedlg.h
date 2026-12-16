@@ -28,4 +28,8 @@ void quotedlg_destroy(QuoteDlg *d);
 /* 通知对话框「外部改了 quotes.json，重新载入模型」 */
 void quotedlg_reload(QuoteDlg *d);
 
+/* 切换配色主题后调用：重新生成对话框样式并替换旧 provider。
+ * id 为 NULL 时按 view.json 里保存的主题（决定当前界面配色）。 */
+void quotedlg_refresh_theme(QuoteDlg *d, const char *id);
+
 #endif /* LUNTIB_QUOTEDLG_H */

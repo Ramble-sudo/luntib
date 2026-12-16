@@ -121,6 +121,34 @@ int main(int argc, char **argv) {
         fprintf(stderr, "没找到节日管理窗口\n");
     }
 
+    /* ---- 3b) 内置节日页（含提醒摘要与「配置提醒…」按钮）---- */
+    if (fest) {
+        GtkWidget *nbp = NULL;
+        GList *ws = g_list_append(NULL, fest);
+        while (ws) {
+            GtkWidget *w = ws->data;
+            ws = g_list_remove(ws, w);
+            if (GTK_IS_NOTEBOOK(w)) { nbp = w; break; }
+            if (GTK_IS_CONTAINER(w)) {
+                GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+                for (GList *i = ch; i; i = i->next) ws = g_list_append(ws, i->data);
+                g_list_free(ch);
+            }
+        }
+        g_list_free(ws);
+        if (nbp) {
+            gtk_notebook_set_current_page(GTK_NOTEBOOK(nbp), 1);
+            pump(6);
+            gtk_window_set_default_size(GTK_WINDOW(fest), 760, 640);
+            gtk_widget_queue_resize(fest);
+            pump(10);
+            snprintf(path, sizeof(path), "%s-fest-builtin.png", prefix);
+            dump_widget(fest, path, 1);
+            gtk_notebook_set_current_page(GTK_NOTEBOOK(nbp), 0);
+            pump(4);
+        }
+    }
+
     /* ---- 4) 换个月份，验证翻月后格子与背景都跟着更新 ---- */
     /* 注意：switch_month 会先起分片预热，预热完成才 load_month_now，
      * 所以这里要多泵几轮，并且必须再等一次布局（窗口尺寸可能变化）。 */
@@ -141,6 +169,35 @@ int main(int argc, char **argv) {
         pump(4);
         snprintf(path, sizeof(path), "%s-theme-%s.png", prefix, themes[i]);
         dump_widget(mainwin_widget(mw), path, 1);
+
+        /* 已打开的节日管理对话框应即时刷新主题 */
+        if (fest && gtk_widget_get_visible(fest)) {
+            pump(4);
+            snprintf(path, sizeof(path), "%s-theme-%s-fest.png", prefix, themes[i]);
+            dump_widget(fest, path, 1);
+        }
+    }
+
+    /* ---- 5b) 各主题下的提示语管理对话框 ---- */
+    {
+        char *qp = g_build_filename(dir, "quotes-theme.json", NULL);
+        Quotes *qt = quotes_new(qp);
+        QuoteDlg *qdt = quotedlg_create(qt, NULL, NULL);
+        quotedlg_present(qdt);
+        pump(4);
+        for (int i = 0; i < 4; i++) {
+            MainWinView v;
+            mainwin_get_view(mw, &v);
+            snprintf(v.theme, sizeof(v.theme), "%s", themes[i]);
+            mainwin_set_view(mw, &v);
+            quotedlg_refresh_theme(qdt, themes[i]);
+            pump(4);
+            snprintf(path, sizeof(path), "%s-theme-%s-quote.png", prefix, themes[i]);
+            dump_widget(quotedlg_window(qdt), path, 1);
+        }
+        quotedlg_destroy(qdt);
+        quotes_free(qt);
+        g_free(qp);
     }
 
     /* ---- 6) 关闭藏历行，确认格子跟着收紧、农历仍在 ---- */

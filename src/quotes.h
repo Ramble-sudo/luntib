@@ -101,6 +101,12 @@ int         quotes_item_add(Quotes *q, int gi, const char *text);
 gboolean    quotes_item_set(Quotes *q, int gi, int ii, const char *text);
 gboolean    quotes_item_remove(Quotes *q, int gi, int ii);
 
+/* 批量导入一段纯文本到组 gi，返回新增条目数；参数非法返回 -1。
+ * 条目之间以「独立一行 --」分隔（去掉行首尾空白后整行等于两个减号）；
+ * 行内出现的 -- 或 —— 不算分隔。条目内部换行原样保留（适合整首诗词），
+ * 空条目与条目首尾空白会被清理。支持 \n 与 \r\n 换行。 */
+int         quotes_import_text(Quotes *q, int gi, const char *text);
+
 /* 把当前模型写回 quotes.json。成功返回 TRUE。 */
 gboolean    quotes_save(Quotes *q);
 

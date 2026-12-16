@@ -18,6 +18,10 @@ void widget_refresh(GtkWidget *win);
  * 调用前窗口应已 show 并完成一次布局，才能拿到真实尺寸。 */
 void widget_place(GtkWidget *win);
 
+/* 显示挂件并恢复它应有的窗口状态（置顶 / 所有工作区 / 位置）。
+ * 托盘菜单和启动流程都用它，避免 show_all 之后丢失 _NET_WM_STATE_ABOVE。 */
+void widget_show(GtkWidget *win);
+
 /* 清除位置记忆，下次启动回到默认位置 */
 void widget_reset_position(void);
 

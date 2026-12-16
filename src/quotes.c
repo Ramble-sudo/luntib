@@ -221,6 +221,54 @@ gboolean quotes_item_remove(Quotes *q, int gi, int ii) {
     return TRUE;
 }
 
+/* 导入时把当前累积的一段落成条目：去掉首尾空白，空段跳过 */
+static void import_flush(QGroup *g, GString *cur, int *added) {
+    if (cur->len == 0) return;
+    char *s = g_strstrip(g_strdup(cur->str));
+    if (s && *s) {
+        g_ptr_array_add(g->items, s);
+        (*added)++;
+    } else {
+        g_free(s);
+    }
+    g_string_truncate(cur, 0);
+}
+
+int quotes_import_text(Quotes *q, int gi, const char *text) {
+    if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len || !text) return -1;
+    QGroup *g = g_ptr_array_index(q->groups, gi);
+    GString *cur = g_string_new(NULL);
+    int added = 0;
+    const char *p = text;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t len = eol ? (size_t)(eol - p) : strlen(p);
+        size_t rawlen = len;
+        if (rawlen && p[rawlen - 1] == '\r') rawlen--;
+
+        /* 去掉行首尾空白后整行恰好是 "--" 才算分隔行 */
+        size_t a = 0, b = rawlen;
+        while (a < b && (p[a] == ' ' || p[a] == '\t')) a++;
+        while (b > a && (p[b - 1] == ' ' || p[b - 1] == '\t')) b--;
+        gboolean is_sep = (b - a == 2 && p[a] == '-' && p[a + 1] == '-');
+
+        if (is_sep) {
+            import_flush(g, cur, &added);
+        } else {
+            /* 条目内部保留真实换行；开头的空行不补前导换行 */
+            if (cur->len > 0) g_string_append_c(cur, '\n');
+            g_string_append_len(cur, p, (gssize)rawlen);
+            /* 空行：保留成条目内部换行，但若当前仍为空也不追加 */
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    import_flush(g, cur, &added);
+    g_string_free(cur, TRUE);
+    if (added > 0) q->rotate = 0;
+    return added;
+}
+
 /* ---------- 解析 / 载入 ---------- */
 
 /* 单位 → "sec"/"min"/"hour"/"day" */

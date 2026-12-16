@@ -367,15 +367,9 @@ static void schedule_upcoming(MainWin *mw, const char *ymd) {
 
 /* 点击格子：只换选中样式，不重建网格 ——
  * 在按钮自己的 clicked 回调里销毁该按钮会拿到野指针。 */
-static void on_day_clicked(GtkButton *btn, gpointer data) {
-    (void)data;
-    MainWin *mw = (MainWin *)g_object_get_data(G_OBJECT(btn), "mw");
-    const char *ymd = (const char *)g_object_get_data(G_OBJECT(btn), "ymd");
-    if (!mw || !ymd) return;
-
-    snprintf(mw->selected, sizeof(mw->selected), "%s", ymd);
-    render_detail(mw, mw->selected);
-
+/* 按 mw->selected 同步月历网格里的选中样式（不重建网格） */
+static void sync_selected_cell(MainWin *mw) {
+    if (!mw || !mw->grid) return;
     GList *ch = gtk_container_get_children(GTK_CONTAINER(mw->grid));
     for (GList *i = ch; i; i = i->next) {
         GtkWidget *w = GTK_WIDGET(i->data);
@@ -386,6 +380,17 @@ static void on_day_clicked(GtkButton *btn, gpointer data) {
         else gtk_style_context_remove_class(sc, "selected");
     }
     g_list_free(ch);
+}
+
+static void on_day_clicked(GtkButton *btn, gpointer data) {
+    (void)data;
+    MainWin *mw = (MainWin *)g_object_get_data(G_OBJECT(btn), "mw");
+    const char *ymd = (const char *)g_object_get_data(G_OBJECT(btn), "ymd");
+    if (!mw || !ymd) return;
+
+    snprintf(mw->selected, sizeof(mw->selected), "%s", ymd);
+    render_detail(mw, mw->selected);
+    sync_selected_cell(mw);
 }
 
 /* 把某天填进一个格子里
@@ -598,6 +603,10 @@ static void apply_theme(MainWin *mw, const char *id) {
     gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     mw->css = p;
+
+    /* 节日管理、提示语管理也要跟着换肤，不能仍是默认淡黄 */
+    if (mw->fest_dlg) festdlg_refresh_theme(mw->fest_dlg, mw->view.theme);
+    if (mw->quote_dlg) quotedlg_refresh_theme(mw->quote_dlg, mw->view.theme);
 }
 
 
@@ -681,7 +690,9 @@ static GtkWidget *build_week_card(MainWin *mw, const Json *day) {
     GtkWidget *btn = gtk_button_new();
     gtk_widget_set_name(btn, "cell");
     gtk_button_set_relief(GTK_BUTTON(btn), GTK_RELIEF_NONE);
-    gtk_widget_set_size_request(btn, 90, 120);
+    /* 最小宽度与月格子一致（62）：周视图 7 张卡片加起来不能超过 880
+     * 宽的默认窗口，否则切到周视图会把窗口撑宽且切回来也不缩回。 */
+    gtk_widget_set_size_request(btn, 62, 120);
     gtk_widget_set_hexpand(btn, TRUE);
     gtk_widget_set_vexpand(btn, TRUE);
     fill_cell(mw, btn, day);
@@ -748,6 +759,14 @@ static void rebuild_day(MainWin *mw) {
 /* 把当前模式对应的视图显示出来，其余隐藏 */
 static void apply_mode(MainWin *mw) {
     if (!mw->month_view || !mw->week_view || !mw->day_view) return;
+
+    /* no-show-all 必须同步设置：mainwin_show() 里的 gtk_widget_show_all()
+     * 会无视 set_visible(FALSE) 把隐藏视图重新显示出来，从而让月/周/日
+     * 三视图并排参与自然宽度计算，窗口被撑成三倍宽。 */
+    gtk_widget_set_no_show_all(mw->month_view, mw->mode != MAINVIEW_MONTH);
+    gtk_widget_set_no_show_all(mw->week_view,  mw->mode != MAINVIEW_WEEK);
+    gtk_widget_set_no_show_all(mw->day_view,   mw->mode != MAINVIEW_DAY);
+
     gtk_widget_set_visible(mw->month_view, mw->mode == MAINVIEW_MONTH);
     gtk_widget_set_visible(mw->week_view,  mw->mode == MAINVIEW_WEEK);
     gtk_widget_set_visible(mw->day_view,   mw->mode == MAINVIEW_DAY);
@@ -755,11 +774,16 @@ static void apply_mode(MainWin *mw) {
     /* 日视图本身已铺满完整详情，右侧栏若再显示就是重复，自动收起。
      * 注意不写 show_detail，用户退出日视图后仍恢复原来的选择。 */
     gboolean show_d = mw->show_detail && mw->mode != MAINVIEW_DAY;
-    if (mw->detail_sw) gtk_widget_set_visible(mw->detail_sw, show_d);
+    gboolean show_expand = !show_d && mw->mode != MAINVIEW_DAY;
+    if (mw->detail_sw) {
+        gtk_widget_set_no_show_all(mw->detail_sw, !show_d);
+        gtk_widget_set_visible(mw->detail_sw, show_d);
+    }
     /* 详情栏收起时，右缘显示「展开」窄条；日视图下不需要 */
-    if (mw->detail_expand)
-        gtk_widget_set_visible(mw->detail_expand,
-                               !show_d && mw->mode != MAINVIEW_DAY);
+    if (mw->detail_expand) {
+        gtk_widget_set_no_show_all(mw->detail_expand, !show_expand);
+        gtk_widget_set_visible(mw->detail_expand, show_expand);
+    }
 
     if (mw->mode == MAINVIEW_WEEK) rebuild_week(mw);
     else if (mw->mode == MAINVIEW_DAY) rebuild_day(mw);
@@ -799,11 +823,16 @@ MainViewMode mainwin_get_mode(MainWin *mw) {
 void mainwin_set_detail_visible(MainWin *mw, gboolean visible) {
     if (!mw) return;
     mw->show_detail = !!visible;
-    if (mw->detail_sw)
-        gtk_widget_set_visible(mw->detail_sw, mw->show_detail && mw->mode != MAINVIEW_DAY);
-    if (mw->detail_expand)
-        gtk_widget_set_visible(mw->detail_expand,
-                               !mw->show_detail && mw->mode != MAINVIEW_DAY);
+    gboolean show_d = mw->show_detail && mw->mode != MAINVIEW_DAY;
+    gboolean show_expand = !mw->show_detail && mw->mode != MAINVIEW_DAY;
+    if (mw->detail_sw) {
+        gtk_widget_set_no_show_all(mw->detail_sw, !show_d);
+        gtk_widget_set_visible(mw->detail_sw, show_d);
+    }
+    if (mw->detail_expand) {
+        gtk_widget_set_no_show_all(mw->detail_expand, !show_expand);
+        gtk_widget_set_visible(mw->detail_expand, show_expand);
+    }
     save_view(mw);
 }
 
@@ -992,12 +1021,22 @@ static void go_today(MainWin *mw) {
     int y = g_date_time_get_year(dt), m = g_date_time_get_month(dt);
     g_date_time_unref(dt);
 
+    /* 无论当前选中哪天、视图停在哪个月，回今天都必须把 selected 真正
+     * 置为今天。之前月视图只调 switch_month()，而同月时 switch_month
+     * 不会改写 selected，于是点「回到今天」毫无反应。 */
+    today_ymd(mw->selected, sizeof(mw->selected));
+
     if (mw->mode == MAINVIEW_MONTH) {
-        /* switch_month 里会判断"选中的日期是否在新月份"，今天必然同月，
-         * 于是它自己就会把 selected 设成今天并刷新详情，这里不用再补。 */
-        switch_month(mw, y, m);
+        if (mw->view_year == y && mw->view_month == m && mw->month_loaded && !mw->warm_id) {
+            /* 已在当月且网格就绪：只需把选中样式与详情切到今天，免去闪一下白屏 */
+            update_title(mw);
+            sync_selected_cell(mw);
+            render_detail(mw, mw->selected);
+        } else {
+            switch_month(mw, y, m);
+            sync_selected_cell(mw);
+        }
     } else {
-        today_ymd(mw->selected, sizeof(mw->selected));
         mw->view_year = y;
         mw->view_month = m;
         if (mw->mode == MAINVIEW_WEEK) rebuild_week(mw);
@@ -1641,7 +1680,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.1.2　·　MIT 许可");
+        "版本 1.1.3　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

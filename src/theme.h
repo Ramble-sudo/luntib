@@ -31,4 +31,12 @@ int theme_count(void);
 /* 生成该主题的 CSS（含半透明格子，便于背景纹样透出） */
 char *theme_make_css(const Theme *t);
 
+/* 生成节日管理 / 提示语管理等对话框共用的主题 CSS。
+ * 之前这些界面的样式表写死了暖色，切主题后只有主窗口变色。 */
+char *theme_make_dialog_css(const Theme *t);
+
+/* 读取已保存的界面主题 id（view.json），读不到或非法时回退默认主题。
+ * 返回指向静态缓冲区的指针，调用方不要 free。 */
+const char *theme_saved_id(void);
+
 #endif

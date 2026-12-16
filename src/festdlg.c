@@ -14,7 +14,9 @@
 #include "festdlg.h"
 #include "mainwin.h"
 #include "json.h"
+#include "theme.h"
 #include <gtk/gtk.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,11 +59,16 @@ struct FestDlg {
     GtkWidget *save_btn;
     GtkWidget *cancel_btn;
     GtkWidget *count_label;    /* "共 N 条" */
+    GtkWidget *f_preview;      /* 规则预览（下次日期 / 下次提醒） */
+    gboolean form_loading;     /* 表单批量填充中，暂不刷新预览 */
 
     char editing_id[64];       /* 正在编辑的 id，空串表示新增 */
 
     FestDlg **owner_ptr;       /* 宿主保存本对象的字段地址，销毁时置 NULL */
     gboolean destroying;       /* 防止 destroy 重入 */
+
+    GtkCssProvider *css;       /* 当前主题的对话框样式，切主题时替换 */
+    char theme[24];            /* 上次应用的主题 id */
 };
 
 /* ---------- 小工具 ---------- */
@@ -78,7 +85,14 @@ static void combo_set_items(GtkWidget *combo, const char **items, int n) {
 
 /* ---------- 编辑状态 ---------- */
 
+static void form_update_preview(FestDlg *d);
+static char *build_rule_json(FestDlg *d);
+static void notify_host(FestDlg *d);
+static void refresh_all_lists(FestDlg *d);
+static void info_dialog(FestDlg *d, GtkMessageType type, const char *text);
+
 static void form_reset(FestDlg *d) {
+    d->form_loading = TRUE;
     d->editing_id[0] = 0;
     gtk_entry_set_text(GTK_ENTRY(d->f_name), "");
     gtk_combo_box_set_active(GTK_COMBO_BOX(d->f_cal), 0);
@@ -94,10 +108,13 @@ static void form_reset(FestDlg *d) {
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->f_repeat_min), 30);
     gtk_label_set_text(GTK_LABEL(d->form_title), "新增节日");
     gtk_widget_set_sensitive(d->cancel_btn, FALSE);
+    d->form_loading = FALSE;
+    form_update_preview(d);
 }
 
 /* 从规则对象填表单 */
 static void form_load(FestDlg *d, const Json *rule) {
+    d->form_loading = TRUE;
     snprintf(d->editing_id, sizeof(d->editing_id), "%s", json_get_str(rule, "id"));
     gtk_entry_set_text(GTK_ENTRY(d->f_name), json_get_str(rule, "name"));
 
@@ -136,6 +153,8 @@ static void form_load(FestDlg *d, const Json *rule) {
 
     gtk_label_set_text(GTK_LABEL(d->form_title), "编辑节日");
     gtk_widget_set_sensitive(d->cancel_btn, TRUE);
+    d->form_loading = FALSE;
+    form_update_preview(d);
 }
 
 /* 历法切换时换掉月份下拉的文案 */
@@ -145,6 +164,158 @@ static void on_cal_changed(GtkComboBox *c, gpointer data) {
     int tib = gtk_combo_box_get_active(c) == 1;
     combo_set_items(d->f_month, tib ? TIB_MONTHS : LUNAR_MONTHS, 12);
     if (keep >= 0) gtk_combo_box_set_active(GTK_COMBO_BOX(d->f_month), keep);
+    form_update_preview(d);
+}
+
+/* ---------- 规则预览 ---------- */
+
+/* 解析 "YYYY-MM-DD" 为当天 0 点的本地 GDateTime；失败返回 NULL */
+static GDateTime *ymd_to_dt(const char *ymd) {
+    int y = 0, m = 0, d = 0;
+    if (!ymd || sscanf(ymd, "%d-%d-%d", &y, &m, &d) != 3) return NULL;
+    if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return NULL;
+    return g_date_time_new_local(y, m, d, 0, 0, 0);
+}
+
+/* 把提前天数数组整理成便于阅读的文字："当天提醒" 或 "7/3/1/0 天提醒" */
+static void fmt_remind_days(const Json *rd, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    buf[0] = 0;
+    int cnt = json_len(rd);
+    if (cnt <= 0) {
+        snprintf(buf, n, "当天提醒");
+        return;
+    }
+    if (cnt == 1 && (int)json_num_value(json_at(rd, 0)) == 0) {
+        snprintf(buf, n, "当天提醒");
+        return;
+    }
+    size_t k = 0;
+    for (int i = 0; i < cnt && k + 12 < n; i++) {
+        int v = (int)json_num_value(json_at(rd, i));
+        if (v < 0) v = 0;
+        if (i) buf[k++] = '/';
+        k += (size_t)snprintf(buf + k, n - k, "%d", v);
+    }
+    if (k + 12 < n) snprintf(buf + k, n - k, " 天提醒");
+}
+
+/* 生成规则预览文本：下次（及后续）节日日期 + 按提醒配置推算的下次提醒。
+ * 返回 malloc 字符串，调用方 free；失败返回 NULL。 */
+static char *preview_text(Engine *e, const char *rule_json) {
+    if (!e || !rule_json) return NULL;
+    char *js = engine_rule_preview_json(e, rule_json, NULL);
+    Json *pv = json_parse(js, NULL, 0);
+    free(js);
+    Json *rule = json_parse(rule_json, NULL, 0);
+    if (!pv || !rule) {
+        if (pv) json_free(pv);
+        if (rule) json_free(rule);
+        return NULL;
+    }
+
+    GString *out = g_string_new(NULL);
+    const Json *dates = json_get(pv, "dates");
+    int nd = json_len(dates);
+    if (nd <= 0) {
+        g_string_append(out, "预览：未来 5 年内没有匹配的日期，请检查月份/日期。");
+    } else {
+        g_string_append_printf(out, "下次：%s（%d 天后）",
+            json_get_str(dates, "0.date"), json_get_int(dates, "0.daysLeft"));
+        if (nd > 1) {
+            g_string_append(out, "\n再后：");
+            for (int i = 1; i < nd && i < 4; i++) {
+                char p[32];
+                snprintf(p, sizeof(p), "%d.date", i);
+                if (i > 1) g_string_append(out, "、");
+                g_string_append(out, json_get_str(dates, p));
+            }
+        }
+    }
+
+    /* 提醒配置（缺省按引擎默认：当天 08:00、不重复） */
+    const Json *rd = json_get(rule, "remindDays");
+    const char *rt = json_get_str(rule, "remindTime");
+    int rh = 8, rmi = 0;
+    if (rt[0]) {
+        int h = 0, m = 0;
+        if (sscanf(rt, "%d:%d", &h, &m) == 2 && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+            rh = h; rmi = m;
+        }
+    }
+    const char *rm = json_get_str(rule, "remindMsg");
+    int repeat = json_get_bool(rule, "repeat");
+    int rmin = json_get_int(rule, "repeatMin");
+    if (rmin < 1) rmin = 30;
+
+    char daysbuf[128];
+    fmt_remind_days(rd, daysbuf, sizeof(daysbuf));
+
+    /* 在所有未来节日日期里找「不早于今天」的最近一次提醒日 */
+    GDateTime *today = g_date_time_new_now_local();
+    GDateTime *today0 = g_date_time_new_local(g_date_time_get_year(today),
+        g_date_time_get_month(today), g_date_time_get_day_of_month(today), 0, 0, 0);
+    gint best = G_MAXINT;
+    GDateTime *best_dt = NULL;
+    int rcnt = json_len(rd);
+    for (int i = 0; i < nd; i++) {
+        char p[32];
+        snprintf(p, sizeof(p), "%d.date", i);
+        GDateTime *base = ymd_to_dt(json_get_str(dates, p));
+        if (!base) continue;
+        for (int k = 0; k < rcnt; k++) {
+            int ahead = (int)json_num_value(json_at(rd, k));
+            if (ahead < 0) ahead = 0;
+            GDateTime *cand = g_date_time_add_days(base, -ahead);
+            gint64 diff = g_date_time_difference(cand, today0) / G_TIME_SPAN_DAY;
+            if (diff >= 0 && diff < best) {
+                best = (gint)diff;
+                if (best_dt) g_date_time_unref(best_dt);
+                best_dt = cand;
+                cand = NULL;
+            }
+            if (cand) g_date_time_unref(cand);
+        }
+        g_date_time_unref(base);
+    }
+    if (best_dt) {
+        char dstr[32];
+        snprintf(dstr, sizeof(dstr), "%04d-%02d-%02d",
+                 g_date_time_get_year(best_dt),
+                 g_date_time_get_month(best_dt),
+                 g_date_time_get_day_of_month(best_dt));
+        if (best == 0)
+            g_string_append_printf(out, "\n下次提醒：今天（%s）%02d:%02d", dstr, rh, rmi);
+        else
+            g_string_append_printf(out, "\n下次提醒：%s（%d 天后）%02d:%02d",
+                                   dstr, best, rh, rmi);
+        g_date_time_unref(best_dt);
+    }
+    if (nd > 0) {
+        g_string_append_printf(out, "\n提醒设置：%s", daysbuf);
+        if (repeat) g_string_append_printf(out, " · 每 %d 分钟重复", rmin);
+        g_string_append_printf(out, "\n提醒语句：%s", rm[0] ? rm : "默认（今天是 XX）");
+    }
+    g_date_time_unref(today0);
+    g_date_time_unref(today);
+    json_free(pv);
+    json_free(rule);
+    return g_string_free(out, FALSE);
+}
+
+static void form_update_preview(FestDlg *d) {
+    if (!d || !d->f_preview || d->form_loading) return;
+    char *rule = build_rule_json(d);
+    char *txt = rule ? preview_text(mainwin_engine(d->host), rule) : NULL;
+    gtk_label_set_text(GTK_LABEL(d->f_preview), txt ? txt : "预览不可用");
+    free(txt);
+    g_free(rule);
+}
+
+/* 表单任一字段变化都刷新预览 */
+static void on_form_changed(GtkWidget *w, gpointer data) {
+    (void)w;
+    form_update_preview((FestDlg *)data);
 }
 
 /* ---------- 列表渲染 ---------- */
@@ -156,6 +327,7 @@ static void notify_host(FestDlg *d) {
 static void on_edit(GtkButton *b, gpointer data);
 static void on_delete(GtkButton *b, gpointer data);
 static void on_builtin_toggle(GtkToggleButton *tb, gpointer data);
+static void on_builtin_remind(GtkButton *b, gpointer data);
 
 static void render_custom_list(FestDlg *d) {
     mainwin_clear_box(d->custom_list);
@@ -288,6 +460,38 @@ static void render_builtin_list(FestDlg *d) {
             gtk_widget_set_name(wl, "festdesc");
             gtk_box_pack_start(GTK_BOX(row), wl, FALSE, FALSE, 0);
 
+            /* 提醒摘要：已自定义标出来，开关与条目都看得见 */
+            {
+                char dbuf[96];
+                const Json *rd = json_get(r, "remindDays");
+                fmt_remind_days(rd, dbuf, sizeof(dbuf));
+                const char *rt = json_get_str(r, "remindTime");
+                if (!rt[0]) rt = "08:00";
+                int rmin = json_get_int(r, "repeatMin");
+                if (rmin < 1) rmin = 30;
+                const char *star = json_get_bool(r, "customRemind") ? "★ " : "";
+                char *rsum;
+                if (strcmp(dbuf, "当天提醒") == 0 && !json_get_bool(r, "repeat"))
+                    rsum = g_strdup_printf("%s当天 %s", star, rt);
+                else if (json_get_bool(r, "repeat"))
+                    rsum = g_strdup_printf("%s%s %s 每%d分", star, dbuf, rt, rmin);
+                else
+                    rsum = g_strdup_printf("%s%s %s", star, dbuf, rt);
+                GtkWidget *rs = gtk_label_new(rsum);
+                g_free(rsum);
+                gtk_widget_set_name(rs, "festdesc");
+                gtk_box_pack_start(GTK_BOX(row), rs, FALSE, FALSE, 0);
+            }
+
+            GtkWidget *rb = gtk_button_new_with_label("配置提醒…");
+            gtk_widget_set_name(rb, "mini");
+            gtk_widget_set_tooltip_text(rb, "配置该内置节日的提前天数、时刻、语句与重复提醒");
+            g_object_set_data(G_OBJECT(rb), "dlg", d);
+            g_object_set_data_full(G_OBJECT(rb), "bid",
+                                   g_strdup(json_get_str(r, "id")), g_free);
+            g_signal_connect(rb, "clicked", G_CALLBACK(on_builtin_remind), NULL);
+            gtk_box_pack_start(GTK_BOX(row), rb, FALSE, FALSE, 0);
+
             gtk_box_pack_start(GTK_BOX(d->builtin_list), row, FALSE, FALSE, 1);
         }
         if (!shown) {
@@ -322,6 +526,257 @@ static void on_builtin_toggle(GtkToggleButton *tb, gpointer data) {
         free(err);
     }
     notify_host(d);
+}
+
+/* ---------- 内置节日提醒配置 ---------- */
+
+/* 内置节日提醒配置弹窗的控件集合 */
+typedef struct {
+    GtkWidget *remind[REMIND_N];
+    GtkWidget *rtime;
+    GtkWidget *rmsg;
+    GtkWidget *repeat;
+    GtkWidget *rmin;
+    GtkWidget *preview;
+    char base_cal[16];
+    int base_month, base_day;
+    int base_leap;          /* -1=未指定, 0=false, 1=true */
+    int base_every;
+    int base_fallback;
+} BuiltinRemindUI;
+
+/* 按控件当前值组装提醒 patch（remindDays/remindTime/remindMsg/repeat/repeatMin） */
+static char *builtin_patch_json(const BuiltinRemindUI *ui) {
+    GString *rd = g_string_new("[");
+    int first = 1;
+    for (int i = 0; i < REMIND_N; i++) {
+        if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->remind[i])))
+            continue;
+        if (!first) g_string_append_c(rd, ',');
+        g_string_append_printf(rd, "%d", REMIND_CHOICES[i]);
+        first = 0;
+    }
+    if (first) g_string_append_c(rd, '0');
+    g_string_append_c(rd, ']');
+
+    const char *rt_raw = gtk_entry_get_text(GTK_ENTRY(ui->rtime));
+    char rt[8] = "08:00";
+    int rh = 0, rmi = 0;
+    if (sscanf(rt_raw ? rt_raw : "", "%d:%d", &rh, &rmi) == 2 &&
+        rh >= 0 && rh <= 23 && rmi >= 0 && rmi <= 59)
+        snprintf(rt, sizeof(rt), "%02d:%02d", rh, rmi);
+
+    const char *msg_raw = gtk_entry_get_text(GTK_ENTRY(ui->rmsg));
+    char *msg_esc = json_escape(msg_raw ? msg_raw : "");
+    if (!msg_esc) { g_string_free(rd, TRUE); return NULL; }
+
+    int rep = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->repeat)) ? 1 : 0;
+    int rmin_val = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->rmin));
+    if (rmin_val < 1) rmin_val = 30;
+
+    char *out = g_strdup_printf(
+        "{\"remindDays\":%s,\"remindTime\":\"%s\",\"remindMsg\":\"%s\","
+        "\"repeat\":%s,\"repeatMin\":%d}",
+        rd->str, rt, msg_esc, rep ? "true" : "false", rmin_val);
+    free(msg_esc);
+    g_string_free(rd, TRUE);
+    return out;
+}
+
+/* 由内置节日基础规则 + 当前提醒控件值拼出完整规则 JSON，用于预览 */
+static char *builtin_rule_json(const BuiltinRemindUI *ui) {
+    char *patch = builtin_patch_json(ui);
+    if (!patch) return NULL;
+    char *out = g_strdup_printf(
+        "{\"calendar\":\"%s\",\"month\":%d,\"day\":%d,\"leap\":%s,"
+        "\"everyMonth\":%s,\"lastDayFallback\":%s,\"name\":\"\",%s}",
+        ui->base_cal, ui->base_month, ui->base_day,
+        ui->base_leap < 0 ? "null" : (ui->base_leap ? "true" : "false"),
+        ui->base_every ? "true" : "false",
+        ui->base_fallback ? "true" : "false",
+        patch + 1);   /* 跳过 patch 开头的 { */
+    free(patch);
+    return out;
+}
+
+static void builtin_preview_update(BuiltinRemindUI *ui, Engine *e) {
+    if (!ui || !ui->preview) return;
+    char *rule = builtin_rule_json(ui);
+    char *txt = rule ? preview_text(e, rule) : NULL;
+    gtk_label_set_text(GTK_LABEL(ui->preview), txt ? txt : "预览不可用");
+    free(txt);
+    g_free(rule);
+}
+
+static void on_builtin_field_changed(GtkWidget *w, gpointer data) {
+    (void)w;
+    BuiltinRemindUI *ui = (BuiltinRemindUI *)data;
+    Engine *e = (Engine *)g_object_get_data(G_OBJECT(ui->preview), "engine");
+    builtin_preview_update(ui, e);
+}
+
+/* 打开内置节日的「配置提醒」弹窗。
+ * 可改提前天数 / 时刻 / 语句 / 重复；「保存」写入覆盖，「恢复默认」清掉覆盖。 */
+static void on_builtin_remind(GtkButton *b, gpointer data) {
+    (void)data;
+    FestDlg *d = (FestDlg *)g_object_get_data(G_OBJECT(b), "dlg");
+    const char *id = (const char *)g_object_get_data(G_OBJECT(b), "bid");
+    if (!d || !id || !*id) return;
+    Engine *e = mainwin_engine(d->host);
+
+    /* 从内置列表里找到这条规则 */
+    char *js = engine_builtin_json(e);
+    Json *arr = json_parse(js, NULL, 0);
+    free(js);
+    const Json *r = NULL;
+    for (int i = 0; i < json_len(arr); i++) {
+        if (strcmp(json_get_str(json_at(arr, i), "id"), id) == 0) {
+            r = json_at(arr, i);
+            break;
+        }
+    }
+    if (!r) { if (arr) json_free(arr); return; }
+    char name[128];
+    snprintf(name, sizeof(name), "%s", json_get_str(r, "name"));
+
+    BuiltinRemindUI ui;
+    memset(&ui, 0, sizeof(ui));
+    snprintf(ui.base_cal, sizeof(ui.base_cal), "%s", json_get_str(r, "calendar"));
+    ui.base_month = json_get_int(r, "month");
+    ui.base_day = json_get_int(r, "day");
+    {
+        const Json *lp = json_get(r, "leap");
+        if (lp && json_type(lp) == JSON_BOOL)
+            ui.base_leap = json_bool_value(lp) ? 1 : 0;
+        else
+            ui.base_leap = -1;
+    }
+    ui.base_every = json_get_bool(r, "everyMonth");
+    ui.base_fallback = json_get_bool(r, "lastDayFallback");
+
+    char title[200];
+    snprintf(title, sizeof(title), "配置提醒 — %s", name);
+    GtkWidget *dlg = gtk_dialog_new_with_buttons(title,
+        GTK_WINDOW(d->win),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        "恢复默认", GTK_RESPONSE_REJECT,
+        "取消", GTK_RESPONSE_CANCEL,
+        "保存", GTK_RESPONSE_OK, NULL);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 460, -1);
+    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_name(box, "fdroot");
+    gtk_container_set_border_width(GTK_CONTAINER(box), 14);
+    gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
+
+    GtkWidget *title_l = gtk_label_new(name);
+    gtk_widget_set_name(title_l, "formtitle");
+    gtk_label_set_xalign(GTK_LABEL(title_l), 0.0);
+    gtk_box_pack_start(GTK_BOX(box), title_l, FALSE, FALSE, 0);
+
+    /* 提前提醒天数 */
+    GtkWidget *rl = gtk_label_new("提前提醒");
+    gtk_widget_set_name(rl, "festdesc");
+    gtk_label_set_xalign(GTK_LABEL(rl), 0.0);
+    gtk_box_pack_start(GTK_BOX(box), rl, FALSE, FALSE, 0);
+    GtkWidget *rbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    const Json *rd = json_get(r, "remindDays");
+    for (int i = 0; i < REMIND_N; i++) {
+        char lb[16];
+        if (REMIND_CHOICES[i] == 0) snprintf(lb, sizeof(lb), "当天");
+        else snprintf(lb, sizeof(lb), "%d天", REMIND_CHOICES[i]);
+        ui.remind[i] = gtk_check_button_new_with_label(lb);
+        int on = 0;
+        for (int k = 0; k < json_len(rd); k++)
+            if ((int)json_num_value(json_at(rd, k)) == REMIND_CHOICES[i]) on = 1;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.remind[i]), on);
+        gtk_box_pack_start(GTK_BOX(rbox), ui.remind[i], FALSE, FALSE, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(box), rbox, FALSE, FALSE, 0);
+
+    /* 提醒时刻 / 语句 / 重复 */
+    GtkWidget *rg = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(rg), 8);
+    gtk_grid_set_row_spacing(GTK_GRID(rg), 6);
+
+    GtkWidget *l1 = gtk_label_new("提醒时刻");
+    gtk_widget_set_name(l1, "festdesc");
+    gtk_label_set_xalign(GTK_LABEL(l1), 0.0);
+    gtk_grid_attach(GTK_GRID(rg), l1, 0, 0, 1, 1);
+    ui.rtime = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(ui.rtime), 8);
+    const char *rt = json_get_str(r, "remindTime");
+    gtk_entry_set_text(GTK_ENTRY(ui.rtime), rt[0] ? rt : "08:00");
+    gtk_widget_set_tooltip_text(ui.rtime, "24 小时制，如 08:00、20:30");
+    gtk_grid_attach(GTK_GRID(rg), ui.rtime, 1, 0, 1, 1);
+
+    GtkWidget *l2 = gtk_label_new("提醒语句");
+    gtk_widget_set_name(l2, "festdesc");
+    gtk_label_set_xalign(GTK_LABEL(l2), 0.0);
+    gtk_grid_attach(GTK_GRID(rg), l2, 0, 1, 1, 1);
+    ui.rmsg = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(ui.rmsg), 20);
+    gtk_entry_set_text(GTK_ENTRY(ui.rmsg), json_get_str(r, "remindMsg"));
+    gtk_widget_set_tooltip_text(ui.rmsg, "留空则用「今天是 XX 节」");
+    gtk_grid_attach(GTK_GRID(rg), ui.rmsg, 1, 1, 1, 1);
+
+    ui.repeat = gtk_check_button_new_with_label("重复提醒");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.repeat),
+                                 json_get_bool(r, "repeat"));
+    gtk_grid_attach(GTK_GRID(rg), ui.repeat, 0, 2, 1, 1);
+    GtkWidget *l3 = gtk_label_new("间隔(分)");
+    gtk_widget_set_name(l3, "festdesc");
+    gtk_label_set_xalign(GTK_LABEL(l3), 0.0);
+    gtk_grid_attach(GTK_GRID(rg), l3, 1, 2, 1, 1);
+    ui.rmin = gtk_spin_button_new_with_range(5, 240, 5);
+    int rmin0 = json_get_int(r, "repeatMin");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui.rmin), rmin0 > 0 ? rmin0 : 30);
+    gtk_grid_attach(GTK_GRID(rg), ui.rmin, 2, 2, 1, 1);
+    gtk_box_pack_start(GTK_BOX(box), rg, FALSE, FALSE, 0);
+
+    /* 预览 */
+    ui.preview = gtk_label_new("");
+    gtk_widget_set_name(ui.preview, "qpreview");
+    gtk_label_set_xalign(GTK_LABEL(ui.preview), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(ui.preview), TRUE);
+    g_object_set_data(G_OBJECT(ui.preview), "engine", e);
+    gtk_box_pack_start(GTK_BOX(box), ui.preview, FALSE, FALSE, 4);
+
+    for (int i = 0; i < REMIND_N; i++)
+        g_signal_connect(ui.remind[i], "toggled", G_CALLBACK(on_builtin_field_changed), &ui);
+    g_signal_connect(ui.rtime, "changed", G_CALLBACK(on_builtin_field_changed), &ui);
+    g_signal_connect(ui.rmsg, "changed", G_CALLBACK(on_builtin_field_changed), &ui);
+    g_signal_connect(ui.repeat, "toggled", G_CALLBACK(on_builtin_field_changed), &ui);
+    g_signal_connect(ui.rmin, "value-changed", G_CALLBACK(on_builtin_field_changed), &ui);
+
+    gtk_widget_show_all(dlg);
+    builtin_preview_update(&ui, e);
+
+    int resp = gtk_dialog_run(GTK_DIALOG(dlg));
+    if (resp == GTK_RESPONSE_OK) {
+        char *patch = builtin_patch_json(&ui);
+        char *err = patch ? engine_builtin_set_remind(e, id, patch) : strdup("内存不足");
+        free(patch);
+        if (err) {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "保存失败：%s", err);
+            free(err);
+            gtk_widget_destroy(dlg);
+            json_free(arr);
+            info_dialog(d, GTK_MESSAGE_ERROR, msg);
+            return;
+        }
+    } else if (resp == GTK_RESPONSE_REJECT) {
+        /* 清掉该节日的覆盖配置，回到内置默认 */
+        char *err = engine_builtin_set_remind(e, id, NULL);
+        if (err) free(err);
+    }
+    gtk_widget_destroy(dlg);
+    json_free(arr);
+    if (resp == GTK_RESPONSE_OK || resp == GTK_RESPONSE_REJECT) {
+        refresh_all_lists(d);
+        notify_host(d);
+    }
 }
 
 /* ---------- 保存 / 编辑 / 删除 ---------- */
@@ -566,37 +1021,30 @@ static void on_import(GtkButton *b, gpointer data) {
 
 /* ---------- 创建 ---------- */
 
-static void apply_css(void) {
+static void apply_css(FestDlg *d, const Theme *t) {
+    if (!d || !t) return;
+    GdkScreen *scr = d->win ? gtk_widget_get_screen(d->win) : gdk_screen_get_default();
+    if (d->css) {
+        if (scr) gtk_style_context_remove_provider_for_screen(scr, GTK_STYLE_PROVIDER(d->css));
+        g_object_unref(d->css);
+        d->css = NULL;
+    }
+    char *text = theme_make_dialog_css(t);
     GtkCssProvider *css = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(css,
-        "#fdroot { background: #fbf8f2; }\n"
-        "#fdroot label { font-family: 'Noto Serif CJK SC', serif; }\n"
-        "#festname { font-size: 13px; color: #3a342c; font-weight: bold; }\n"
-        "#festdesc { font-size: 11px; color: #9a8b76; }\n"
-        "#grouphead { font-size: 11.5px; color: #a08d66; font-weight: bold;"
-        "  letter-spacing: 1px; }\n"
-        "#empty { color: #a89e8e; font-size: 12px; }\n"
-        "#count { color: #9a8b76; font-size: 11px; }\n"
-        "#festrow { padding: 1px 0; }\n"
-        "button#mini { background: #fff; border: 1px solid #ddd0b8;"
-        "  border-radius: 6px; box-shadow: none; padding: 2px 10px;"
-        "  font-size: 11.5px; color: #6b5a44; min-height: 18px; }\n"
-        "button#mini:hover { background: #fff8ee; border-color: #c9a86a; }\n"
-        "button#mini_danger { background: #fff; border: 1px solid #e8cfc9;"
-        "  border-radius: 6px; box-shadow: none; padding: 2px 10px;"
-        "  font-size: 11.5px; color: #a63a2b; min-height: 18px; }\n"
-        "button#mini_danger:hover { background: #fdf1ef; }\n"
-        "#formpanel { background: #fffdf9; border: 1px solid #e8dfcf;"
-        "  border-radius: 8px; padding: 14px; }\n"
-        "#formpanel label { font-size: 11.5px; color: #8b8275; }\n"
-        "#formtitle { font-size: 13px; color: #6b4a2a; font-weight: bold; }\n"
-        "notebook tab { padding: 6px 18px; }\n"
-        "scrollbar { background: transparent; }\n"
-        "scrollbar slider { background: rgba(150,135,110,0.35);"
-        "  border-radius: 3px; min-width: 5px; }\n", -1, NULL);
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
-        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(css);
+    gtk_css_provider_load_from_data(css, text, -1, NULL);
+    g_free(text);
+    if (scr)
+        gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(css),
+            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    d->css = css;
+    snprintf(d->theme, sizeof(d->theme), "%s", t->id);
+}
+
+void festdlg_refresh_theme(FestDlg *d, const char *id) {
+    if (!d) return;
+    const Theme *t = theme_by_id(id ? id : theme_saved_id());
+    if (strcmp(d->theme, t->id) == 0 && d->css) return;
+    apply_css(d, t);
 }
 
 static GtkWidget *labeled_combo(GtkWidget *box, const char *label,
@@ -624,10 +1072,10 @@ FestDlg *festdlg_create(MainWin *host) {
     FestDlg *d = g_new0(FestDlg, 1);
     d->host = host;
 
-    apply_css();
-
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     d->win = win;
+    /* 样式表挂到窗口所在的 screen 上，窗口存在后才能拿到 */
+    apply_css(d, theme_by_id(theme_saved_id()));
     gtk_window_set_title(GTK_WINDOW(win), "节日管理");
     gtk_window_set_default_size(GTK_WINDOW(win), 760, 540);
     gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER_ON_PARENT);
@@ -758,6 +1206,14 @@ FestDlg *festdlg_create(MainWin *host) {
 
     gtk_box_pack_start(GTK_BOX(fp), rg, FALSE, FALSE, 4);
 
+    /* 规则预览：随时显示接下来几次日期与下次提醒 */
+    d->f_preview = gtk_label_new("预览不可用");
+    gtk_widget_set_name(d->f_preview, "qpreview");
+    gtk_label_set_xalign(GTK_LABEL(d->f_preview), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(d->f_preview), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(d->f_preview), 28);
+    gtk_box_pack_start(GTK_BOX(fp), d->f_preview, FALSE, FALSE, 4);
+
     GtkWidget *bb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     d->save_btn = gtk_button_new_with_label("保存");
     g_signal_connect(d->save_btn, "clicked", G_CALLBACK(on_save), d);
@@ -767,12 +1223,26 @@ FestDlg *festdlg_create(MainWin *host) {
     gtk_box_pack_start(GTK_BOX(bb), d->cancel_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(fp), bb, FALSE, FALSE, 4);
 
+    /* 任一字段变化都更新预览（批量填充时由 form_loading 抑制） */
+    g_signal_connect(d->f_cal, "changed", G_CALLBACK(on_form_changed), d);
+    g_signal_connect(d->f_month, "changed", G_CALLBACK(on_form_changed), d);
+    g_signal_connect(d->f_day, "changed", G_CALLBACK(on_form_changed), d);
+    g_signal_connect(d->f_leap, "toggled", G_CALLBACK(on_form_changed), d);
+    for (int i = 0; i < REMIND_N; i++)
+        g_signal_connect(d->f_remind[i], "toggled", G_CALLBACK(on_form_changed), d);
+    g_signal_connect(d->f_remind_time, "changed", G_CALLBACK(on_form_changed), d);
+    g_signal_connect(d->f_remind_msg, "changed", G_CALLBACK(on_form_changed), d);
+    g_signal_connect(d->f_repeat, "toggled", G_CALLBACK(on_form_changed), d);
+    g_signal_connect(d->f_repeat_min, "value-changed", G_CALLBACK(on_form_changed), d);
+
     gtk_notebook_append_page(GTK_NOTEBOOK(nb), p1,
                              gtk_label_new("自定义节日"));
 
     /* ===== 页2：内置节日 ===== */
     GtkWidget *p2 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    GtkWidget *hint2 = gtk_label_new("勾选表示启用；取消勾选后该节日不再出现在月历和提醒里。");
+    GtkWidget *hint2 = gtk_label_new(
+        "勾选表示启用；取消勾选后该节日不再出现在月历和提醒里。"
+        "点「配置提醒…」可单独设置提前天数、时刻、语句与重复。");
     gtk_widget_set_name(hint2, "festdesc");
     gtk_label_set_xalign(GTK_LABEL(hint2), 0.0);
     gtk_widget_set_margin_start(hint2, 12);
@@ -792,7 +1262,7 @@ FestDlg *festdlg_create(MainWin *host) {
     GtkWidget *p3 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_container_set_border_width(GTK_CONTAINER(p3), 20);
     GtkWidget *hint = gtk_label_new(
-        "导出的文件包含自定义节日与内置节日的启停状态，\n"
+        "导出的文件包含自定义节日、内置节日的启停状态及提醒配置，\n"
         "可在另一台机器导入，或作为备份。导入会覆盖当前的自定义节日。");
     gtk_label_set_xalign(GTK_LABEL(hint), 0.0);
     gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
@@ -828,6 +1298,7 @@ FestDlg *festdlg_create(MainWin *host) {
 void festdlg_present(FestDlg *d) {
     if (!d) return;
     /* 每次打开都重新渲染，保证与磁盘/引擎状态一致 */
+    festdlg_refresh_theme(d, NULL);
     form_reset(d);
     refresh_all_lists(d);
     gtk_widget_show_all(d->win);
@@ -841,6 +1312,12 @@ void festdlg_set_owner_ptr(FestDlg *d, FestDlg **owner) {
 void festdlg_destroy(FestDlg *d) {
     if (!d || d->destroying) return;
     d->destroying = TRUE;
+    if (d->css) {
+        GdkScreen *scr = d->win ? gtk_widget_get_screen(d->win) : gdk_screen_get_default();
+        if (scr) gtk_style_context_remove_provider_for_screen(scr, GTK_STYLE_PROVIDER(d->css));
+        g_object_unref(d->css);
+        d->css = NULL;
+    }
     if (d->win) gtk_widget_destroy(d->win);
     if (d->owner_ptr) *d->owner_ptr = NULL;
     g_free(d);

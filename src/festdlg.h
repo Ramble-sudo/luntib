@@ -28,4 +28,8 @@ void festdlg_destroy(FestDlg *d);
  * owner 指向宿主里保存 FestDlg* 的那个字段。 */
 void festdlg_set_owner_ptr(FestDlg *d, FestDlg **owner);
 
+/* 切换配色主题后调用：重新生成对话框样式并替换旧 provider。
+ * id 为 NULL 时按 view.json 里保存的主题（决定当前界面配色）。 */
+void festdlg_refresh_theme(FestDlg *d, const char *id);
+
 #endif /* LTC_FESTDLG_H */

@@ -110,7 +110,7 @@ test)
 
     echo ""
     echo "===== 4. 挂件行为 ====="
-    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c
+    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c src/theme.c
     ./build/test_widget
 
     echo ""

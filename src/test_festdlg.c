@@ -255,6 +255,59 @@ int main(int argc, char **argv) {
         printf("     勾选框数量 %d\n", ncb);
         CHECK(ncb > 20, "内置节日勾选框齐全（>20）");
         g_list_free(cbs);
+
+        /* 每个内置节日行都有「配置提醒…」按钮，且带节日 id */
+        int nrb = 0, with_id = 0;
+        GList *walk = g_list_append(NULL, win);
+        while (walk) {
+            GtkWidget *w = walk->data;
+            walk = g_list_remove(walk, w);
+            if (GTK_IS_BUTTON(w)) {
+                const char *lb = gtk_button_get_label(GTK_BUTTON(w));
+                if (lb && strncmp(lb, "配置提醒", strlen("配置提醒")) == 0) {
+                    nrb++;
+                    const char *bid = (const char *)g_object_get_data(G_OBJECT(w), "bid");
+                    if (bid && *bid) with_id++;
+                }
+            }
+            if (GTK_IS_CONTAINER(w)) {
+                GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+                for (GList *i = ch; i; i = i->next) walk = g_list_append(walk, i->data);
+                g_list_free(ch);
+            }
+        }
+        g_list_free(walk);
+        printf("     「配置提醒…」按钮 %d 个（带 id %d）\n", nrb, with_id);
+        CHECK(nrb >= 20, "内置节日都有配置提醒按钮（≥20）");
+        CHECK(with_id == nrb, "每个按钮都带着节日 id");
+    }
+
+    printf("\n[8] 自定义节日表单的预览已接入\n");
+    {
+        GList *pvs = NULL;
+        collect_by_name(win, "qpreview", &pvs);
+        CHECK(pvs != NULL, "表单里存在预览标签");
+        if (pvs) {
+            const char *txt = gtk_label_get_text(GTK_LABEL(pvs->data));
+            printf("     预览首行: %.60s\n", txt ? txt : "");
+            CHECK(txt && strstr(txt, "下次：") != NULL, "预览显示下次日期");
+            CHECK(txt && strstr(txt, "下次提醒：") != NULL, "预览显示下次提醒");
+            g_list_free(pvs);
+        }
+    }
+
+    printf("\n[9] 内置节日提醒覆盖（引擎路径）\n");
+    {
+        char *err = engine_builtin_set_remind(e, "l-midautumn",
+            "{\"remindDays\":[0],\"remindTime\":\"20:15\",\"remindMsg\":\"尝月饼\"}");
+        CHECK(err == NULL, "写入内置提醒成功");
+        if (err) free(err);
+        char *bj = engine_builtin_json(e);
+        CHECK(strstr(bj, "20:15") != NULL && strstr(bj, "尝月饼") != NULL,
+              "内置列表读到覆盖值");
+        free(bj);
+        err = engine_builtin_set_remind(e, "l-midautumn", NULL);
+        if (err) free(err);
     }
 
     mainwin_destroy(mw);

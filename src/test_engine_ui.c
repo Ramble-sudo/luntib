@@ -332,6 +332,185 @@ static void t_perf(Engine *e) {
 }
 
 
+/* 内置节日提醒覆盖：单独配置、恢复默认、随导出导入同步 */
+static void t_builtin_remind(Engine *e) {
+    printf("\n[9] 内置节日提醒配置\n");
+
+    /* 找到一个农历内置节日（中秋节） */
+    const char *tid = "l-midautumn";
+    char *js = engine_builtin_json(e);
+    Json *j = json_parse(js, NULL, 0);
+    int idx = -1;
+    for (int i = 0; i < json_len(j); i++) {
+        char p[64];
+        snprintf(p, sizeof(p), "%d.id", i);
+        if (strcmp(json_get_str(j, p), tid) == 0) { idx = i; break; }
+    }
+    CHECK(idx >= 0, "内置列表里能找到中秋节");
+    if (idx < 0) { json_free(j); free(js); return; }
+    char path[64];
+    snprintf(path, sizeof(path), "%d.customRemind", idx);
+    CHECK(json_get_bool(j, path) == 0, "默认未自定义提醒");
+    snprintf(path, sizeof(path), "%d.remindTime", idx);
+    CHECK(strcmp(json_get_str(j, path), "08:00") == 0, "默认提醒时刻 08:00");
+    snprintf(path, sizeof(path), "%d.lastDayFallback", idx);
+    CHECK(json_get_bool(j, path) == 0, "普通内置节日 lastDayFallback=0");
+    json_free(j);
+    free(js);
+
+    /* 配置覆盖 */
+    char *err = engine_builtin_set_remind(e, tid,
+        "{\"remindDays\":[0],\"remindTime\":\"21:05\","
+        "\"remindMsg\":\"吃月饼\",\"repeat\":true,\"repeatMin\":45}");
+    CHECK(err == NULL, "写入内置提醒覆盖成功");
+    if (err) { printf("     错误: %s\n", err); free(err); }
+
+    js = engine_builtin_json(e);
+    j = json_parse(js, NULL, 0);
+    snprintf(path, sizeof(path), "%d.customRemind", idx);
+    CHECK(json_get_bool(j, path) == 1, "customRemind 变为 1");
+    snprintf(path, sizeof(path), "%d.remindTime", idx);
+    CHECK(strcmp(json_get_str(j, path), "21:05") == 0, "时刻被覆盖为 21:05");
+    snprintf(path, sizeof(path), "%d.remindMsg", idx);
+    CHECK(strcmp(json_get_str(j, path), "吃月饼") == 0, "语句被覆盖");
+    snprintf(path, sizeof(path), "%d.repeat", idx);
+    CHECK(json_get_bool(j, path) == 1, "重复提醒开启");
+    snprintf(path, sizeof(path), "%d.repeatMin", idx);
+    CHECK(json_get_int(j, path) == 45, "重复间隔 45 分钟");
+    snprintf(path, sizeof(path), "%d.remindDays.0", idx);
+    CHECK(json_get_int(j, path) == 0, "提前天数=[0]");
+    json_free(j);
+    free(js);
+
+    /* 导出应带上 builtinRemind */
+    char *ex = engine_export_json(e);
+    Json *ej = json_parse(ex, NULL, 0);
+    CHECK(ej && json_get(ej, "builtinRemind") != NULL, "导出含 builtinRemind 字段");
+    CHECK(strstr(ex, "吃月饼") != NULL, "导出内容含内置提醒语句");
+    if (ej) json_free(ej);
+
+    /* 恢复默认 */
+    err = engine_builtin_set_remind(e, tid, NULL);
+    CHECK(err == NULL, "清除覆盖成功");
+    if (err) free(err);
+    js = engine_builtin_json(e);
+    j = json_parse(js, NULL, 0);
+    snprintf(path, sizeof(path), "%d.customRemind", idx);
+    CHECK(json_get_bool(j, path) == 0, "恢复后 customRemind=0");
+    snprintf(path, sizeof(path), "%d.remindTime", idx);
+    CHECK(strcmp(json_get_str(j, path), "08:00") == 0, "恢复后时刻回到 08:00");
+    snprintf(path, sizeof(path), "%d.remindMsg", idx);
+    CHECK(strcmp(json_get_str(j, path), "") == 0, "恢复后提醒语句为空");
+    json_free(j);
+    free(js);
+
+    /* 导入导出往返：先写覆盖 -> 导出 -> 清掉 -> 导入 -> 覆盖应恢复 */
+    char *err2 = engine_builtin_set_remind(e, tid,
+        "{\"remindTime\":\"06:30\",\"remindMsg\":\"往返测试\"}");
+    if (err2) free(err2);
+    char *ex2 = engine_export_json(e);
+    char *err3 = engine_builtin_set_remind(e, tid, NULL);
+    if (err3) free(err3);
+    err3 = engine_import_json(e, ex2);
+    CHECK(err3 == NULL, "含内置提醒的导出可导入");
+    if (err3) { printf("     错误: %s\n", err3); free(err3); }
+    js = engine_builtin_json(e);
+    CHECK(strstr(js, "往返测试") != NULL && strstr(js, "06:30") != NULL,
+          "导入后内置提醒覆盖恢复");
+    free(js);
+
+    /* 清理 */
+    char *err4 = engine_builtin_set_remind(e, tid, NULL);
+    if (err4) free(err4);
+    free(ex);
+    free(ex2);
+}
+
+/* 提醒预览：历法算术直接求接下来若干次日期 */
+static void t_preview(Engine *e) {
+    printf("\n[10] 节日预览（历法算术取下次日期）\n");
+
+    /* 中秋节 2026-09-25 */
+    char *js = engine_rule_preview_json(e,
+        "{\"calendar\":\"lunar\",\"month\":8,\"day\":15}", "2026-01-01");
+    Json *j = json_parse(js, NULL, 0);
+    CHECK(j != NULL, "预览返回合法 JSON");
+    if (j) {
+        CHECK(json_len(json_get(j, "dates")) == 4, "返回 4 个未来日期");
+        CHECK(strcmp(json_get_str(j, "dates.0.date"), "2026-09-25") == 0,
+              "2026 中秋 = 2026-09-25");
+        CHECK(json_get_int(j, "dates.0.daysLeft") == 267, "距 2026-01-01 为 267 天");
+        CHECK(strcmp(json_get_str(j, "dates.1.date"), "2027-09-15") == 0,
+              "下一次 2027-09-15");
+        int asc = 1;
+        for (int i = 1; i < 4; i++) {
+            char a[32], b[32];
+            snprintf(a, sizeof(a), "dates.%d.daysLeft", i - 1);
+            snprintf(b, sizeof(b), "dates.%d.daysLeft", i);
+            if (json_get_int(j, b) <= json_get_int(j, a)) asc = 0;
+        }
+        CHECK(asc, "日期严格递增");
+        json_free(j);
+    }
+    free(js);
+
+    /* 过去日期必须被过滤：从 2026-10-01 起，2026 中秋已过 */
+    js = engine_rule_preview_json(e,
+        "{\"calendar\":\"lunar\",\"month\":8,\"day\":15}", "2026-10-01");
+    j = json_parse(js, NULL, 0);
+    CHECK(j && strcmp(json_get_str(j, "dates.0.date"), "2027-09-15") == 0,
+          "已过日期不出现，首个是 2027-09-15");
+    if (j) json_free(j);
+    free(js);
+
+    /* 除夕落廿九：2026 除夕是 2027-02-05（腊月廿九，无大年三十） */
+    js = engine_rule_preview_json(e,
+        "{\"calendar\":\"lunar\",\"month\":12,\"day\":30,\"lastDayFallback\":true}",
+        "2027-01-01");
+    j = json_parse(js, NULL, 0);
+    CHECK(j && strcmp(json_get_str(j, "dates.0.date"), "2027-02-05") == 0,
+          "除夕 lastDayFallback 落在腊月廿九（2027-02-05）");
+    CHECK(j && json_get_int(j, "dates.0.daysLeft") == 35, "距 2027-01-01 为 35 天");
+    if (j) json_free(j);
+    free(js);
+
+    /* 藏历每月 8 日 */
+    js = engine_rule_preview_json(e,
+        "{\"calendar\":\"tibetan\",\"month\":0,\"day\":8,\"everyMonth\":true}",
+        "2026-12-16");
+    j = json_parse(js, NULL, 0);
+    CHECK(j && strcmp(json_get_str(j, "dates.0.date"), "2026-12-17") == 0,
+          "藏历每月 8 日下一次 = 2026-12-17");
+    CHECK(j && json_len(json_get(j, "dates")) == 4, "每月重复给 4 个日期");
+    if (j) json_free(j);
+    free(js);
+
+    /* 闰月限定：lunar leap:true 只命中闰月（2025 闰六月） */
+    js = engine_rule_preview_json(e,
+        "{\"calendar\":\"lunar\",\"month\":6,\"day\":1,\"leap\":true}", "2025-01-01");
+    j = json_parse(js, NULL, 0);
+    CHECK(j && strcmp(json_get_str(j, "dates.0.date"), "2025-07-25") == 0,
+          "仅闰月规则命中 2025 闰六月初一 = 2025-07-25");
+    if (j) json_free(j);
+    free(js);
+
+    /* from_ymd 传空串 = 今天；至少能正常返回 */
+    js = engine_rule_preview_json(e,
+        "{\"calendar\":\"lunar\",\"month\":1,\"day\":1}", NULL);
+    j = json_parse(js, NULL, 0);
+    CHECK(j && json_len(json_get(j, "dates")) > 0, "不传起始日时按今天预览");
+    if (j) json_free(j);
+    free(js);
+
+    /* 非法输入不崩 */
+    js = engine_rule_preview_json(e, "not json", "2026-01-01");
+    j = json_parse(js, NULL, 0);
+    CHECK(j != NULL && json_len(json_get(j, "dates")) == 0,
+          "非法规则返回空预览而不是崩溃");
+    if (j) json_free(j);
+    free(js);
+}
+
 /* 提醒配置字段：随自定义节日存取，due 接口返回合法数据 */
 static void t_reminders(Engine *e) {
     printf("\n[8] 节日提醒配置\n");
@@ -396,6 +575,8 @@ int main(void) {
     t_export_import(e);
     t_bad_import(e);
     t_reminders(e);
+    t_builtin_remind(e);
+    t_preview(e);
     t_perf(e);
 
     engine_free(e);

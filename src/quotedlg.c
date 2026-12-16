@@ -25,6 +25,7 @@
  */
 #include "quotedlg.h"
 #include "json.h"
+#include "theme.h"
 #include <string.h>
 
 struct QuoteDlg {
@@ -46,6 +47,8 @@ struct QuoteDlg {
     GtkWidget *status;        /* 底部小字提示 */
     int sel_group;            /* 当前选中的组下标，-1 表示无 */
     gboolean lock;            /* 控件回填时屏蔽 changed 回调 */
+    GtkCssProvider *css;      /* 当前主题的对话框样式，切主题时替换 */
+    char theme[24];           /* 上次应用的主题 id */
 };
 
 static void rebuild_groups(QuoteDlg *d);
@@ -449,6 +452,117 @@ static void on_item_add(GtkButton *b, gpointer data) {
     g_free(t);
 }
 
+/* ---------- 文本导入 ---------- */
+
+/* 选择纯文本文件，把内容填进导入文本框（不关闭上层弹窗） */
+static void on_pick_text_file(GtkButton *b, gpointer data) {
+    GtkWidget *tv = (GtkWidget *)data;
+    GtkWidget *top = gtk_widget_get_toplevel(tv);
+    GtkWidget *fc = gtk_file_chooser_dialog_new("选择提示语文本文件",
+        GTK_WINDOW(top), GTK_FILE_CHOOSER_ACTION_OPEN,
+        "取消", GTK_RESPONSE_CANCEL, "打开", GTK_RESPONSE_ACCEPT, NULL);
+    GtkFileFilter *ff = gtk_file_filter_new();
+    gtk_file_filter_set_name(ff, "文本文件 (*.txt)");
+    gtk_file_filter_add_pattern(ff, "*.txt");
+    gtk_file_filter_add_pattern(ff, "*.text");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), ff);
+    GtkFileFilter *fall = gtk_file_filter_new();
+    gtk_file_filter_set_name(fall, "所有文件");
+    gtk_file_filter_add_pattern(fall, "*");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), fall);
+
+    if (gtk_dialog_run(GTK_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
+        char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
+        char *txt = NULL;
+        if (path && g_file_get_contents(path, &txt, NULL, NULL)) {
+            textview_set_text(tv, txt);
+        }
+        g_free(txt);
+        g_free(path);
+    }
+    gtk_widget_destroy(fc);
+    (void)b;
+}
+
+/* 弹出文本框让用户粘贴/输入批量文本，条目间用独立一行 "--" 分隔。
+ * 也支持读取一个 .txt 文件：选文件后内容直接填进文本框，可再编辑后确认。 */
+static void on_import_text(GtkButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (d->sel_group < 0 || d->sel_group >= quotes_group_count(d->q)) {
+        if (d->status)
+            gtk_label_set_text(GTK_LABEL(d->status), "请先选择要导入到哪个组");
+        return;
+    }
+    const char *gname = quotes_group_name(d->q, d->sel_group);
+
+    GtkWidget *dlg = gtk_dialog_new_with_buttons("导入提示语文本",
+        GTK_WINDOW(d->win),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        "取消", GTK_RESPONSE_CANCEL, "导入", GTK_RESPONSE_OK, NULL);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 560, 420);
+    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_container_set_border_width(GTK_CONTAINER(box), 12);
+    gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
+
+    char hint[256];
+    snprintf(hint, sizeof(hint),
+        "导入到组「%s」：条目之间用单独一行 -- 分隔；条目内部换行会保留（适合整首诗词）",
+        gname);
+    GtkWidget *hl = gtk_label_new(hint);
+    gtk_widget_set_name(hl, "qlabel");
+    gtk_label_set_xalign(GTK_LABEL(hl), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(hl), TRUE);
+    gtk_box_pack_start(GTK_BOX(box), hl, FALSE, FALSE, 0);
+
+    GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_name(sw, "qtvsw");
+    GtkWidget *tv = gtk_text_view_new();
+    gtk_widget_set_name(tv, "qtext");
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 4);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 4);
+    gtk_container_add(GTK_CONTAINER(sw), tv);
+    gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
+
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *bfile = gtk_button_new_with_label("从文件读取…");
+    gtk_widget_set_name(bfile, "mini");
+    gtk_widget_set_tooltip_text(bfile, "读取一个纯文本文件，内容填入上面的文本框");
+    gtk_box_pack_start(GTK_BOX(row), bfile, FALSE, FALSE, 0);
+    GtkWidget *filehint = gtk_label_new("也可直接在上框粘贴文本");
+    gtk_widget_set_name(filehint, "qlabel");
+    gtk_label_set_xalign(GTK_LABEL(filehint), 0.0);
+    gtk_box_pack_start(GTK_BOX(row), filehint, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(dlg);
+
+    /* 「从文件读取」不关闭当前弹窗，只把文件内容填进文本框 */
+    g_signal_connect(bfile, "clicked", G_CALLBACK(on_pick_text_file), tv);
+
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
+        char *txt = textview_get_text(tv);
+        int added = quotes_import_text(d->q, d->sel_group, txt ? txt : "");
+        g_free(txt);
+        if (added > 0) {
+            char msg[96];
+            snprintf(msg, sizeof(msg), "已导入 %d 条到「%s」", added, gname);
+            commit(d, msg);
+            rebuild_items(d);
+        } else if (added == 0) {
+            if (d->status)
+                gtk_label_set_text(GTK_LABEL(d->status), "没有可导入的内容");
+        } else {
+            if (d->status)
+                gtk_label_set_text(GTK_LABEL(d->status), "导入失败：参数无效");
+        }
+    }
+    gtk_widget_destroy(dlg);
+}
+
 static void rebuild_items(QuoteDlg *d) {
     clear_box(d->item_list);
     if (d->sel_group < 0 || d->sel_group >= quotes_group_count(d->q)) {
@@ -547,47 +661,30 @@ static void on_reload_json(GtkButton *b, gpointer data) {
 
 /* ---------- 创建 ---------- */
 
-static void apply_css(void) {
+static void apply_css(QuoteDlg *d, const Theme *t) {
+    if (!d || !t) return;
+    GdkScreen *scr = d->win ? gtk_widget_get_screen(d->win) : gdk_screen_get_default();
+    if (d->css) {
+        if (scr) gtk_style_context_remove_provider_for_screen(scr, GTK_STYLE_PROVIDER(d->css));
+        g_object_unref(d->css);
+        d->css = NULL;
+    }
+    char *text = theme_make_dialog_css(t);
     GtkCssProvider *css = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(css,
-        "#qdroot { background: #fbf8f2; }\n"
-        "#qdroot label { font-family: 'Noto Serif CJK SC', serif; }\n"
-        "#qdcol { background: #fffdf9; border: 1px solid #e8dfcf;"
-        "  border-radius: 8px; padding: 8px; }\n"
-        "#qlabel { font-size: 11.5px; color: #8b8275; }\n"
-        "#qhead { font-size: 13px; color: #6b4a2a; font-weight: bold; }\n"
-        "#qitem { font-size: 12.5px; color: #3a342c; }\n"
-        "#qempty { color: #a89e8e; font-size: 12px; }\n"
-        "#qstatus { color: #9a8b76; font-size: 11px; }\n"
-        "#qpreview { color: #6b5a44; font-size: 12px; }\n"
-        "#qrow { padding: 1px 0; }\n"
-        "#qtext, #qtext text { background: #fffdf9; color: #3a342c;"
-        "  font-family: 'Noto Serif CJK SC', serif; font-size: 12.5px; }\n"
-        "scrolledwindow#qtvsw { background: #fffdf9; border: 1px solid #d6c6a6;"
-        "  border-radius: 6px; }\n"
-        "entry { min-height: 24px; font-size: 12.5px; }\n"
-        "spinbutton { font-size: 12.5px; }\n"
-        "combobox button { font-size: 12.5px; min-height: 24px; }\n"
-        "button#qselect { background: transparent; border: none;"
-        "  box-shadow: none; padding: 2px 4px; min-height: 0; }\n"
-        "button#qselect.on { background: #f2e4cb; border-radius: 4px; }\n"
-        "button#qselect:hover { background: #f8efe1; border-radius: 4px; }\n"
-        "checkbutton#qcheck label { font-size: 12.5px; color: #3a342c; }\n"
-        "checkbutton#qitalic label { font-size: 12.5px; color: #3a342c; }\n"
-        "button#mini { background: #fff; border: 1px solid #ddd0b8;"
-        "  border-radius: 6px; box-shadow: none; padding: 2px 8px;"
-        "  font-size: 11px; color: #6b5a44; min-height: 16px; }\n"
-        "button#mini:hover { background: #fff8ee; border-color: #c9a86a; }\n"
-        "button#mini_danger { background: #fff; border: 1px solid #e8cfc9;"
-        "  border-radius: 6px; box-shadow: none; padding: 2px 8px;"
-        "  font-size: 11px; color: #a63a2b; min-height: 16px; }\n"
-        "button#mini_danger:hover { background: #fdf1ef; }\n"
-        "scrollbar { background: transparent; }\n"
-        "scrollbar slider { background: rgba(150,135,110,0.35);"
-        "  border-radius: 3px; min-width: 5px; }\n", -1, NULL);
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
-        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(css);
+    gtk_css_provider_load_from_data(css, text, -1, NULL);
+    g_free(text);
+    if (scr)
+        gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(css),
+            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    d->css = css;
+    snprintf(d->theme, sizeof(d->theme), "%s", t->id);
+}
+
+void quotedlg_refresh_theme(QuoteDlg *d, const char *id) {
+    if (!d) return;
+    const Theme *t = theme_by_id(id ? id : theme_saved_id());
+    if (strcmp(d->theme, t->id) == 0 && d->css) return;
+    apply_css(d, t);
 }
 
 static gboolean on_win_delete(GtkWidget *w, GdkEvent *e, gpointer data) {
@@ -603,10 +700,9 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     d->cb_data = cb_data;
     d->sel_group = quotes_group_count(q) > 0 ? 0 : -1;
 
-    apply_css();
-
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     d->win = win;
+    apply_css(d, theme_by_id(theme_saved_id()));
     gtk_window_set_title(GTK_WINDOW(win), "提示语管理");
     gtk_window_set_default_size(GTK_WINDOW(win), 760, 580);
     gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
@@ -790,6 +886,20 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     gtk_box_pack_start(GTK_BOX(addrow), badditem, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(right), addrow, FALSE, FALSE, 0);
 
+    /* 批量导入：文本框/文件，按独立一行 "--" 分隔条目 */
+    GtkWidget *improw = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *bimp = gtk_button_new_with_label("导入文本…");
+    gtk_widget_set_name(bimp, "mini");
+    gtk_widget_set_tooltip_text(bimp,
+        "从文本或 .txt 文件批量导入到当前选中的组：条目之间用单独一行 -- 分隔");
+    g_signal_connect(bimp, "clicked", G_CALLBACK(on_import_text), d);
+    gtk_box_pack_start(GTK_BOX(improw), bimp, FALSE, FALSE, 0);
+    GtkWidget *imp_hint = gtk_label_new("条目间用单独一行 -- 分隔，条目内可多行（诗词）");
+    gtk_widget_set_name(imp_hint, "qlabel");
+    gtk_label_set_xalign(GTK_LABEL(imp_hint), 0.0);
+    gtk_box_pack_start(GTK_BOX(improw), imp_hint, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(right), improw, FALSE, FALSE, 0);
+
     /* ---- 底部：预览 + JSON 编辑入口 + 状态 ---- */
     GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_container_set_border_width(GTK_CONTAINER(foot), 10);
@@ -855,6 +965,7 @@ GtkWidget *quotedlg_window(QuoteDlg *d) {
 
 void quotedlg_present(QuoteDlg *d) {
     if (!d) return;
+    quotedlg_refresh_theme(d, NULL);
     gtk_widget_show_all(d->win);
     /* show_all 会把锁状态重置，重新回填一次选中态 */
     d->lock = TRUE;
@@ -869,6 +980,12 @@ void quotedlg_present(QuoteDlg *d) {
 
 void quotedlg_destroy(QuoteDlg *d) {
     if (!d) return;
+    if (d->css) {
+        GdkScreen *scr = d->win ? gtk_widget_get_screen(d->win) : gdk_screen_get_default();
+        if (scr) gtk_style_context_remove_provider_for_screen(scr, GTK_STYLE_PROVIDER(d->css));
+        g_object_unref(d->css);
+        d->css = NULL;
+    }
     if (d->win) gtk_widget_destroy(d->win);
     g_free(d);
 }

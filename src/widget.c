@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <glib/gstdio.h>
 
 struct WidgetCtx {
@@ -41,11 +42,27 @@ struct WidgetCtx {
     gint press_win_y;
     gboolean dragging;
     gboolean moved;
+    gboolean resizing;        /* 正在拖边缘改尺寸 */
+    gint resize_edge;         /* 拖的是哪条边：1=左 2=右 4=上 8=下（可组合） */
+    gint resize_win_x, resize_win_y, resize_w, resize_h;
+    gint resize_new_x, resize_new_y, resize_new_w, resize_new_h;
+    gint resize_root_x, resize_root_y;
     gboolean keep_above;      /* 始终置顶状态（GTK3 无 getter，自己记） */
     gboolean sticky;          /* 所有工作区显示状态 */
+    guint above_timer;        /* 置顶守护定时器（见 above_guard_tick） */
 };
 
-/* ---------- 配置读写（位置记忆） ---------- */
+/* 浮窗尺寸约束：下限保证内容可读，上限防止拖出屏幕 */
+#define WIDGET_MIN_W 140
+#define WIDGET_MIN_H 60
+#define WIDGET_MAX_W 720
+#define WIDGET_MAX_H 480
+
+/* ---------- 配置读写（位置 + 尺寸记忆） ----------
+ * widget.pos 文件格式兼容旧版：
+ *   旧版   "x,y"
+ *   新版   "x,y,w,h"（第三、四个字段为窗口尺寸）
+ * 读的时候按字段个数识别，旧文件仍可正常读取。 */
 
 static gchar *state_path(void) {
     gchar *dir = g_build_filename(g_get_user_config_dir(), "luntib", NULL);
@@ -54,26 +71,41 @@ static gchar *state_path(void) {
     return path;
 }
 
-/* 读位置记忆；坐标必须落在某块显示器内，否则视为无效 */
-static gboolean load_position(gint *x, gint *y) {
+static gboolean point_on_any_monitor(gint x, gint y) {
+    GdkDisplay *disp = gdk_display_get_default();
+    int n = disp ? gdk_display_get_n_monitors(disp) : 0;
+    for (int i = 0; i < n; i++) {
+        GdkRectangle geo;
+        gdk_monitor_get_geometry(gdk_display_get_monitor(disp, i), &geo);
+        /* 窗口左上角必须落在某块屏内，且留一小块可见区域 */
+        if (x + 60 > geo.x && x < geo.x + geo.width &&
+            y + 40 > geo.y && y < geo.y + geo.height)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* 读位置记忆；坐标必须落在某块显示器内，否则视为无效。
+ * w/h 可为 NULL；不带尺寸字段的旧文件不会改它们。 */
+static gboolean load_position(gint *x, gint *y, gint *w, gint *h) {
     gchar *path = state_path();
     gchar *data = NULL;
     gboolean ok = FALSE;
     if (g_file_get_contents(path, &data, NULL, NULL)) {
-        gint tx = 0, ty = 0;
-        if (sscanf(data, "%d,%d", &tx, &ty) == 2) {
-            /* 拔掉外接屏后旧坐标可能跑到屏幕外，逐块校验 */
-            GdkDisplay *disp = gdk_display_get_default();
-            int n = disp ? gdk_display_get_n_monitors(disp) : 0;
-            for (int i = 0; i < n; i++) {
-                GdkRectangle geo;
-                gdk_monitor_get_geometry(gdk_display_get_monitor(disp, i), &geo);
-                if (tx + 60 > geo.x && tx < geo.x + geo.width &&
-                    ty + 40 > geo.y && ty < geo.y + geo.height) {
-                    *x = tx; *y = ty; ok = TRUE;
-                    break;
+        gint tx = 0, ty = 0, tw = 0, th = 0;
+        int n = sscanf(data, "%d,%d,%d,%d", &tx, &ty, &tw, &th);
+        if (n >= 2 && point_on_any_monitor(tx, ty)) {
+            *x = tx;
+            *y = ty;
+            if (w && h) {
+                if (n >= 4 && tw >= WIDGET_MIN_W && th >= WIDGET_MIN_H) {
+                    if (tw > WIDGET_MAX_W) tw = WIDGET_MAX_W;
+                    if (th > WIDGET_MAX_H) th = WIDGET_MAX_H;
+                    *w = tw;
+                    *h = th;
                 }
             }
+            ok = TRUE;
         }
         g_free(data);
     }
@@ -81,15 +113,40 @@ static gboolean load_position(gint *x, gint *y) {
     return ok;
 }
 
-static void save_position(gint x, gint y) {
+static void save_state(gint x, gint y, gint w, gint h) {
     gchar *path = state_path();
     gchar *dir = g_path_get_dirname(path);
     g_mkdir_with_parents(dir, 0700);
-    gchar *data = g_strdup_printf("%d,%d\n", x, y);
+    gchar *data;
+    if (w > 0 && h > 0)
+        data = g_strdup_printf("%d,%d,%d,%d\n", x, y, w, h);
+    else
+        data = g_strdup_printf("%d,%d\n", x, y);
     g_file_set_contents(path, data, -1, NULL);
     g_free(data);
     g_free(dir);
     g_free(path);
+}
+
+/* 读取已记住的尺寸；没有或非法返回 FALSE */
+static gboolean load_size(gint *w, gint *h) {
+    gint x = 0, y = 0, tw = 0, th = 0;
+    gchar *path = state_path();
+    gchar *data = NULL;
+    gboolean ok = FALSE;
+    if (g_file_get_contents(path, &data, NULL, NULL)) {
+        int n = sscanf(data, "%d,%d,%d,%d", &x, &y, &tw, &th);
+        if (n >= 4 && tw >= WIDGET_MIN_W && th >= WIDGET_MIN_H) {
+            if (tw > WIDGET_MAX_W) tw = WIDGET_MAX_W;
+            if (th > WIDGET_MAX_H) th = WIDGET_MAX_H;
+            *w = tw;
+            *h = th;
+            ok = TRUE;
+        }
+        g_free(data);
+    }
+    g_free(path);
+    return ok;
 }
 
 void widget_reset_position(void) {
@@ -98,9 +155,38 @@ void widget_reset_position(void) {
     g_free(path);
 }
 
+/* 按当前尺寸把窗口夹进显示器可见区域，避免改大/改小后跑出屏幕 */
+static void clamp_to_monitors(gint *x, gint *y, gint w, gint h) {
+    GdkDisplay *disp = gdk_display_get_default();
+    int n = disp ? gdk_display_get_n_monitors(disp) : 0;
+    for (int i = 0; i < n; i++) {
+        GdkRectangle geo;
+        gdk_monitor_get_geometry(gdk_display_get_monitor(disp, i), &geo);
+        if (*x + w > geo.x && *x < geo.x + geo.width &&
+            *y + h > geo.y && *y < geo.y + geo.height) {
+            if (*x + w > geo.x + geo.width) *x = geo.x + geo.width - w;
+            if (*y + h > geo.y + geo.height) *y = geo.y + geo.height - h;
+            if (*x < geo.x) *x = geo.x;
+            if (*y < geo.y) *y = geo.y;
+            return;
+        }
+    }
+}
+
+/* 应用已记住的尺寸（没有就不动），并重新夹取位置 */
+static void apply_saved_size(GtkWidget *win) {
+    gint w = 0, h = 0;
+    if (!load_size(&w, &h)) return;
+    gtk_window_resize(GTK_WINDOW(win), w, h);
+}
+
 void widget_place(GtkWidget *win) {
     gint x = 0, y = 0;
-    if (load_position(&x, &y)) {
+    if (load_position(&x, &y, NULL, NULL)) {
+        gint w = 0, h = 0;
+        gtk_window_get_size(GTK_WINDOW(win), &w, &h);
+        if (w <= 1 || h <= 1) { w = 210; h = 100; }
+        clamp_to_monitors(&x, &y, w, h);
         gtk_window_move(GTK_WINDOW(win), x, y);
         return;
     }
@@ -111,13 +197,123 @@ void widget_place(GtkWidget *win) {
     if (!mon) return;
     GdkRectangle geo;
     gdk_monitor_get_geometry(mon, &geo);
-    /* 宽度上限：提示语可以写整首诗词（多行），比普通挂件宽一截，
-     * 定位置时取实际宽度，但不能让贴边时跑出屏幕 */
+    /* 定位置时取实际尺寸，宽度过大时收进屏幕内 */
     gint ww = 210, wh = 100;
     gtk_window_get_size(GTK_WINDOW(win), &ww, &wh);
     if (ww <= 1 || wh <= 1) { ww = 210; wh = 100; }
-    if (ww > 360) ww = 360;
+    if (ww > geo.width - 40) ww = geo.width - 40;
     gtk_window_move(GTK_WINDOW(win), geo.x + geo.width - ww - 28, geo.y + 52);
+}
+
+/* ---------- 置顶守护 ----------
+ * 只设 gtk_window_set_keep_above(TRUE)（即 _NET_WM_STATE_ABOVE）在部分窗口
+ * 管理器（实测 Xfwm4 4.20）并不够：当另一个窗口被激活/切到前台时，WM 会把
+ * 该窗口抬到 ABOVE 窗口之上，虽然我们窗口的 _NET_WM_STATE 里 ABOVE 仍在。
+ * 这里每隔一小段时间查一次堆叠顺序：只要本窗口上面还有普通窗口遮挡，
+ * 就重新 raise 一次，把挂件压回最上层。
+ * 挂件自己的菜单/对话框允许盖在它上面，避免挡住交互。 */
+
+/* 读取窗口的 _NET_WM_PID（无该属性时返回 0） */
+static gulong window_pid(GdkWindow *w) {
+    GdkAtom prop = gdk_atom_intern("_NET_WM_PID", FALSE);
+    GdkAtom type = GDK_NONE;
+    gint fmt = 0, len = 0;
+    guchar *data = NULL;
+    gulong pid = 0;
+    if (gdk_property_get(w, prop, GDK_NONE, 0, 64, FALSE,
+                         &type, &fmt, &len, &data) && data) {
+        if (fmt == 32 && len >= 4) pid = (gulong)((guint32 *)data)[0];
+        g_free(data);
+    }
+    return pid;
+}
+
+/* 统计堆叠中位于本窗口之上、且确实会挡住挂件的其他可见窗口数。
+ * 面板（DOCK）、桌面（DESKTOP）、拖拽层以及本程序自己的窗口
+ * （主界面、提示语管理、节日管理、菜单）都不算。 */
+static gint count_windows_above(GdkWindow *top, GdkWindow *self_gw) {
+    GdkScreen *scr = gdk_window_get_screen(self_gw);
+    if (!scr) return 0;
+    GdkWindow *self_tl = gdk_window_get_toplevel(self_gw);
+    GList *stack = gdk_screen_get_window_stack(scr);
+    gulong my_pid = (gulong)getpid();
+    gint above = 0;
+    gboolean seen = FALSE;
+    for (GList *l = stack; l; l = l->next) {
+        GdkWindow *w = (GdkWindow *)l->data;
+        if (w == top || w == self_tl) { seen = TRUE; continue; }
+        if (!seen) continue;                 /* 只数排在本窗口之后的（更靠上） */
+        if (!gdk_window_is_viewable(w)) continue;
+        GdkWindowTypeHint hint = gdk_window_get_type_hint(w);
+        if (hint == GDK_WINDOW_TYPE_HINT_DOCK ||
+            hint == GDK_WINDOW_TYPE_HINT_DESKTOP ||
+            hint == GDK_WINDOW_TYPE_HINT_DND)
+            continue;                        /* 面板/桌面/拖拽层不算遮挡 */
+        if (hint == GDK_WINDOW_TYPE_HINT_MENU ||
+            hint == GDK_WINDOW_TYPE_HINT_DROPDOWN_MENU ||
+            hint == GDK_WINDOW_TYPE_HINT_POPUP_MENU ||
+            hint == GDK_WINDOW_TYPE_HINT_TOOLTIP)
+            continue;                        /* 菜单/提示这类临时浮层不算遮挡 */
+        gulong pid = window_pid(w);
+        if (pid && pid == my_pid) continue;  /* 本程序自己的窗口 */
+        above++;
+    }
+    g_list_free(stack);
+    return above;
+}
+
+/* 定时器：keep_above 时确保挂件回到最上层 */
+static gboolean above_guard_tick(gpointer data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx || !ctx->window) return G_SOURCE_REMOVE;
+    if (!ctx->keep_above || !gtk_widget_get_visible(ctx->window)) return G_SOURCE_CONTINUE;
+    GdkWindow *gw = gtk_widget_get_window(ctx->window);
+    if (!gw) return G_SOURCE_CONTINUE;
+    GdkWindow *top = gdk_window_get_toplevel(gw);
+    if (!top) return G_SOURCE_CONTINUE;
+    if (count_windows_above(top, gw) > 0)
+        gdk_window_raise(gw);
+    return G_SOURCE_CONTINUE;
+}
+
+/* 窗口真正 map 时再补发一次置顶/粘滞请求。
+ * 某些窗口管理器会忽略窗口 realize 之前设置的 _NET_WM_STATE_ABOVE，
+ * 等窗口出现（map-event）后再发才能稳定生效。 */
+static void update_resize_cursor(GtkWidget *win, gint edge);
+static gboolean on_widget_map(GtkWidget *w, GdkEvent *e, gpointer data) {
+    (void)e;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx || !ctx->window) return FALSE;
+    if (ctx->keep_above)
+        gtk_window_set_keep_above(GTK_WINDOW(ctx->window), TRUE);
+    if (ctx->sticky)
+        gtk_window_stick(GTK_WINDOW(ctx->window));
+    /* 贴边提示：窗口 map 后光标默认箭头即可 */
+    update_resize_cursor(ctx->window, 0);
+    return FALSE;
+}
+
+/* 窗口被外部改尺寸（WM 或 gtk_window_resize）时刷新边缘光标提示 */
+static gboolean on_configure(GtkWidget *w, GdkEventConfigure *e, gpointer data) {
+    (void)e;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx || !w) return FALSE;
+    if (!ctx->resizing) update_resize_cursor(w, 0);
+    return FALSE;
+}
+
+void widget_show(GtkWidget *win) {
+    if (!win) return;
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    gtk_widget_show_all(win);
+    apply_saved_size(win);
+    widget_place(win);
+    if (ctx) {
+        gtk_window_set_keep_above(GTK_WINDOW(win), ctx->keep_above);
+        if (ctx->sticky) gtk_window_stick(GTK_WINDOW(win));
+    }
+    /* show_all 会把 refresh 隐藏掉的分隔线/提示语重新显示出来，刷一次纠正 */
+    widget_refresh(win);
 }
 
 /* ---------- JSON 取值（够用即可，非完整解析） ---------- */
@@ -466,6 +662,9 @@ static void on_menu_reset(GtkMenuItem *i, gpointer data) {
     (void)i;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     widget_reset_position();
+    /* 位置和尺寸一起回到默认：先缩回自然尺寸再摆到右上角 */
+    if (ctx->window) gtk_window_resize(GTK_WINDOW(ctx->window), 1, 1);
+    widget_refresh(ctx->window);
     widget_place(ctx->window);
 }
 
@@ -483,16 +682,18 @@ static void on_menu_hide(GtkMenuItem *i, gpointer data) {
 
 /* 置顶开关（永远显示在其它窗口之上） */
 static void on_menu_keep_above(GtkCheckMenuItem *i, gpointer data) {
-    (void)i;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     ctx->keep_above = gtk_check_menu_item_get_active(i);
-    if (ctx->window)
-        gtk_window_set_keep_above(GTK_WINDOW(ctx->window), ctx->keep_above);
+    if (!ctx->window) return;
+    gtk_window_set_keep_above(GTK_WINDOW(ctx->window), ctx->keep_above);
+    if (ctx->keep_above) {
+        GdkWindow *gw = gtk_widget_get_window(ctx->window);
+        if (gw) gdk_window_raise(gw);
+    }
 }
 
 /* 所有工作区显示（sticky） */
 static void on_menu_sticky(GtkCheckMenuItem *i, gpointer data) {
-    (void)i;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     ctx->sticky = gtk_check_menu_item_get_active(i);
     if (!ctx->window) return;
@@ -556,7 +757,7 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     g_signal_connect(ck, "activate", G_CALLBACK(on_menu_autostart), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), ck);
 
-    it = gtk_menu_item_new_with_label("重置到默认位置");
+    it = gtk_menu_item_new_with_label("重置位置与大小");
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_reset), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
@@ -565,12 +766,14 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
 
     GtkWidget *ck2 = gtk_check_menu_item_new_with_label("始终置顶");
     gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ck2), ctx->keep_above);
-    g_signal_connect(ck2, "activate", G_CALLBACK(on_menu_keep_above), ctx);
+    /* 用 toggled 而不是 activate：点菜单时 GTK 先切换勾选状态再发 activate，
+     * 但键盘/程序化切换不一定发 activate，toggled 能确保状态永不脱节。 */
+    g_signal_connect(ck2, "toggled", G_CALLBACK(on_menu_keep_above), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), ck2);
 
     GtkWidget *ck3 = gtk_check_menu_item_new_with_label("所有工作区显示");
     gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ck3), ctx->sticky);
-    g_signal_connect(ck3, "activate", G_CALLBACK(on_menu_sticky), ctx);
+    g_signal_connect(ck3, "toggled", G_CALLBACK(on_menu_sticky), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), ck3);
 
     it = gtk_menu_item_new_with_label("隐藏挂件（托盘可恢复）");
@@ -627,18 +830,76 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)e);
 }
 
+/* 边缘拖拽调整大小：靠近窗口边缘 8px 内按下左键进入 resize 模式 */
+#define RESIZE_MARGIN 8
+
+static gint hit_resize_edge(GtkWidget *win, gdouble x, gdouble y) {
+    gint w = gtk_widget_get_allocated_width(win);
+    gint h = gtk_widget_get_allocated_height(win);
+    if (w <= 0 || h <= 0) return 0;
+    gint edge = 0;
+    if (x <= RESIZE_MARGIN) edge |= 1;               /* 左 */
+    if (x >= w - RESIZE_MARGIN) edge |= 2;           /* 右 */
+    if (y <= RESIZE_MARGIN) edge |= 4;               /* 上 */
+    if (y >= h - RESIZE_MARGIN) edge |= 8;           /* 下 */
+    /* 四角不算：避免与双击打开详情冲突过大，角落仍按拖边处理即可 */
+    return edge;
+}
+
+static const gchar *cursor_for_edge(gint edge) {
+    switch (edge) {
+    case 1: case 2: return "ew-resize";
+    case 4: case 8: return "ns-resize";
+    case 1 | 4: case 2 | 8: return "nwse-resize";
+    case 2 | 4: case 1 | 8: return "nesw-resize";
+    default: return NULL;
+    }
+}
+
+/* 按鼠标相对窗口边缘的位置设置调整大小光标 */
+static void update_resize_cursor(GtkWidget *win, gint edge) {
+    if (!win) return;
+    GdkWindow *gw = gtk_widget_get_window(win);
+    if (!gw) return;
+    GdkDisplay *disp = gdk_window_get_display(gw);
+    const gchar *name = edge ? cursor_for_edge(edge) : NULL;
+    GdkCursor *cur = name ? gdk_cursor_new_from_name(disp, name) : NULL;
+    gdk_window_set_cursor(gw, cur);
+    if (cur) g_object_unref(cur);
+}
+
 static gboolean on_button_press(GtkWidget *w, GdkEventButton *e, gpointer data) {
     (void)data;
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(w), "ctx");
     if (!ctx) return FALSE;
 
     if (e->button == 1) {
+        /* 边缘优先：按住窗口边缘拖拽大小；双击仍只用于打开详情 */
+        gint edge = hit_resize_edge(w, e->x, e->y);
+        if (edge != 0 && e->type != GDK_2BUTTON_PRESS) {
+            ctx->dragging = FALSE;
+            ctx->resizing = TRUE;
+            ctx->resize_edge = edge;
+            ctx->resize_root_x = (gint)e->x_root;
+            ctx->resize_root_y = (gint)e->y_root;
+            gtk_window_get_position(GTK_WINDOW(w), &ctx->resize_win_x, &ctx->resize_win_y);
+            gtk_window_get_size(GTK_WINDOW(w), &ctx->resize_w, &ctx->resize_h);
+            if (ctx->resize_w <= 1) ctx->resize_w = gtk_widget_get_allocated_width(w);
+            if (ctx->resize_h <= 1) ctx->resize_h = gtk_widget_get_allocated_height(w);
+            ctx->resize_new_x = ctx->resize_win_x;
+            ctx->resize_new_y = ctx->resize_win_y;
+            ctx->resize_new_w = ctx->resize_w;
+            ctx->resize_new_h = ctx->resize_h;
+            return TRUE;
+        }
         if (e->type == GDK_2BUTTON_PRESS) {
             ctx->dragging = FALSE;
+            ctx->resizing = FALSE;
             if (ctx->open_panel) ctx->open_panel(ctx->open_panel_data);
             return TRUE;
         }
         ctx->dragging = TRUE;
+        ctx->resizing = FALSE;
         ctx->moved = FALSE;
         ctx->press_root_x = (gint)e->x_root;
         ctx->press_root_y = (gint)e->y_root;
@@ -647,6 +908,7 @@ static gboolean on_button_press(GtkWidget *w, GdkEventButton *e, gpointer data) 
     }
     if (e->button == 3) {
         ctx->dragging = FALSE;
+        ctx->resizing = FALSE;
         popup_menu(ctx, e);
         return TRUE;
     }
@@ -656,7 +918,52 @@ static gboolean on_button_press(GtkWidget *w, GdkEventButton *e, gpointer data) 
 static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer data) {
     (void)data;
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(w), "ctx");
-    if (!ctx || !ctx->dragging) return FALSE;
+    if (!ctx) return FALSE;
+
+    if (ctx->resizing) {
+        if (!(e->state & GDK_BUTTON1_MASK)) { ctx->resizing = FALSE; return FALSE; }
+        gint dx = (gint)e->x_root - ctx->resize_root_x;
+        gint dy = (gint)e->y_root - ctx->resize_root_y;
+        gint nx = ctx->resize_win_x, ny = ctx->resize_win_y;
+        gint nw = ctx->resize_w, nh = ctx->resize_h;
+        if (ctx->resize_edge & 1) { nw = ctx->resize_w - dx; nx = ctx->resize_win_x + dx; }
+        if (ctx->resize_edge & 2) { nw = ctx->resize_w + dx; }
+        if (ctx->resize_edge & 4) { nh = ctx->resize_h - dy; ny = ctx->resize_win_y + dy; }
+        if (ctx->resize_edge & 8) { nh = ctx->resize_h + dy; }
+
+        /* 限制范围：左边/上边被拉小到下限时，位置不能继续往右/下跑 */
+        if (nw < WIDGET_MIN_W) {
+            if (ctx->resize_edge & 1) nx = ctx->resize_win_x + (ctx->resize_w - WIDGET_MIN_W);
+            nw = WIDGET_MIN_W;
+        }
+        if (nh < WIDGET_MIN_H) {
+            if (ctx->resize_edge & 4) ny = ctx->resize_win_y + (ctx->resize_h - WIDGET_MIN_H);
+            nh = WIDGET_MIN_H;
+        }
+        if (nw > WIDGET_MAX_W) {
+            if (ctx->resize_edge & 1) nx = ctx->resize_win_x + (ctx->resize_w - WIDGET_MAX_W);
+            nw = WIDGET_MAX_W;
+        }
+        if (nh > WIDGET_MAX_H) {
+            if (ctx->resize_edge & 4) ny = ctx->resize_win_y + (ctx->resize_h - WIDGET_MAX_H);
+            nh = WIDGET_MAX_H;
+        }
+        ctx->resize_new_x = nx;
+        ctx->resize_new_y = ny;
+        ctx->resize_new_w = nw;
+        ctx->resize_new_h = nh;
+        if (nx != ctx->resize_win_x || ny != ctx->resize_win_y)
+            gtk_window_move(GTK_WINDOW(w), nx, ny);
+        gtk_window_resize(GTK_WINDOW(w), nw, nh);
+        return TRUE;
+    }
+
+    if (!ctx->dragging) {
+        /* 没按键：靠近边缘时换成调整大小光标，给出可拖拽的提示 */
+        gint edge = hit_resize_edge(w, e->x, e->y);
+        update_resize_cursor(w, edge);
+        return FALSE;
+    }
     if (!(e->state & GDK_BUTTON1_MASK)) { ctx->dragging = FALSE; return FALSE; }
 
     gint dx = (gint)e->x_root - ctx->press_root_x;
@@ -671,10 +978,20 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer data) {
     (void)data;
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(w), "ctx");
     if (!ctx || e->button != 1) return FALSE;
+    if (ctx->resizing) {
+        ctx->resizing = FALSE;
+        /* 保存拖拽目标尺寸：gtk_window_resize 是异步的，松手瞬间查询可能还是旧值 */
+        gint x = ctx->resize_new_x, y = ctx->resize_new_y;
+        gint ww = ctx->resize_new_w, hh = ctx->resize_new_h;
+        if (ww > 0 && hh > 0) save_state(x, y, ww, hh);
+        update_resize_cursor(w, 0);
+        return TRUE;
+    }
     if (ctx->dragging && ctx->moved) {
-        gint x, y;
+        gint x, y, ww = 0, hh = 0;
         gtk_window_get_position(GTK_WINDOW(w), &x, &y);
-        save_position(x, y);
+        gtk_window_get_size(GTK_WINDOW(w), &ww, &hh);
+        save_state(x, y, ww, hh);
     }
     ctx->dragging = FALSE;
     return TRUE;
@@ -687,6 +1004,7 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
     (void)w;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     if (!ctx) return;
+    if (ctx->above_timer) { g_source_remove(ctx->above_timer); ctx->above_timer = 0; }
     if (ctx->quote_timer) { g_source_remove(ctx->quote_timer); ctx->quote_timer = 0; }
     if (ctx->quote_dlg) {
         quotedlg_destroy((QuoteDlg *)ctx->quote_dlg);
@@ -713,7 +1031,9 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_UTILITY);
     gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
-    gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
+    /* 必须可调整（resizable=TRUE），否则 gtk_window_resize 与边缘拖拽都会被忽略；
+     * 无边框窗口自己处理边缘拖拽，见 on_button_press / on_motion。 */
+    gtk_window_set_resizable(GTK_WINDOW(win), TRUE);
     gtk_window_set_skip_taskbar_hint(GTK_WINDOW(win), TRUE);
     gtk_window_set_skip_pager_hint(GTK_WINDOW(win), TRUE);
     gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
@@ -819,11 +1139,19 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     g_free(css_text);
 
     gtk_widget_add_events(win,
-        GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
+        GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK |
+        GDK_POINTER_MOTION_HINT_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
     g_signal_connect(win, "button-press-event", G_CALLBACK(on_button_press), NULL);
     g_signal_connect(win, "button-release-event", G_CALLBACK(on_release), NULL);
     g_signal_connect(win, "motion-notify-event", G_CALLBACK(on_motion), NULL);
     g_signal_connect(win, "destroy", G_CALLBACK(on_widget_destroy), ctx);
+    g_signal_connect(win, "map-event", G_CALLBACK(on_widget_map), ctx);
+
+    /* 窗口尺寸变化后若在边缘要更新光标（不改变已记住的尺寸） */
+    g_signal_connect(win, "configure-event", G_CALLBACK(on_configure), ctx);
+
+    /* 置顶守护：每 500ms 检查一次是否被其他窗口压住，必要时重新抬升 */
+    ctx->above_timer = g_timeout_add(500, above_guard_tick, ctx);
 
     widget_refresh(win);
     return win;

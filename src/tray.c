@@ -189,8 +189,7 @@ static void on_menu_widget(GtkCheckMenuItem *item, gpointer data) {
     (void)data;
     if (!g_widget) return;
     if (gtk_check_menu_item_get_active(item)) {
-        gtk_widget_show_all(g_widget);
-        widget_place(g_widget);
+        widget_show(g_widget);
     } else {
         gtk_widget_hide(g_widget);
     }
@@ -536,10 +535,11 @@ static void on_startup(GApplication *app, gpointer data) {
         fprintf(stderr, "未找到图标目录 assets/icons，跳过托盘图标\n");
     }
 
-    /* 先显示再定位，保证拿到真实窗口尺寸 */
+    /* 先显示再定位，保证拿到真实窗口尺寸；同时重新置顶 */
     gtk_widget_show_all(g_widget);
     while (gtk_events_pending()) gtk_main_iteration();
     widget_place(g_widget);
+    widget_show(g_widget);
 
     refresh_everything();
     check_day_change(NULL);
