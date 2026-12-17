@@ -348,15 +348,28 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # 短期令牌，仅经 env 传递
           TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          # 不 echo token；gh 自行从 GH_TOKEN 读取，输出里不会泄露。
+          # 不 echo token；gh 从 GH_TOKEN / GH_REPO 读取，输出里不会泄露。
           # 只收集普通文件（download-artifact 可能留下空子目录，传给 gh 会报错）。
           mapfile -t FILES < <(find artifacts -type f | sort)
           echo "待上传附件（${#FILES[@]} 个）:"
           printf '  %s\n' "${FILES[@]}"
           [ "${#FILES[@]}" -gt 0 ] || { echo "没有可上传的附件"; exit 1; }
+          # 失败时把 gh 的错误输出成 annotation（gh 不会打印 token）。
+          set +e
           if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release 已存在，上传附件..."
             gh release upload "$TAG" "${FILES[@]}" --clobber
           else
+            echo "Release 不存在，新建并上传..."
             gh release create "$TAG" "${FILES[@]}" --title "$TAG" --generate-notes
           fi
+          RC=$?
+          if [ "$RC" -ne 0 ]; then
+            echo "::error::gh release 失败 rc=$RC，重试一次并打印错误"
+            gh release view "$TAG" 2>&1 | head -5
+            exit "$RC"
+          fi
+          echo "发布完成，Release 附件:"
+          gh release view "$TAG" --json assets --jq '.assets[].name'
