@@ -3,6 +3,10 @@ Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
+# 程序以 -O2 编译且不带 -g；Fedora 的 debuginfo/debugsource 后处理会因
+# 缺少调试符号生成空的 debugsourcefiles.list 而失败。禁用即可。
+%global debug_package %{nil}
+
 License:        MIT
 URL:            https://github.com/Ramble-sudo/luntib
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz
