@@ -1,0 +1,14 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_build:
+
+override_dh_auto_test:
+
+override_dh_auto_install:
+	install -d $(CURDIR)/debian/luntib-web/usr/share/luntib-web
+	cp -r index.html js vendor assets $(CURDIR)/debian/luntib-web/usr/share/luntib-web/
+	install -Dm755 pack/luntib-web $(CURDIR)/debian/luntib-web/usr/bin/luntib-web
+	install -Dm644 pack/luntib-web.desktop $(CURDIR)/debian/luntib-web/usr/share/applications/luntib-web.desktop
+	install -Dm644 pack/luntib-web.svg $(CURDIR)/debian/luntib-web/usr/share/icons/hicolor/scalable/apps/luntib-web.svg

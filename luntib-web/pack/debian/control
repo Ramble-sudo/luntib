@@ -1,0 +1,15 @@
+Source: luntib-web
+Section: utils
+Priority: optional
+Maintainer: Ramble-sudo <Ramble-sudo@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Homepage: https://github.com/Ramble-sudo/luntib
+
+Package: luntib-web
+Architecture: all
+Depends: ${misc:Depends}, xdg-utils
+Description: Browser-based offline lunar & Tibetan calendar
+ luntib 网页版 (luntib-web) is the browser edition of 藏汉双历: a fully offline
+ HTML/CSS/JS calendar overlaying Gregorian, Chinese lunar and Tibetan dates
+ with festivals and reminders. Launched via xdg-open in the default browser.

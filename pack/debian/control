@@ -1,0 +1,28 @@
+Source: luntib
+Section: utils
+Priority: optional
+Maintainer: Ramble-sudo <Ramble-sudo@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+               pkg-config,
+               libgtk-3-dev,
+               libayatana-appindicator3-dev,
+               libnotify-dev,
+               libduktape-dev
+Standards-Version: 4.6.2
+Homepage: https://github.com/Ramble-sudo/luntib
+
+Package: luntib
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends},
+         libgtk-3-0,
+         libayatana-appindicator3-1,
+         libnotify4,
+         libduktape207,
+         librsvg2-2,
+         hicolor-icon-theme
+Recommends: notification-daemon
+Description: Lunar & Tibetan calendar with festivals, tray and desktop widget
+ luntib (藏汉双历) overlays Gregorian, Chinese lunar and Tibetan calendars in
+ one month grid, with festivals, per-festival reminders, a system-tray icon
+ and a frameless desktop widget. Written in C with GTK3; the calendar engine
+ is a JS core embedded via Duktape. Zero network access at runtime.

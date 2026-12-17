@@ -6,7 +6,7 @@ r"""把历法 JS 源文件转成 C 头文件里的字符串常量，编译进二
 - 非 ASCII 字节用固定 3 位八进制转义（避免 \xNN 吞掉后续十六进制字符）
 - 按 token 打包成行，确保转义序列不被切断
 用法: python3 tools/embed_js.py [输出头文件] [源项目根目录]
-默认输出 src/embedded_js.h，源项目为同级目录 ../lunar-tibetan-cal
+默认输出 src/embedded_js.h，源项目为同级目录 ../luntib-web（兼容旧名 ../lunar-tibetan-cal）
 """
 import os
 import sys
@@ -61,7 +61,11 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(here)
     default_out = os.path.join(root, "src", "embedded_js.h")
-    default_src = os.path.join(os.path.dirname(root), "lunar-tibetan-cal")
+    # 网页版目录 1.2.0 起更名 luntib-web；仍兼容旧检出里的 lunar-tibetan-cal。
+    parent = os.path.dirname(root)
+    default_src = os.path.join(parent, "luntib-web")
+    if not os.path.isdir(default_src):
+        default_src = os.path.join(parent, "lunar-tibetan-cal")
 
     out_path = sys.argv[1] if len(sys.argv) > 1 else default_out
     src_root = (sys.argv[2] if len(sys.argv) > 2 else default_src).rstrip("/")

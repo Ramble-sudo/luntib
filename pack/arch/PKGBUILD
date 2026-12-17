@@ -1,0 +1,51 @@
+# Maintainer: Ramble-sudo <Ramble-sudo@users.noreply.github.com>
+pkgname=luntib
+pkgver=1.2.0
+pkgrel=1
+pkgdesc="藏汉双历：公历 / 农历 / 藏历 / 节日提醒，常驻托盘与桌面的轻量历法程序"
+arch=('x86_64')
+url="https://github.com/Ramble-sudo/luntib"
+license=('MIT')
+# 运行时依赖：makepkg -si 会通过 pacman 自动安装这里列出的包
+depends=(
+  'gtk3'
+  'libayatana-appindicator'
+  'libnotify'
+  'duktape'
+  'librsvg'            # gdk-pixbuf 通过它加载背景纹样 SVG
+  'hicolor-icon-theme' # 图标主题基类
+)
+makedepends=('base-devel' 'pkgconf')
+optdepends=(
+  'xfce4-statusnotifier-plugin: XFCE 下显示托盘图标'
+  'snixembed: 无原生 SNI 支持桌面的托盘兼容层'
+  'libappindicator-gtk3: 旧桌面环境的托盘兼容'
+)
+source=("$pkgname-$pkgver.tar.gz::https://github.com/Ramble-sudo/luntib/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  # embedded_js.h 已在源码包内，check_deps 不会去找网页版目录。
+  ./build.sh
+}
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+  ./build.sh test
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  # install 目标支持 PREFIX 环境变量，直接装进 pkgdir。
+  PREFIX="$pkgdir/usr" ./build.sh install
+  # desktop 文件里的 @BIN@ 已被 build.sh 替换成 pkgdir 内的绝对路径，
+  # 这里改回规范路径，避免把打包临时目录写进安装后的文件。
+  sed -i "s|$pkgdir/usr/bin/luntib|/usr/bin/luntib|g" \
+    "$pkgdir/usr/share/applications/luntib.desktop"
+  # install 阶段生成的本机缓存不应进包，由目标机首次运行时重建。
+  rm -f "$pkgdir/usr/share/applications/intent.cache" \
+        "$pkgdir/usr/share/applications/mimeinfo.cache" \
+        "$pkgdir/usr/share/icons/hicolor/icon-theme.cache"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,6 @@
+luntib (1.2.0-1) unstable; urgency=medium
+
+  * 网页版更名 luntib-web，新增各 Linux 发行版原生包。
+  * 浮窗置顶守护、可调整大小、提示语文本导入、内置节日提醒与预览。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Thu, 17 Dec 2026 11:00:00 +0800

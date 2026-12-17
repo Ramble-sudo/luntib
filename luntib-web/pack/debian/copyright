@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: luntib-web
+Source: https://github.com/Ramble-sudo/luntib
+
+Files: *
+Copyright: 2026 Ramble-sudo
+License: MIT
+ The calendar engine is based on lunar-javascript (MIT) and tibetan data from
+ stonelf/zangli (MIT). See vendor/lunar-LICENSE.txt.

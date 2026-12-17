@@ -1,0 +1,348 @@
+# 构建并发布 luntib / luntib-web 的 Linux 原生包
+#
+# 安全设计（重点，改动前请务必理解每一条）:
+#  1. 触发仅限 push tag(v*) 与手动 workflow_dispatch，绝不使用 pull_request /
+#     pull_request_target —— fork 的 PR 不能拿到任何 secret，也无法触发发布。
+#  2. 权限最小化：全局 contents: read；只有 release job 提升到 contents: write。
+#  3. 所有第三方 action 固定到完整 commit SHA（不是可变 tag），防供应链投毒。
+#  4. actions/checkout 设 persist-credentials: false，token 不写入 .git/config，
+#     后续步骤无法意外读取，也不会被 git archive 带进产物。
+#  5. 只用 GitHub 自动提供的短期 GITHUB_TOKEN，不创建长期 PAT；
+#     token 经 env 传给 gh，脚本里不 echo、不写日志、不进产物。
+#  6. 不用任何需要信任外部输入的插值（如 ${{ github.event.*.body }}）拼命令。
+#  7. 源码经 git archive 导出，天然不含 .git 历史和本地未跟踪文件。
+name: 构建原生包
+
+on:
+  push:
+    tags:
+      - 'v*'            # 例如 v1.2.0；tag 名即版本，去掉前导 v
+  workflow_dispatch:    # 手动重跑，使用当前 ref 的源码
+    inputs:
+      version:
+        description: '版本号（如 1.2.0）；留空则从 pack 配方读取'
+        required: false
+        type: string
+
+# 全局最小权限：只允许读仓库内容
+permissions:
+  contents: read
+
+# 汇聚到同一 ref 时串行，避免同一 tag 并发发布互相覆盖
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # 版本从 tag 推导，只在 job 内用 shell 处理，不插值外部不可信文本
+  REPO_OWNER: Ramble-sudo
+
+jobs:
+  # -------------------------------------------------------------------------
+  # 桌面版 luntib
+  # -------------------------------------------------------------------------
+  build-desktop-arch:
+    name: 桌面版 · Arch (.pkg.tar.zst)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: 推导版本
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # 优先级：手动输入 > tag 名 > PKGBUILD 的 pkgver
+          if [ -n "$INPUT_VERSION" ]; then
+            VER="$INPUT_VERSION"
+          elif [[ "$REF_NAME" == v* ]]; then
+            VER="${REF_NAME#v}"
+          else
+            VER="$(grep -m1 '^pkgver=' pack/arch/PKGBUILD | cut -d= -f2)"
+          fi
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "无效版本号: $VER"; exit 1; }
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+      - name: 安装编译依赖
+        run: |
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm --needed \
+            gtk3 libayatana-appindicator libnotify duktape librsvg hicolor-icon-theme
+      - name: 构建（非 root 用户，makepkg 要求）
+        run: |
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          VER="${{ steps.ver.outputs.ver }}"
+          su builder -c "cd '$GITHUB_WORKSPACE' && bash pack/ci/build-package.sh arch desktop '$VER'"
+      - name: 上传产物
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pkg-desktop-arch
+          path: dist/ci/*.pkg.tar.*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-desktop-deb:
+    name: 桌面版 · Debian/Ubuntu (.deb)
+    runs-on: ubuntu-latest
+    container:
+      image: debian:bookworm
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: 推导版本
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # 优先级：手动输入 > tag 名 > PKGBUILD 的 pkgver
+          if [ -n "$INPUT_VERSION" ]; then
+            VER="$INPUT_VERSION"
+          elif [[ "$REF_NAME" == v* ]]; then
+            VER="${REF_NAME#v}"
+          else
+            VER="$(grep -m1 '^pkgver=' pack/arch/PKGBUILD | cut -d= -f2)"
+          fi
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "无效版本号: $VER"; exit 1; }
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+      - name: 安装编译依赖
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            git dpkg-dev debhelper pkg-config \
+            libgtk-3-dev libayatana-appindicator3-dev libnotify-dev libduktape-dev
+      - name: 构建
+        run: bash pack/ci/build-package.sh deb desktop "${{ steps.ver.outputs.ver }}"
+      - name: 上传产物
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pkg-desktop-deb
+          path: dist/ci/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  build-desktop-rpm:
+    name: 桌面版 · Fedora/RHEL (.rpm)
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:41
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: 推导版本
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # 优先级：手动输入 > tag 名 > PKGBUILD 的 pkgver
+          if [ -n "$INPUT_VERSION" ]; then
+            VER="$INPUT_VERSION"
+          elif [[ "$REF_NAME" == v* ]]; then
+            VER="${REF_NAME#v}"
+          else
+            VER="$(grep -m1 '^pkgver=' pack/arch/PKGBUILD | cut -d= -f2)"
+          fi
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "无效版本号: $VER"; exit 1; }
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+      - name: 安装编译依赖
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            git curl rpm-build gcc pkgconf-pkg-config \
+            gtk3-devel libayatana-appindicator-gtk3-devel libnotify-devel duktape-devel
+      - name: 构建
+        run: bash pack/ci/build-package.sh rpm desktop "${{ steps.ver.outputs.ver }}"
+      - name: 上传产物
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pkg-desktop-rpm
+          path: dist/ci/*.rpm
+          if-no-files-found: error
+          retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # 网页版 luntib-web（前提：luntib-web/ 已纳入仓库并随 tag 发布）
+  # -------------------------------------------------------------------------
+  build-web-arch:
+    name: 网页版 · Arch (.pkg.tar.zst)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: 校验网页版源码已随 tag 发布
+        run: test -f luntib-web/index.html || { echo "tag 中缺少 luntib-web/，请先将其纳入仓库"; exit 1; }
+      - name: 推导版本
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # 优先级：手动输入 > tag 名 > PKGBUILD 的 pkgver
+          if [ -n "$INPUT_VERSION" ]; then
+            VER="$INPUT_VERSION"
+          elif [[ "$REF_NAME" == v* ]]; then
+            VER="${REF_NAME#v}"
+          else
+            VER="$(grep -m1 '^pkgver=' pack/arch/PKGBUILD | cut -d= -f2)"
+          fi
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "无效版本号: $VER"; exit 1; }
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+      - name: 构建（非 root 用户）
+        run: |
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          VER="${{ steps.ver.outputs.ver }}"
+          su builder -c "cd '$GITHUB_WORKSPACE' && bash pack/ci/build-package.sh arch web '$VER'"
+      - name: 上传产物
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pkg-web-arch
+          path: dist/ci/*.pkg.tar.*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-web-deb:
+    name: 网页版 · Debian/Ubuntu (.deb)
+    runs-on: ubuntu-latest
+    container:
+      image: debian:bookworm
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: 校验网页版源码已随 tag 发布
+        run: test -f luntib-web/index.html || { echo "tag 中缺少 luntib-web/"; exit 1; }
+      - name: 推导版本
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # 优先级：手动输入 > tag 名 > PKGBUILD 的 pkgver
+          if [ -n "$INPUT_VERSION" ]; then
+            VER="$INPUT_VERSION"
+          elif [[ "$REF_NAME" == v* ]]; then
+            VER="${REF_NAME#v}"
+          else
+            VER="$(grep -m1 '^pkgver=' pack/arch/PKGBUILD | cut -d= -f2)"
+          fi
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "无效版本号: $VER"; exit 1; }
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+      - name: 安装编译依赖
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git dpkg-dev debhelper
+      - name: 构建
+        run: bash pack/ci/build-package.sh deb web "${{ steps.ver.outputs.ver }}"
+      - name: 上传产物
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pkg-web-deb
+          path: dist/ci/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  build-web-rpm:
+    name: 网页版 · Fedora/RHEL (.rpm)
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:41
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: 校验网页版源码已随 tag 发布
+        run: test -f luntib-web/index.html || { echo "tag 中缺少 luntib-web/"; exit 1; }
+      - name: 推导版本
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # 优先级：手动输入 > tag 名 > PKGBUILD 的 pkgver
+          if [ -n "$INPUT_VERSION" ]; then
+            VER="$INPUT_VERSION"
+          elif [[ "$REF_NAME" == v* ]]; then
+            VER="${REF_NAME#v}"
+          else
+            VER="$(grep -m1 '^pkgver=' pack/arch/PKGBUILD | cut -d= -f2)"
+          fi
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "无效版本号: $VER"; exit 1; }
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+      - name: 安装编译依赖
+        run: dnf install -y --setopt=install_weak_deps=False git curl rpm-build
+      - name: 构建
+        run: bash pack/ci/build-package.sh rpm web "${{ steps.ver.outputs.ver }}"
+      - name: 上传产物
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pkg-web-rpm
+          path: dist/ci/*.rpm
+          if-no-files-found: error
+          retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # 发布：下载全部产物，上传到本次 tag 对应的 Release
+  # 只有这里需要写权限，且严格限定本仓库 + push tag 触发
+  # -------------------------------------------------------------------------
+  release:
+    name: 发布到 GitHub Releases
+    needs:
+      - build-desktop-arch
+      - build-desktop-deb
+      - build-desktop-rpm
+      - build-web-arch
+      - build-web-deb
+      - build-web-rpm
+    if: github.repository == 'Ramble-sudo/luntib' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # 仅上传 Release 附件所需的最小提权
+    steps:
+      - name: 下载全部构建产物
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: 清点产物
+        run: |
+          echo "待发布文件:"
+          find artifacts -type f -printf '  %f (%s bytes)\n' | sort
+          test -n "$(find artifacts -type f -print -quit)" || { echo "没有可发布的文件"; exit 1; }
+      - name: 上传到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # 短期令牌，仅经 env 传递
+          TAG: ${{ github.ref_name }}
+        run: |
+          # 不 echo token；gh 自行从 GH_TOKEN 读取，输出里不会泄露
+          gh release view "$TAG" >/dev/null 2>&1 \
+            && gh release upload "$TAG" artifacts/* --clobber \
+            || gh release create "$TAG" artifacts/* \
+                 --title "$TAG" --generate-notes

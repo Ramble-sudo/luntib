@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900">
+  <defs>
+    <style>
+      .ln{fill:none;stroke:#b8892c;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.60}
+      .lnblue{fill:none;stroke:#3f6d94;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.42}
+      .gold{fill:#e7d5ae;opacity:.38}
+      .blue{fill:#dbe6ef;opacity:.30}
+      .soft{fill:none;stroke:#c8a86a;stroke-width:1.2;opacity:.20}
+    </style>
+    <g id="monastery">
+      <path class="gold" d="M-58,40 V-6 H-38 V-22 H-14 V-38 H14 V-22 H38 V-6 H58 V40 Z"/>
+      <path class="ln" d="M-58,40 V-6 H-38 V-22 H-14 V-38 H14 V-22 H38 V-6 H58 V40 Z"/>
+      <path class="blue" d="M-18,-42 Q0,-52 18,-42 L14,-36 H-14 Z"/>
+      <path class="lnblue" d="M-18,-42 Q0,-52 18,-42 L14,-36 H-14 Z"/>
+      <rect class="ln" x="-6" y="-4" width="12" height="16" rx="1"/>
+      <path class="ln" d="M-46,8 h12 M34,8 h12 M-46,24 h12 M34,24 h12"/>
+    </g>
+  </defs>
+  <rect width="1200" height="900" fill="none"/>
+  <path class="soft" d="M90,250 q24,-16 48,0 q24,-16 48,0 M1014,250 q24,-16 48,0 q24,-16 48,0"/>
+  <path class="soft" d="M90,250 H1110 M90,700 H1110"/>
+  <use href="#monastery" transform="translate(150,470) scale(1.7)"/>
+  <use href="#monastery" transform="translate(330,470) scale(1.7)"/>
+  <use href="#monastery" transform="translate(510,470) scale(1.7)"/>
+  <use href="#monastery" transform="translate(690,470) scale(1.7)"/>
+  <use href="#monastery" transform="translate(870,470) scale(1.7)"/>
+  <use href="#monastery" transform="translate(1050,470) scale(1.7)"/>
+  <path class="soft" d="M110,640 q22,-14 44,0 q22,-14 44,0 M1000,640 q22,-14 44,0 q22,-14 44,0"/>
+</svg>

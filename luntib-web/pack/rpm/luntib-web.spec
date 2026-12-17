@@ -1,0 +1,44 @@
+Name:           luntib-web
+Version:        1.2.0
+Release:        1%{?dist}
+Summary:        Browser-based offline lunar & Tibetan calendar
+BuildArch:      noarch
+
+License:        MIT
+URL:            https://github.com/Ramble-sudo/luntib
+Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz
+
+# 与桌面版共用同一 tag；浏览器版只需 xdg-utils
+Requires:       xdg-utils
+Recommends:     firefox
+Recommends:     chromium
+
+%description
+luntib 网页版 is the browser edition of 藏汉双历: a fully offline HTML/CSS/JS
+calendar overlaying Gregorian, Chinese lunar and Tibetan dates with festivals
+and reminders. Launched via xdg-open in the default browser.
+
+%prep
+%autosetup -n luntib-%{version}
+
+%build
+# 纯静态站点，无需编译
+
+%install
+cd luntib-web
+install -d %{buildroot}/usr/share/luntib-web
+cp -r index.html js vendor assets %{buildroot}/usr/share/luntib-web/
+install -Dm755 pack/luntib-web %{buildroot}/usr/bin/luntib-web
+install -Dm644 pack/luntib-web.desktop %{buildroot}/usr/share/applications/luntib-web.desktop
+install -Dm644 pack/luntib-web.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/luntib-web.svg
+
+%files
+%license luntib-web/vendor/lunar-LICENSE.txt
+/usr/bin/luntib-web
+/usr/share/applications/luntib-web.desktop
+/usr/share/icons/hicolor/scalable/apps/luntib-web.svg
+/usr/share/luntib-web/
+
+%changelog
+* Thu Dec 17 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.2.0-1
+- 网页版更名 luntib-web，与桌面版 luntib 同时发布。

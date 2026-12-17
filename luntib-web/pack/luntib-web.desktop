@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=luntib 网页版
+Name[zh_CN]=藏汉双历（网页版）
+GenericName=Lunar & Tibetan Calendar
+Comment=农历、藏历与节日提醒（浏览器离线运行）
+Comment[zh_CN]=农历、藏历与节日提醒（浏览器离线运行）
+Exec=luntib-web
+Icon=luntib-web
+Terminal=false
+Categories=Utility;Calendar;
+Keywords=calendar;lunar;tibetan;藏历;农历;节日;月历;
+StartupNotify=false

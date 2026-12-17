@@ -129,7 +129,23 @@ chmod +x luntib-1.1.3-x86_64.AppImage
 ./luntib-1.1.3-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
-### 方式二：从源码构建
+### 方式二：发行版原生包（推荐，自动装依赖）
+
+原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、duktape 等依赖会自动装好**，
+并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
+`v1.2.0` 同时发布，可一起装。
+
+| 发行版 | 安装命令 | 依赖怎么来 |
+| --- | --- | --- |
+| Arch / Manjaro | `yay -S luntib luntib-web` | PKGBUILD `depends` → pacman 自动装 |
+| Debian / Ubuntu | `sudo apt install ./luntib_1.2.0-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
+| Fedora | `sudo dnf install ./luntib-1.2.0-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
+| openSUSE | `sudo zypper install ./luntib-1.2.0-1.x86_64.rpm` | 同上 |
+
+打包配方在 [`pack/`](pack/README.md)（含各发行版的构建步骤与 AUR 提交说明）。
+想要免安装、不动系统的用户仍可用上面的 AppImage / .run。
+
+### 方式三：从源码构建
 
 依赖：
 

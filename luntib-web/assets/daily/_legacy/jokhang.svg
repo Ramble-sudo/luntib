@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900">
+  <defs>
+    <style>
+      .ln{fill:none;stroke:#b8892c;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.60}
+      .lnblue{fill:none;stroke:#3f6d94;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.42}
+      .gold{fill:#e7d5ae;opacity:.38}
+      .blue{fill:#dbe6ef;opacity:.30}
+      .dot{fill:#b8892c;opacity:.45}
+      .soft{fill:none;stroke:#c8a86a;stroke-width:1.2;opacity:.20}
+    </style>
+  </defs>
+  <rect width="1200" height="900" fill="none"/>
+  <path class="soft" d="M150,240 q24,-16 48,0 q24,-16 48,0 M954,240 q24,-16 48,0 q24,-16 48,0"/>
+  <path class="soft" d="M120,760 H1080"/>
+  <g transform="translate(600,470) scale(2.35)">
+    <path class="gold" d="M-150,82 V0 H-110 V-30 H-44 V-62 H44 V-30 H110 V0 H150 V82 Z"/>
+    <path class="ln" d="M-150,82 V0 H-110 V-30 H-44 V-62 H44 V-30 H110 V0 H150 V82 Z"/>
+    <path class="blue" d="M-160,-64 Q0,-92 160,-64 L150,-56 Q0,-80 -150,-56 Z"/>
+    <path class="lnblue" d="M-160,-64 Q0,-92 160,-64 L150,-56 Q0,-80 -150,-56 Z"/>
+    <path class="blue" d="M-50,-92 Q0,-116 50,-92 L42,-64 H-42 Z"/>
+    <path class="ln" d="M-50,-92 Q0,-116 50,-92 L42,-64 H-42 Z"/>
+    <circle class="dot" cx="0" cy="-108" r="4"/>
+    <path class="ln" d="M-150,8 H150 M-150,48 H150"/>
+    <g class="lnblue">
+      <rect x="-128" y="20" width="11" height="16" rx="1"/><rect x="-96" y="20" width="11" height="16" rx="1"/><rect x="-64" y="20" width="11" height="16" rx="1"/>
+      <rect x="64" y="20" width="11" height="16" rx="1"/><rect x="96" y="20" width="11" height="16" rx="1"/><rect x="128" y="20" width="11" height="16" rx="1"/>
+      <rect x="-16" y="-46" width="10" height="14" rx="1"/><rect x="8" y="-46" width="10" height="14" rx="1"/>
+    </g>
+  </g>
+</svg>

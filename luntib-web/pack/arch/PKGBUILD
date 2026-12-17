@@ -1,0 +1,30 @@
+# Maintainer: Ramble-sudo <Ramble-sudo@users.noreply.github.com>
+pkgname=luntib-web
+pkgver=1.2.0
+pkgrel=1
+pkgdesc="luntib 网页版：浏览器离线运行的农历 / 藏历 / 节日提醒日历"
+arch=('any')
+url="https://github.com/Ramble-sudo/luntib"
+license=('MIT')
+# 运行时依赖：xdg-utils 提供 xdg-open；浏览器由用户自选，列为可选
+depends=('xdg-utils')
+optdepends=(
+  'firefox: 用 Firefox 打开'
+  'chromium: 用 Chromium 打开'
+)
+# 与桌面版 luntib 使用同一 tag，一次打 tag 两个包同时发布。
+source=("luntib-$pkgver.tar.gz::https://github.com/Ramble-sudo/luntib/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "$srcdir/luntib-$pkgver/luntib-web"
+  install -d "$pkgdir/usr/share/luntib-web"
+  # 静态站点全部文件（index.html / js / vendor / assets）
+  cp -r index.html js vendor assets "$pkgdir/usr/share/luntib-web/"
+  # 启动器 + desktop + 图标
+  install -Dm755 pack/luntib-web "$pkgdir/usr/bin/luntib-web"
+  install -Dm644 pack/luntib-web.desktop \
+    "$pkgdir/usr/share/applications/luntib-web.desktop"
+  install -Dm644 pack/luntib-web.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/luntib-web.svg"
+}

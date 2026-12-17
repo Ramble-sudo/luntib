@@ -42,7 +42,7 @@ check_deps() {
     [ -f src/embedded_js.h ] || {
         echo "缺少 src/embedded_js.h，正在用原项目 JS 重新生成……" >&2
         ./tools/embed_js.py || {
-            echo "生成失败：请确认 ../lunar-tibetan-cal 目录存在" >&2
+            echo "生成失败：请确认 ../luntib-web 目录存在" >&2
             exit 1
         }
     }
@@ -108,15 +108,29 @@ test)
     build_test test_engine_ui src/test_engine_ui.c $SRCS_CORE
     ./build/test_engine_ui
 
+    # GUI 测试需要 X display（gtk_init）。无头环境（CI / 容器）下优先用
+    # xvfb-run；若也没有，则跳过并明确提示，避免整个 test 流程误判失败。
+    run_gui_test() {
+        local bin="$1"
+        if [ -n "${DISPLAY:-}" ]; then
+            "./build/$bin"
+        elif command -v xvfb-run >/dev/null 2>&1; then
+            xvfb-run -a "./build/$bin"
+        else
+            echo "  (跳过 GUI 测试 $bin：无 DISPLAY 且未安装 xvfb-run)"
+            return 0
+        fi
+    }
+
     echo ""
     echo "===== 4. 挂件行为 ====="
     build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c src/theme.c
-    ./build/test_widget
+    run_gui_test test_widget
 
     echo ""
     echo "===== 5. 节日管理流程 ====="
     build_test test_festdlg src/test_festdlg.c $SRCS_CORE $SRCS_UI
-    ./build/test_festdlg
+    run_gui_test test_festdlg
 
     echo ""
     echo "全部测试完成。"

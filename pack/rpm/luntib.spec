@@ -1,0 +1,61 @@
+Name:           luntib
+Version:        1.2.0
+Release:        1%{?dist}
+Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
+
+License:        MIT
+URL:            https://github.com/Ramble-sudo/luntib
+Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz
+
+# Requires：dnf/zypper 安装时自动解析并安装这些依赖
+BuildRequires:  gcc
+BuildRequires:  pkgconf-pkg-config
+BuildRequires:  gtk3-devel
+BuildRequires:  libayatana-appindicator-gtk3-devel
+BuildRequires:  libnotify-devel
+BuildRequires:  duktape-devel
+Requires:       gtk3
+Requires:       libayatana-appindicator-gtk3
+Requires:       libnotify
+Requires:       duktape
+Requires:       librsvg2
+Requires:       hicolor-icon-theme
+Recommends:     notification-daemon
+
+%description
+luntib (藏汉双历) overlays Gregorian, Chinese lunar and Tibetan calendars in
+one month grid, with festivals, per-festival reminders, a system-tray icon
+and a frameless desktop widget. Written in C with GTK3; the calendar engine
+is a JS core embedded via Duktape. Zero network access at runtime.
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%build
+./build.sh
+
+%install
+# build.sh install 支持 PREFIX，装进 buildroot。
+PREFIX=%{buildroot}/usr ./build.sh install
+# desktop 文件里的绝对路径改回系统规范路径。
+sed -i 's|%{buildroot}/usr/bin/luntib|/usr/bin/luntib|g' \
+    %{buildroot}/usr/share/applications/luntib.desktop
+# 移除 install 阶段生成的本机缓存（由目标机首次运行时重建）。
+rm -f %{buildroot}/usr/share/applications/intent.cache \
+      %{buildroot}/usr/share/applications/mimeinfo.cache \
+      %{buildroot}/usr/share/icons/hicolor/icon-theme.cache
+
+%check
+./build.sh test
+
+%files
+%license LICENSE
+/usr/bin/luntib
+/usr/share/applications/luntib.desktop
+/usr/share/luntib/
+/usr/share/icons/hicolor/*/apps/luntib.png
+
+%changelog
+* Thu Dec 17 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.2.0-1
+- 网页版更名 luntib-web，新增各 Linux 发行版原生包。
+- 浮窗置顶守护、可调整大小、提示语文本导入、内置节日提醒与预览。

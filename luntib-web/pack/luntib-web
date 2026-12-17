@@ -1,0 +1,23 @@
+#!/bin/sh
+# luntib 网页版启动器：用系统默认浏览器（或文件管理器）打开本地 index.html。
+# 页面完全离线，不联网；localStorage 保存自定义节日与偏好。
+set -e
+INDEX="/usr/share/luntib-web/index.html"
+# 允许用户环境变量覆盖安装路径（便于 unprivileged 安装/测试）
+INDEX="${LUNTIB_WEB_INDEX:-$INDEX}"
+
+if [ ! -f "$INDEX" ]; then
+    echo "找不到 luntib 网页版：$INDEX" >&2
+    exit 1
+fi
+
+if command -v xdg-open >/dev/null 2>&1; then
+    exec xdg-open "$INDEX"
+elif command -v gio >/dev/null 2>&1 && gio help open >/dev/null 2>&1; then
+    exec gio open "$INDEX"
+elif command -v open >/dev/null 2>&1; then
+    exec open "$INDEX"
+else
+    echo "没有可用的打开工具（xdg-open / gio / open）。请手动用浏览器打开：$INDEX" >&2
+    exit 1
+fi
