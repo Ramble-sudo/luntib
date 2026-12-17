@@ -17,8 +17,15 @@ exec > >(tee -a "$BUILD_LOG") 2>&1
 on_exit() {
   local rc=$?
   if [ "$rc" -ne 0 ]; then
-    printf '::error::构建失败 rc=%s :: ' "$rc"
-    tail -n 18 "$BUILD_LOG" | tr '\n' ' ' | cut -c1-700
+    # 优先挑出错误行（rpm/deb/build 的错误往往淹没在长日志里），
+    # 再附上日志尾部，便于无登录地诊断。分多条 annotation，避免被截断。
+    grep -iE 'error:|error |failed|unpackaged|no such file|not found|command not found|Permission denied|check-files' \
+      "$BUILD_LOG" 2>/dev/null | tail -n 8 \
+      | while IFS= read -r line; do
+          printf '::error::%s\n' "$(printf '%s' "$line" | tr '\n' ' ' | cut -c1-300)"
+        done
+    printf '::error::构建失败 rc=%s，日志尾部 :: ' "$rc"
+    tail -n 25 "$BUILD_LOG" | tr '\n' ' ' | cut -c1-700
     printf '\n'
   fi
 }
