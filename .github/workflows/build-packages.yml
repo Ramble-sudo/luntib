@@ -349,8 +349,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # 短期令牌，仅经 env 传递
           TAG: ${{ github.ref_name }}
         run: |
-          # 不 echo token；gh 自行从 GH_TOKEN 读取，输出里不会泄露
-          gh release view "$TAG" >/dev/null 2>&1 \
-            && gh release upload "$TAG" artifacts/* --clobber \
-            || gh release create "$TAG" artifacts/* \
-                 --title "$TAG" --generate-notes
+          # 不 echo token；gh 自行从 GH_TOKEN 读取，输出里不会泄露。
+          # 只收集普通文件（download-artifact 可能留下空子目录，传给 gh 会报错）。
+          mapfile -t FILES < <(find artifacts -type f | sort)
+          echo "待上传附件（${#FILES[@]} 个）:"
+          printf '  %s\n' "${FILES[@]}"
+          [ "${#FILES[@]}" -gt 0 ] || { echo "没有可上传的附件"; exit 1; }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" --title "$TAG" --generate-notes
+          fi
