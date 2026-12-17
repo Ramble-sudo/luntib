@@ -33,6 +33,12 @@ concurrency:
   group: packages-${{ github.ref }}
   cancel-in-progress: false
 
+# 统一用 bash：debian:bookworm 容器默认是 dash，不认 [[ ]] 条件语法，
+# 会导致「推导版本」等步骤失败。各官方镜像均自带 bash。
+defaults:
+  run:
+    shell: bash
+
 env:
   # 版本从 tag 推导，只在 job 内用 shell 处理，不插值外部不可信文本
   REPO_OWNER: Ramble-sudo

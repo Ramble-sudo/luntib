@@ -10,6 +10,20 @@
 # 注意：Arch 的 makepkg 不允许 root，工作流会以非 root 用户调用本脚本。
 set -euo pipefail
 
+# 失败时把日志尾部写进 GitHub check-run annotation，便于无登录地诊断 CI 故障。
+BUILD_LOG="${TMPDIR:-/tmp}/luntib-ci-build.log"
+: > "$BUILD_LOG"
+exec > >(tee -a "$BUILD_LOG") 2>&1
+on_exit() {
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '::error::构建失败 rc=%s :: ' "$rc"
+    tail -n 18 "$BUILD_LOG" | tr '\n' ' ' | cut -c1-700
+    printf '\n'
+  fi
+}
+trap on_exit EXIT
+
 PLATFORM="${1:-}"
 COMPONENT="${2:-}"
 VER="${3:-}"
@@ -36,16 +50,30 @@ export_src() {
 case "$PLATFORM" in
   arch)
     command -v makepkg >/dev/null || die "缺少 makepkg"
+    # 预下载 tag tarball 到本地，避免 makepkg 在 CI 容器内联网下载/竞态。
+    # 文件名两个 PKGBUILD 都统一用 v$VER.tar.gz（与 RPM 一致）。
+    ARCH_TARBALL="$PWD/v$VER.tar.gz"
+    if [ ! -f "$ARCH_TARBALL" ]; then
+      say "下载 tag tarball ……"
+      curl -fsSL --retry 3 --retry-delay 2 -o "$ARCH_TARBALL" \
+        "https://github.com/Ramble-sudo/luntib/archive/refs/tags/v$VER.tar.gz" \
+        || die "源码下载失败"
+    fi
     if [ "$COMPONENT" = desktop ]; then
       WDIR="build/arch-desktop-$VER"
       rm -rf "$WDIR" && mkdir -p "$WDIR"
       cp pack/arch/PKGBUILD "$WDIR/PKGBUILD"
+      cp "$ARCH_TARBALL" "$WDIR/v$VER.tar.gz"
+      # 把 source 改成本地文件，去掉 URL 下载语义。
+      sed -i "s#^source=.*#source=(\"v\$pkgver.tar.gz\")#" "$WDIR/PKGBUILD"
       ( cd "$WDIR" && makepkg --skipinteg --noconfirm )
       find "$WDIR" -maxdepth 1 -name 'luntib-*.pkg.tar.*' -exec cp {} "$OUT/" \;
     else
       WDIR="build/arch-web-$VER"
       rm -rf "$WDIR" && mkdir -p "$WDIR"
       cp luntib-web/pack/arch/PKGBUILD "$WDIR/PKGBUILD"
+      cp "$ARCH_TARBALL" "$WDIR/v$VER.tar.gz"
+      sed -i "s#^source=.*#source=(\"v\$pkgver.tar.gz\")#" "$WDIR/PKGBUILD"
       ( cd "$WDIR" && makepkg --skipinteg --noconfirm )
       find "$WDIR" -maxdepth 1 -name 'luntib-web-*.pkg.tar.*' -exec cp {} "$OUT/" \;
     fi
@@ -76,7 +104,9 @@ case "$PLATFORM" in
     command -v rpmbuild >/dev/null || die "缺少 rpmbuild"
     RPMTOP="$PWD/build/rpmtop-$COMPONENT"
     rm -rf "$RPMTOP" && mkdir -p "$RPMTOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-    TARBALL="$RPMTOP/SOURCES/luntib-$VER.tar.gz"
+    # 文件名必须与 spec 的 Source0 URL basename 一致（v$VER.tar.gz），
+    # 否则 rpmbuild 找不到 Source0 会自行联网重下，CI 容器内易失败。
+    TARBALL="$RPMTOP/SOURCES/v$VER.tar.gz"
     say "下载源码 tarball 到 SOURCES ……"
     curl -fsSL --retry 3 --retry-delay 2 -o "$TARBALL" \
       "https://github.com/Ramble-sudo/luntib/archive/refs/tags/v$VER.tar.gz" \
