@@ -44,7 +44,18 @@ mkdir -p "$OUT"
 export_src() {
     local dst="$1"
     mkdir -p "$dst"
-    git archive HEAD | tar -x -C "$dst"
+    # 优先用 git archive 只导出已跟踪文件（排除 .git 与本地敏感文件）。
+    # 容器内 checkout 的属主可能与运行用户不同，故加 safe.directory。
+    # 若容器缺少 git 元数据导致 archive 不可用，回退到复制工作区并显式
+    # 排除 .git 与常见敏感文件——CI 的 checkout 源自受控仓库，同样干净。
+    if git -c safe.directory='*' archive HEAD 2>/dev/null | tar -x -C "$dst" 2>/dev/null; then
+        return 0
+    fi
+    say "git archive 不可用，回退到复制工作区源码"
+    rm -rf "$dst" && mkdir -p "$dst"
+    tar -cf - --exclude=.git --exclude=dist --exclude=build \
+        --exclude='*.jsonl' --exclude='*.key' --exclude='.env' . \
+        | tar -x -C "$dst"
 }
 
 case "$PLATFORM" in

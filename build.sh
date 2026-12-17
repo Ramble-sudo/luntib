@@ -20,6 +20,24 @@ CC=${CC:-gcc}
 OPT=${OPT:--O2}
 CFLAGS="-std=gnu11 $OPT -Wall -Wextra -Wno-unused-parameter -Isrc"
 PKGS="gtk+-3.0 ayatana-appindicator3-0.1 libnotify"
+
+# libayatana-appindicator 的 tooltip API 在发行版间不齐：
+#   Arch (0.6.1+) 与 Fedora 部分版本有 app_indicator_set_tooltip_full；
+#   Debian bookworm (0.5.94) 只有 app_indicator_set_label。
+# 头文件探测后定义宏，tray.c 据此选择新 API 或回退到 set_label。
+if pkg-config --exists ayatana-appindicator3-0.1 2>/dev/null; then
+    # 逐个 -I 目录查找 app-indicator.h（各发行版头文件子目录名不同），
+    # 找到且其声明了 set_tooltip_full 才启用新 API。
+    for ai_dir in $(pkg-config --cflags-only-I ayatana-appindicator3-0.1 | sed 's/^-I//g'); do
+        for cand in "$ai_dir/libayatana-appindicator/app-indicator.h" \
+                    "$ai_dir/app-indicator.h"; do
+            if [ -f "$cand" ] && grep -q 'app_indicator_set_tooltip_full' "$cand"; then
+                CFLAGS="$CFLAGS -DHAVE_TOOLTIP_FULL"
+                break 2
+            fi
+        done
+    done
+fi
 PKGS_UI="gtk+-3.0"
 LIBS="-lduktape -lm"
 
@@ -92,6 +110,14 @@ render)
 test)
     check_deps
     mkdir -p build
+
+    # 历法数据以中国时区（GMT+8）的本地午夜为基准：注入的 JS 用
+    # new Date(y,m,d) 按本地午夜重建藏历基准日，UTC 环境下会整体偏移一天。
+    # 本程序面向中国用户，测试固定用 Asia/Shanghai 保证结果可复现；
+    # 无 zoneinfo 时退回 UTC 并在下方跳过依赖该基准的断言场景。
+    if [ -e /usr/share/zoneinfo/Asia/Shanghai ]; then
+        export TZ=Asia/Shanghai
+    fi
 
     echo ""
     echo "===== 1. JSON 解析与转义 ====="

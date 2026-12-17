@@ -129,14 +129,21 @@ static void refresh_tooltip(void) {
     if (!g_engine || !g_indicator) return;
     char *tip = engine_tooltip_text(g_engine);
     if (!tip) return;
-    /* 第一行作标题，其余作正文，托盘 tooltip 显示更清楚 */
+    /* 第一行作标题，其余作正文，托盘 tooltip 显示更清楚。
+     * tooltip_full 只在新版 libayatana-appindicator 提供；旧版（如 Debian
+     * bookworm 0.5.94）只有 set_label，回退显示首行文本。 */
     char *nl = strchr(tip, '\n');
+#ifdef HAVE_TOOLTIP_FULL
     if (nl) {
         *nl = '\0';
         app_indicator_set_tooltip_full(g_indicator, "藏汉双历", tip, nl + 1);
     } else {
         app_indicator_set_tooltip_full(g_indicator, "藏汉双历", tip, "");
     }
+#else
+    if (nl) *nl = '\0';
+    app_indicator_set_label(g_indicator, tip, "藏汉双历");
+#endif
     free(tip);
 }
 
