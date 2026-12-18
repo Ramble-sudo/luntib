@@ -25,4 +25,14 @@ void widget_show(GtkWidget *win);
 /* 清除位置记忆，下次启动回到默认位置 */
 void widget_reset_position(void);
 
+/* 在浮窗里临时预览一条提示语（提示语管理对话框「预览」用）。
+ * 传 NULL 或空串则清掉预览、恢复按周期轮换。 */
+void widget_preview_quote(GtkWidget *win, const char *text);
+
+/* 同上，作用于当前进程中最后一个创建的浮窗实例（主窗口那边调用方便）。 */
+void widget_preview_quote_text(const char *text);
+
+/* 刷新最后一个浮窗实例（清掉预览态、按周期重新取提示语）。 */
+void widget_refresh_last(void);
+
 #endif /* LUNAR_WIDGET_H */

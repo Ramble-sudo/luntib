@@ -15,6 +15,7 @@
 #include "bg.h"
 #include <gtk/gtk.h>
 #include <string.h>
+#include <glib/gstdio.h>
 
 /* 每组 8 张，与旧版 assets/daily/groupN/ 内的 p-1..p-8.svg 对应 */
 #define GROUP_COUNT 3
@@ -24,6 +25,10 @@ struct BgSet {
     char *dir;                    /* 图案根目录 assets/daily */
     GdkPixbuf *cache[GROUP_COUNT][PER_GROUP];  /* 懒加载，NULL 表示未取 */
     int loaded;                   /* 已成功载入张数，用于判断目录是否可用 */
+    /* 自定义纹样：只缓存最近使用的一张，路径/mtime 变了就重载 */
+    char *custom_path;
+    gint64 custom_mtime;
+    GdkPixbuf *custom_pb;
 };
 
 BgSet *bg_new(const char *base_dir) {
@@ -37,6 +42,8 @@ void bg_free(BgSet *b) {
     for (int g = 0; g < GROUP_COUNT; g++)
         for (int i = 0; i < PER_GROUP; i++)
             if (b->cache[g][i]) g_object_unref(b->cache[g][i]);
+    if (b->custom_pb) g_object_unref(b->custom_pb);
+    g_free(b->custom_path);
     g_free(b->dir);
     g_free(b);
 }
@@ -71,9 +78,12 @@ static GdkPixbuf *pick(BgSet *b, int group, int idx) {
     return pb;
 }
 
-GdkPixbuf *bg_pixbuf_for(BgSet *b, int y, int m, int d) {
-    /* 与旧版一致：用"年内第几天"轮换，保证同一天总能拿到同一张图 */
+/* 自动模式：用"年内第几天"轮换，保证同一天总能拿到同一张图。
+ * group 输出 0..2（组下标），idx 输出 0..7。 */
+void bg_day_slot(int y, int m, int d, int *group, int *idx) {
     static const int cum[] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    if (m < 1) m = 1;
+    if (m > 12) m = 12;
     int doy = cum[(m - 1) % 12] + d;
     int leap = ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) && m > 2;
     if (leap) doy++;
@@ -81,11 +91,12 @@ GdkPixbuf *bg_pixbuf_for(BgSet *b, int y, int m, int d) {
     int total = GROUP_COUNT * PER_GROUP;
     int n = (doy - 1) % total;
     if (n < 0) n += total;
+    if (group) *group = n / PER_GROUP;
+    if (idx) *idx = n % PER_GROUP;
+}
 
-    int group = n / PER_GROUP;
-    int idx = n % PER_GROUP;
-
-    /* 该组这张缺失时，组内向前找，再退到其他组，尽量总能给出图 */
+/* 从指定组取第 idx 张；缺失时组内向前绕、再退到其他组，尽量总能给出图 */
+static GdkPixbuf *pick_fallback(BgSet *b, int group, int idx) {
     for (int gi = 0; gi < GROUP_COUNT; gi++) {
         int g = (group + gi) % GROUP_COUNT;
         for (int k = 0; k < PER_GROUP; k++) {
@@ -95,6 +106,89 @@ GdkPixbuf *bg_pixbuf_for(BgSet *b, int y, int m, int d) {
         }
     }
     return NULL;
+}
+
+GdkPixbuf *bg_pixbuf_for(BgSet *b, int y, int m, int d) {
+    int group = 0, idx = 0;
+    bg_day_slot(y, m, d, &group, &idx);
+    return pick_fallback(b, group, idx);
+}
+
+const char *bg_group_label(int group) {
+    switch (group) {
+    case 1: return "图案组一";
+    case 2: return "图案组二";
+    case 3: return "图案组三";
+    default: return "自动轮换";
+    }
+}
+
+gboolean bg_custom_valid(const char *path) {
+    if (!path || !path[0]) return FALSE;
+    if (!g_file_test(path, G_FILE_TEST_IS_REGULAR)) return FALSE;
+    const char *dot = strrchr(path, '.');
+    if (!dot) return FALSE;
+    static const char *exts[] = {".svg", ".png", ".jpg", ".jpeg", ".webp", NULL};
+    gboolean ok = FALSE;
+    for (int i = 0; exts[i]; i++) {
+        if (g_ascii_strcasecmp(dot, exts[i]) == 0) { ok = TRUE; break; }
+    }
+    if (!ok) return FALSE;
+    GError *err = NULL;
+    GdkPixbuf *pb = gdk_pixbuf_new_from_file(path, &err);
+    if (!pb) { if (err) g_error_free(err); return FALSE; }
+    g_object_unref(pb);
+    return TRUE;
+}
+
+/* 取自定义纹样（带路径 + mtime 缓存）；不可用时返回 NULL */
+static GdkPixbuf *custom_pixbuf(BgSet *b, const char *path) {
+    if (!b || !path || !path[0]) return NULL;
+    const char *dot = strrchr(path, '.');
+    if (!dot) return NULL;
+    gboolean ext_ok = FALSE;
+    static const char *exts[] = {".svg", ".png", ".jpg", ".jpeg", ".webp", NULL};
+    for (int i = 0; exts[i]; i++)
+        if (g_ascii_strcasecmp(dot, exts[i]) == 0) { ext_ok = TRUE; break; }
+    if (!ext_ok) return NULL;
+    if (!g_file_test(path, G_FILE_TEST_IS_REGULAR)) return NULL;
+    GStatBuf st;
+    if (g_stat(path, &st) != 0) return NULL;
+    if (b->custom_pb && b->custom_path && strcmp(b->custom_path, path) == 0 &&
+        b->custom_mtime == st.st_mtime)
+        return b->custom_pb;
+    GError *err = NULL;
+    GdkPixbuf *pb = gdk_pixbuf_new_from_file(path, &err);
+    if (!pb) {
+        if (err) g_error_free(err);
+        return NULL;
+    }
+    if (b->custom_pb) g_object_unref(b->custom_pb);
+    g_free(b->custom_path);
+    b->custom_path = g_strdup(path);
+    b->custom_mtime = st.st_mtime;
+    b->custom_pb = pb;
+    return pb;
+}
+
+GdkPixbuf *bg_pixbuf_select(BgSet *b, int y, int m, int d,
+                            int group, int pick_idx, const char *custom) {
+    if (!b) return NULL;
+    /* 自定义优先；文件被删/损坏/扩展名非法时静默回退内置纹样 */
+    if (custom && custom[0]) {
+        GdkPixbuf *cp = custom_pixbuf(b, custom);
+        if (cp) return cp;
+    }
+    if (group < 1 || group > GROUP_COUNT)
+        return bg_pixbuf_for(b, y, m, d);
+
+    int idx = pick_idx;
+    if (idx < 0 || idx >= PER_GROUP) {
+        int g = 0, i = 0;
+        bg_day_slot(y, m, d, &g, &i);
+        idx = i;
+    }
+    return pick_fallback(b, group - 1, idx);
 }
 
 void bg_draw_centered(cairo_t *cr, GdkPixbuf *pb, int x, int y, int w, int h,

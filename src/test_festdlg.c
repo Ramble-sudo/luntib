@@ -77,6 +77,74 @@ static void click(GtkWidget *btn) {
     pump(2);
 }
 
+
+/* ---- 提醒预览相关小工具 ---- */
+typedef struct {
+    char title[128];
+    char body[512];
+    int calls;
+} NotifyRec;
+
+static void fake_notify(const char *title, const char *body, void *data) {
+    NotifyRec *r = (NotifyRec *)data;
+    r->calls++;
+    snprintf(r->title, sizeof(r->title), "%s", title ? title : "");
+    snprintf(r->body, sizeof(r->body), "%s", body ? body : "");
+}
+
+static GtkWidget *find_button_by_label(GtkWidget *root, const char *want,
+                                       const char *prefix) {
+    if (!root) return NULL;
+    GtkWidget *hit = NULL;
+    GList *stack = g_list_append(NULL, root);
+    while (stack && !hit) {
+        GtkWidget *w = stack->data;
+        stack = g_list_remove(stack, w);
+        if (GTK_IS_BUTTON(w) && !GTK_IS_CHECK_BUTTON(w)) {
+            const char *lb = gtk_button_get_label(GTK_BUTTON(w));
+            if (lb && ((want && strcmp(lb, want) == 0) ||
+                       (prefix && strncmp(lb, prefix, strlen(prefix)) == 0))) {
+                hit = w;
+                break;
+            }
+        }
+        if (GTK_IS_CONTAINER(w)) {
+            GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+            for (GList *i = ch; i; i = i->next) stack = g_list_append(stack, i->data);
+            g_list_free(ch);
+        }
+    }
+    g_list_free(stack);
+    return hit;
+}
+
+/* 在模态「配置提醒」弹窗里点「预览提醒」再点「取消」：由定时器在嵌套循环内执行 */
+static gboolean builtin_dialog_auto(gpointer data) {
+    NotifyRec *rec = (NotifyRec *)data;
+    static int phase = 0;
+    GtkWidget *dlg = NULL;
+    GList *wins = gtk_window_list_toplevels();
+    for (GList *i = wins; i; i = i->next) {
+        GtkWidget *w = GTK_WIDGET(i->data);
+        const char *t = gtk_window_get_title(GTK_WINDOW(w));
+        if (t && strncmp(t, "配置提醒", strlen("配置提醒")) == 0) { dlg = w; break; }
+    }
+    g_list_free(wins);
+    if (!dlg) return G_SOURCE_CONTINUE;   /* 等弹窗出现 */
+    if (phase == 0) {
+        GtkWidget *pb = find_button_by_label(dlg, "预览提醒", NULL);
+        if (pb) {
+            g_signal_emit_by_name(pb, "clicked");
+            rec->calls += 1000;   /* 标记点过按钮 */
+        }
+        phase = 1;
+        return G_SOURCE_CONTINUE;
+    }
+    phase = 0;
+    gtk_dialog_response(GTK_DIALOG(dlg), GTK_RESPONSE_CANCEL);
+    return G_SOURCE_REMOVE;
+}
+
 static int custom_count(Engine *e) {
     char *js = engine_custom_list(e);
     Json *a = json_parse(js, NULL, 0);
@@ -308,6 +376,150 @@ int main(int argc, char **argv) {
         free(bj);
         err = engine_builtin_set_remind(e, "l-midautumn", NULL);
         if (err) free(err);
+    }
+
+    printf("\n[10] 节日管理窗口可调整大小、默认不偏长\n");
+    {
+        CHECK(gtk_window_get_resizable(GTK_WINDOW(win)), "窗口允许拖动缩放");
+        gint dw = 0, dh = 0;
+        gtk_window_get_size(GTK_WINDOW(win), &dw, &dh);
+        printf("     当前尺寸: %dx%d\n", dw, dh);
+        CHECK(dw >= 400 && dw <= 900, "宽度在合理范围（不再被内容顶宽）");
+        CHECK(dh <= 700, "默认高度不再偏长（≤700）");
+
+        /* 缩到较小的 520x360：仍能获得接近请求的尺寸 */
+        gtk_window_resize(GTK_WINDOW(win), 520, 360);
+        pump(4);
+        gint sw = 0, sh = 0;
+        gtk_window_get_size(GTK_WINDOW(win), &sw, &sh);
+        printf("     请求 520x360 → 实际 %dx%d\n", sw, sh);
+        CHECK(sw <= 640 && sh <= 440, "能缩小到约 520x360 的紧凑尺寸");
+
+        /* 再放大回去，确认可增可减 */
+        gtk_window_resize(GTK_WINDOW(win), 800, 600);
+        pump(4);
+        gint bw = 0, bh = 0;
+        gtk_window_get_size(GTK_WINDOW(win), &bw, &bh);
+        printf("     请求 800x600 → 实际 %dx%d\n", bw, bh);
+        CHECK(bw >= 700 && bh >= 500, "又能拖动放大");
+
+        /* 内置节日页的提示文字已换行，不再把窗口撑宽 */
+        GtkWidget *hint = NULL;
+        {
+            GList *st = g_list_append(NULL, win);
+            while (st && !hint) {
+                GtkWidget *x = st->data;
+                st = g_list_remove(st, x);
+                if (GTK_IS_LABEL(x) && gtk_label_get_line_wrap(GTK_LABEL(x))) {
+                    const char *tx = gtk_label_get_text(GTK_LABEL(x));
+                    if (tx && strstr(tx, "配置提醒…")) { hint = x; break; }
+                }
+                if (GTK_IS_CONTAINER(x)) {
+                    GList *ch = gtk_container_get_children(GTK_CONTAINER(x));
+                    for (GList *i = ch; i; i = i->next) st = g_list_append(st, i->data);
+                    g_list_free(ch);
+                }
+            }
+            g_list_free(st);
+        }
+        CHECK(hint != NULL && gtk_label_get_line_wrap(GTK_LABEL(hint)),
+              "内置节日页说明文字已自动换行");
+    }
+
+    printf("\n[11] 自定义表单的「预览提醒」按钮\n");
+    {
+        NotifyRec rec;
+        memset(&rec, 0, sizeof(rec));
+        mainwin_set_notify_cb(mw, fake_notify, &rec);
+
+        GtkWidget *pb = find_button_by_label(win, "预览提醒", NULL);
+        CHECK(pb != NULL, "表单里找到「预览提醒」按钮");
+        if (pb) {
+            GtkWidget *nm = find_entry(win);
+            if (nm) gtk_entry_set_text(GTK_ENTRY(nm), "预览节日");
+            /* 提醒语句留空 → 正文应为「今天是 预览节日」 */
+            click(pb);
+            pump(2);
+            printf("     通知标题: %s / 正文: %s\n", rec.title, rec.body);
+            CHECK(rec.calls == 1, "点击后发出 1 条预览通知");
+            CHECK(strcmp(rec.title, "藏汉双历 · 节日提醒") == 0, "通知标题正确");
+            CHECK(strcmp(rec.body, "今天是 预览节日") == 0, "留空语句时正文为『今天是 名称』");
+
+            /* 填了提醒语句 → 正文用自定义语句 */
+            GList *entries = NULL;
+            GList *st2 = g_list_append(NULL, win);
+            while (st2) {
+                GtkWidget *x = st2->data;
+                st2 = g_list_remove(st2, x);
+                if (GTK_IS_ENTRY(x)) entries = g_list_append(entries, x);
+                if (GTK_IS_CONTAINER(x)) {
+                    GList *ch = gtk_container_get_children(GTK_CONTAINER(x));
+                    for (GList *i = ch; i; i = i->next) st2 = g_list_append(st2, i->data);
+                    g_list_free(ch);
+                }
+            }
+            g_list_free(st2);
+            GtkWidget *msg = NULL;
+            for (GList *i = entries; i; i = i->next) {
+                GtkWidget *e2 = GTK_WIDGET(i->data);
+                const char *tip = gtk_widget_get_tooltip_text(e2);
+                if (tip && strstr(tip, "留空则用")) { msg = e2; break; }
+            }
+            g_list_free(entries);
+            if (msg) {
+                gtk_entry_set_text(GTK_ENTRY(msg), "记得看月亮");
+                click(pb);
+                pump(2);
+                printf("     通知正文: %s\n", rec.body);
+                CHECK(rec.calls == 2 && strcmp(rec.body, "记得看月亮") == 0,
+                      "填了提醒语句时正文用自定义语句");
+            } else {
+                printf("     （未找到提醒语句输入框，跳过自定义语句校验）\n");
+            }
+            CHECK(custom_count(e) == 0, "预览不会保存节日");
+        }
+    }
+
+    printf("\n[12] 内置节日「配置提醒」弹窗的预览按钮\n");
+    {
+        NotifyRec rec;
+        memset(&rec, 0, sizeof(rec));
+        mainwin_set_notify_cb(mw, fake_notify, &rec);
+        GtkWidget *nb2 = NULL;
+        {
+            GList *st = g_list_append(NULL, win);
+            while (st && !nb2) {
+                GtkWidget *x = st->data;
+                st = g_list_remove(st, x);
+                if (GTK_IS_NOTEBOOK(x)) { nb2 = x; break; }
+                if (GTK_IS_CONTAINER(x)) {
+                    GList *ch = gtk_container_get_children(GTK_CONTAINER(x));
+                    for (GList *i = ch; i; i = i->next) st = g_list_append(st, i->data);
+                    g_list_free(ch);
+                }
+            }
+            g_list_free(st);
+        }
+        GtkWidget *rb = NULL;
+        if (nb2) {
+            gtk_notebook_set_current_page(GTK_NOTEBOOK(nb2), 1);
+            pump(3);
+            rb = find_button_by_label(win, NULL, "配置提醒");
+        }
+        CHECK(rb != NULL, "找到「配置提醒…」按钮");
+        if (rb) {
+            guint tid = g_timeout_add(120, builtin_dialog_auto, &rec);
+            g_signal_emit_by_name(rb, "clicked");
+            pump(6);
+            if (tid) g_source_remove(tid);
+            printf("     回调次数 %d，标题: %s / 正文: %s\n",
+                   rec.calls, rec.title, rec.body);
+            CHECK(rec.calls >= 1001, "弹窗里点「预览提醒」触发了通知");
+            CHECK(strcmp(rec.title, "藏汉双历 · 节日提醒") == 0, "内置提醒预览标题正确");
+            CHECK(strlen(rec.body) > 0, "内置提醒预览正文非空");
+            GtkWidget *dlg_left = find_window("配置提醒 — 中秋");
+            CHECK(dlg_left == NULL, "点取消后弹窗已关闭");
+        }
     }
 
     mainwin_destroy(mw);

@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.2.0
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -60,6 +60,10 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Fri Dec 18 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.2.1-1
+- 7 项 UI/UX 改进：节日窗口可缩放、浮窗防闪烁/边缘吸附、提醒与提示语预览、
+  多行提示语逐行左对齐、背景纹样分组与自定义。
+
 * Thu Dec 17 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.2.0-1
 - 网页版更名 luntib-web，新增各 Linux 发行版原生包。
 - 浮窗置顶守护、可调整大小、提示语文本导入、内置节日提醒与预览。

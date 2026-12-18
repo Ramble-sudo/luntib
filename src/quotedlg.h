@@ -16,6 +16,12 @@ typedef struct QuoteDlg QuoteDlg;
  * changed_cb 在每次保存后触发（可为 NULL），供浮窗刷新提示语。 */
 QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data);
 
+/* 点击「预览」时调用：把文字与当前样式送到浮窗展示。
+ * cb 可为 NULL（此时点预览只更新状态文字）。 */
+void quotedlg_set_preview_cb(QuoteDlg *d,
+                             void (*cb)(const char *text, const QuotesStyle *style, void *data),
+                             void *data);
+
 /* 显示并置前 */
 void quotedlg_present(QuoteDlg *d);
 

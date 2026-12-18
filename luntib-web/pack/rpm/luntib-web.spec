@@ -1,5 +1,5 @@
 Name:           luntib-web
-Version:        1.2.0
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Browser-based offline lunar & Tibetan calendar
 BuildArch:      noarch
@@ -40,5 +40,8 @@ install -Dm644 pack/luntib-web.svg %{buildroot}/usr/share/icons/hicolor/scalable
 /usr/share/luntib-web/
 
 %changelog
+* Fri Dec 18 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.2.1-1
+- 跟随桌面版同步版本号，无网页功能改动。
+
 * Thu Dec 17 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.2.0-1
 - 网页版更名 luntib-web，与桌面版 luntib 同时发布。

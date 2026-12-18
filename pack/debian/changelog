@@ -1,3 +1,10 @@
+luntib (1.2.1-1) unstable; urgency=medium
+
+  * 7 项 UI/UX 改进：节日窗口可缩放、浮窗防闪烁/边缘吸附、提醒与提示语预览、
+    多行提示语逐行左对齐、背景纹样分组与自定义。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Fri, 18 Dec 2026 12:00:00 +0800
+
 luntib (1.2.0-1) unstable; urgency=medium
 
   * 网页版更名 luntib-web，新增各 Linux 发行版原生包。

@@ -60,6 +60,7 @@ struct FestDlg {
     GtkWidget *cancel_btn;
     GtkWidget *count_label;    /* "共 N 条" */
     GtkWidget *f_preview;      /* 规则预览（下次日期 / 下次提醒） */
+    GtkWidget *f_preview_status; /* 提醒预览按钮的反馈文字 */
     gboolean form_loading;     /* 表单批量填充中，暂不刷新预览 */
 
     char editing_id[64];       /* 正在编辑的 id，空串表示新增 */
@@ -108,6 +109,7 @@ static void form_reset(FestDlg *d) {
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->f_repeat_min), 30);
     gtk_label_set_text(GTK_LABEL(d->form_title), "新增节日");
     gtk_widget_set_sensitive(d->cancel_btn, FALSE);
+    if (d->f_preview_status) gtk_label_set_text(GTK_LABEL(d->f_preview_status), "");
     d->form_loading = FALSE;
     form_update_preview(d);
 }
@@ -316,6 +318,29 @@ static void form_update_preview(FestDlg *d) {
 static void on_form_changed(GtkWidget *w, gpointer data) {
     (void)w;
     form_update_preview((FestDlg *)data);
+}
+
+/* 按当前表单内容构造一条提醒正文：有自定义语句用语句，否则「今天是 名称」 */
+static char *notify_body_for(const char *name, const char *msg) {
+    if (msg && msg[0]) return g_strdup(msg);
+    if (name && name[0]) return g_strdup_printf("今天是 %s", name);
+    return g_strdup("今天是 XX");
+}
+
+/* 点「预览提醒」：把这条提醒按真实提醒的形式发一条桌面通知，不写配置 */
+static void on_form_preview_notify(GtkButton *b, gpointer data) {
+    (void)b;
+    FestDlg *d = (FestDlg *)data;
+    if (!d) return;
+    const char *name = gtk_entry_get_text(GTK_ENTRY(d->f_name));
+    const char *msg = gtk_entry_get_text(GTK_ENTRY(d->f_remind_msg));
+    char *body = notify_body_for(name, msg);
+    gboolean ok = mainwin_preview_notification(d->host, "藏汉双历 · 节日提醒", body);
+    g_free(body);
+    if (d->f_preview_status)
+        gtk_label_set_text(GTK_LABEL(d->f_preview_status),
+            ok ? "已在桌面通知中预览（不会保存）"
+               : "预览不可用：当前没有可用的桌面通知");
 }
 
 /* ---------- 列表渲染 ---------- */
@@ -538,6 +563,10 @@ typedef struct {
     GtkWidget *repeat;
     GtkWidget *rmin;
     GtkWidget *preview;
+    GtkWidget *preview_btn;
+    GtkWidget *preview_status;
+    MainWin *host;
+    char name[128];
     char base_cal[16];
     int base_month, base_day;
     int base_leap;          /* -1=未指定, 0=false, 1=true */
@@ -615,6 +644,21 @@ static void on_builtin_field_changed(GtkWidget *w, gpointer data) {
     builtin_preview_update(ui, e);
 }
 
+/* 内置节日提醒弹窗里点「预览提醒」：按当前控件值发一条桌面通知 */
+static void on_builtin_preview_notify(GtkButton *b, gpointer data) {
+    (void)b;
+    BuiltinRemindUI *ui = (BuiltinRemindUI *)data;
+    if (!ui) return;
+    const char *msg = gtk_entry_get_text(GTK_ENTRY(ui->rmsg));
+    char *body = notify_body_for(ui->name, msg);
+    gboolean ok = mainwin_preview_notification(ui->host, "藏汉双历 · 节日提醒", body);
+    g_free(body);
+    if (ui->preview_status)
+        gtk_label_set_text(GTK_LABEL(ui->preview_status),
+            ok ? "已在桌面通知中预览（不会保存）"
+               : "预览不可用：当前没有可用的桌面通知");
+}
+
 /* 打开内置节日的「配置提醒」弹窗。
  * 可改提前天数 / 时刻 / 语句 / 重复；「保存」写入覆盖，「恢复默认」清掉覆盖。 */
 static void on_builtin_remind(GtkButton *b, gpointer data) {
@@ -641,6 +685,8 @@ static void on_builtin_remind(GtkButton *b, gpointer data) {
 
     BuiltinRemindUI ui;
     memset(&ui, 0, sizeof(ui));
+    ui.host = d->host;
+    snprintf(ui.name, sizeof(ui.name), "%s", name);
     snprintf(ui.base_cal, sizeof(ui.base_cal), "%s", json_get_str(r, "calendar"));
     ui.base_month = json_get_int(r, "month");
     ui.base_day = json_get_int(r, "day");
@@ -741,6 +787,22 @@ static void on_builtin_remind(GtkButton *b, gpointer data) {
     gtk_label_set_line_wrap(GTK_LABEL(ui.preview), TRUE);
     g_object_set_data(G_OBJECT(ui.preview), "engine", e);
     gtk_box_pack_start(GTK_BOX(box), ui.preview, FALSE, FALSE, 4);
+
+    /* 预览提醒：发一条与真实提醒一致的桌面通知（不保存配置） */
+    GtkWidget *prow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    ui.preview_btn = gtk_button_new_with_label("预览提醒");
+    gtk_widget_set_name(ui.preview_btn, "mini");
+    gtk_widget_set_tooltip_text(ui.preview_btn,
+        "按当前设置发一条桌面通知，看看实际提醒是什么样（不会保存）");
+    g_signal_connect(ui.preview_btn, "clicked",
+                     G_CALLBACK(on_builtin_preview_notify), &ui);
+    gtk_box_pack_start(GTK_BOX(prow), ui.preview_btn, FALSE, FALSE, 0);
+    ui.preview_status = gtk_label_new("");
+    gtk_widget_set_name(ui.preview_status, "festdesc");
+    gtk_label_set_xalign(GTK_LABEL(ui.preview_status), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(ui.preview_status), TRUE);
+    gtk_box_pack_start(GTK_BOX(prow), ui.preview_status, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), prow, FALSE, FALSE, 0);
 
     for (int i = 0; i < REMIND_N; i++)
         g_signal_connect(ui.remind[i], "toggled", G_CALLBACK(on_builtin_field_changed), &ui);
@@ -1047,20 +1109,6 @@ void festdlg_refresh_theme(FestDlg *d, const char *id) {
     apply_css(d, t);
 }
 
-static GtkWidget *labeled_combo(GtkWidget *box, const char *label,
-                                const char **items, int n) {
-    GtkWidget *l = gtk_label_new(label);
-    gtk_label_set_xalign(GTK_LABEL(l), 0.0);
-    gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
-
-    GtkWidget *c = gtk_combo_box_text_new();
-    for (int i = 0; i < n; i++)
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(c), items[i]);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(c), 0);
-    gtk_box_pack_start(GTK_BOX(box), c, FALSE, FALSE, 0);
-    return c;
-}
-
 /* 窗口关闭：只隐藏，下次复用 */
 static gboolean on_win_delete(GtkWidget *w, GdkEvent *e, gpointer data) {
     (void)e; (void)data;
@@ -1077,7 +1125,18 @@ FestDlg *festdlg_create(MainWin *host) {
     /* 样式表挂到窗口所在的 screen 上，窗口存在后才能拿到 */
     apply_css(d, theme_by_id(theme_saved_id()));
     gtk_window_set_title(GTK_WINDOW(win), "节日管理");
-    gtk_window_set_default_size(GTK_WINDOW(win), 760, 540);
+    /* 默认别太高（原 760x540 会被表单最小高度顶成 740+ 的长条）；
+     * 显式允许拖动缩放，并给出较小的最小尺寸，方便小屏使用。 */
+    gtk_window_set_default_size(GTK_WINDOW(win), 720, 520);
+    gtk_window_set_resizable(GTK_WINDOW(win), TRUE);
+    {
+        GdkGeometry geo;
+        memset(&geo, 0, sizeof(geo));
+        geo.min_width = 480;
+        geo.min_height = 340;
+        gtk_window_set_geometry_hints(GTK_WINDOW(win), NULL, &geo,
+                                      GDK_HINT_MIN_SIZE);
+    }
     gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER_ON_PARENT);
     g_signal_connect(win, "delete-event", G_CALLBACK(on_win_delete), d);
 
@@ -1112,10 +1171,18 @@ FestDlg *festdlg_create(MainWin *host) {
     gtk_box_pack_start(GTK_BOX(lcol), lsw, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(p1), lcol, TRUE, TRUE, 0);
 
-    /* 右：编辑表单 */
+    /* 右：编辑表单（放进滚动窗，窗口缩小时表单可上下滚动，
+     * 不再把整扇窗的最小高度顶到 740+） */
     GtkWidget *fp = gtk_box_new(GTK_ORIENTATION_VERTICAL, 7);
     gtk_widget_set_name(fp, "formpanel");
-    gtk_box_pack_start(GTK_BOX(p1), fp, FALSE, FALSE, 0);
+    GtkWidget *fsw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fsw),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(fsw), FALSE);
+    gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(fsw), 300);
+    gtk_container_add(GTK_CONTAINER(fsw), fp);
+    gtk_widget_set_vexpand(fsw, TRUE);
+    gtk_box_pack_start(GTK_BOX(p1), fsw, FALSE, TRUE, 0);
 
     d->form_title = gtk_label_new("新增节日");
     gtk_widget_set_name(d->form_title, "formtitle");
@@ -1130,30 +1197,52 @@ FestDlg *festdlg_create(MainWin *host) {
     gtk_entry_set_width_chars(GTK_ENTRY(d->f_name), 18);
     gtk_box_pack_start(GTK_BOX(fp), d->f_name, FALSE, FALSE, 0);
 
+    /* 历法 / 月份 / 日期 三列并排：显著压缩表单高度，
+     * 默认窗口 520 高即可基本显示全表单（窗口再小可滚动）。 */
+    GtkWidget *dategrid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(dategrid), 8);
+    gtk_grid_set_row_spacing(GTK_GRID(dategrid), 3);
+
+    GtkWidget *cl = gtk_label_new("历法");
+    gtk_label_set_xalign(GTK_LABEL(cl), 0.0);
+    gtk_grid_attach(GTK_GRID(dategrid), cl, 0, 0, 1, 1);
     static const char *cals[] = {"农历", "藏历"};
-    d->f_cal = labeled_combo(fp, "历法", cals, 2);
+    d->f_cal = gtk_combo_box_text_new();
+    for (int i = 0; i < 2; i++)
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->f_cal), cals[i]);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->f_cal), 0);
+    gtk_widget_set_hexpand(d->f_cal, FALSE);
     g_signal_connect(d->f_cal, "changed", G_CALLBACK(on_cal_changed), d);
+    gtk_grid_attach(GTK_GRID(dategrid), d->f_cal, 0, 1, 1, 1);
 
     /* 月份：第 0 项是"每月重复"，其后的 12 项文案随历法变化 */
     GtkWidget *ml = gtk_label_new("月份");
     gtk_label_set_xalign(GTK_LABEL(ml), 0.0);
-    gtk_box_pack_start(GTK_BOX(fp), ml, FALSE, FALSE, 0);
+    gtk_grid_attach(GTK_GRID(dategrid), ml, 1, 0, 1, 1);
     d->f_month = gtk_combo_box_text_new();
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->f_month), "每月重复");
     for (int i = 0; i < 12; i++)
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->f_month),
                                        LUNAR_MONTHS[i]);
     gtk_combo_box_set_active(GTK_COMBO_BOX(d->f_month), 0);
-    gtk_box_pack_start(GTK_BOX(fp), d->f_month, FALSE, FALSE, 0);
+    gtk_widget_set_hexpand(d->f_month, TRUE);
+    gtk_grid_attach(GTK_GRID(dategrid), d->f_month, 1, 1, 1, 1);
 
     /* 日期 1-30 */
+    GtkWidget *dl = gtk_label_new("日期");
+    gtk_label_set_xalign(GTK_LABEL(dl), 0.0);
+    gtk_grid_attach(GTK_GRID(dategrid), dl, 2, 0, 1, 1);
     static char daybuf[30][8];
-    static const char *dayitems[30];
+    d->f_day = gtk_combo_box_text_new();
     for (int i = 0; i < 30; i++) {
         snprintf(daybuf[i], sizeof(daybuf[i]), "%d", i + 1);
-        dayitems[i] = daybuf[i];
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->f_day), daybuf[i]);
     }
-    d->f_day = labeled_combo(fp, "日期", dayitems, 30);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->f_day), 0);
+    gtk_widget_set_hexpand(d->f_day, FALSE);
+    gtk_grid_attach(GTK_GRID(dategrid), d->f_day, 2, 1, 1, 1);
+
+    gtk_box_pack_start(GTK_BOX(fp), dategrid, FALSE, FALSE, 0);
 
     d->f_leap = gtk_check_button_new_with_label("仅闰月");
     gtk_box_pack_start(GTK_BOX(fp), d->f_leap, FALSE, FALSE, 2);
@@ -1214,6 +1303,21 @@ FestDlg *festdlg_create(MainWin *host) {
     gtk_label_set_max_width_chars(GTK_LABEL(d->f_preview), 28);
     gtk_box_pack_start(GTK_BOX(fp), d->f_preview, FALSE, FALSE, 4);
 
+    /* 预览提醒按钮：发一条和真实提醒相同的桌面通知，不保存配置 */
+    GtkWidget *fprow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *fpb = gtk_button_new_with_label("预览提醒");
+    gtk_widget_set_name(fpb, "mini");
+    gtk_widget_set_tooltip_text(fpb,
+        "按当前设置发一条桌面通知，看看实际提醒是什么样（不会保存）");
+    g_signal_connect(fpb, "clicked", G_CALLBACK(on_form_preview_notify), d);
+    gtk_box_pack_start(GTK_BOX(fprow), fpb, FALSE, FALSE, 0);
+    d->f_preview_status = gtk_label_new("");
+    gtk_widget_set_name(d->f_preview_status, "festdesc");
+    gtk_label_set_xalign(GTK_LABEL(d->f_preview_status), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(d->f_preview_status), TRUE);
+    gtk_box_pack_start(GTK_BOX(fprow), d->f_preview_status, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(fp), fprow, FALSE, FALSE, 0);
+
     GtkWidget *bb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     d->save_btn = gtk_button_new_with_label("保存");
     g_signal_connect(d->save_btn, "clicked", G_CALLBACK(on_save), d);
@@ -1245,6 +1349,9 @@ FestDlg *festdlg_create(MainWin *host) {
         "点「配置提醒…」可单独设置提前天数、时刻、语句与重复。");
     gtk_widget_set_name(hint2, "festdesc");
     gtk_label_set_xalign(GTK_LABEL(hint2), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(hint2), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(hint2), 46);
+    gtk_widget_set_margin_end(hint2, 12);
     gtk_widget_set_margin_start(hint2, 12);
     gtk_widget_set_margin_top(hint2, 10);
     gtk_box_pack_start(GTK_BOX(p2), hint2, FALSE, FALSE, 0);

@@ -4,11 +4,19 @@
 #include "engine.h"
 #include "widget.h"
 #include "quotes.h"
+#include "quotedlg.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static gchar *g_preview_captured = NULL;
+static void test_preview_cb(const char *text, const QuotesStyle *style, void *data) {
+    (void)style; (void)data;
+    g_free(g_preview_captured);
+    g_preview_captured = g_strdup(text ? text : "");
+}
 
 static int g_fail = 0;
 #define CHECK(cond, msg) do { \
@@ -221,6 +229,230 @@ int main(int argc, char **argv) {
         gtk_window_get_size(GTK_WINDOW(w), &ww1, &hh1);
         printf("     极限缩小后: %dx%d\n", ww1, hh1);
         CHECK(ww1 >= 140, "宽度被下限 140 夹住");
+    }
+
+    printf("\n[6b] 拖动靠近屏幕边缘自动吸附\n");
+    {
+        write_pos(500, 300);
+        widget_place(w);
+        pump();
+        GdkDisplay *d2 = gdk_display_get_default();
+        GdkMonitor *m2 = gdk_display_get_monitor_at_point(d2, 500, 300);
+        if (!m2) m2 = gdk_display_get_primary_monitor(d2);
+        GdkRectangle wa = {0, 0, 1920, 1080};
+        if (m2) {
+            gdk_monitor_get_workarea(m2, &wa);
+            if (wa.width <= 0 || wa.height <= 0) gdk_monitor_get_geometry(m2, &wa);
+        }
+        gint ww = 0, hh = 0, x0 = 0, y0 = 0;
+        gtk_window_get_size(GTK_WINDOW(w), &ww, &hh);
+        gtk_window_get_position(GTK_WINDOW(w), &x0, &y0);
+        printf("     工作区 (%d,%d %dx%d)，窗口 %dx%d @ (%d,%d)\n",
+               wa.x, wa.y, wa.width, wa.height, ww, hh, x0, y0);
+
+        /* 拖到右边缘内侧 10px：松手后应吸到 workarea 右缘 */
+        gint target_x = wa.x + wa.width - ww - 10;
+        GdkEventButton be;
+        memset(&be, 0, sizeof(be));
+        be.type = GDK_BUTTON_PRESS;
+        be.button = 1;
+        be.window = gtk_widget_get_window(w);
+        be.x = ww / 2.0;
+        be.y = hh / 2.0;
+        be.x_root = x0 + ww / 2;
+        be.y_root = y0 + hh / 2;
+        gtk_widget_event(w, (GdkEvent *)&be);
+
+        GdkEventMotion me;
+        memset(&me, 0, sizeof(me));
+        me.type = GDK_MOTION_NOTIFY;
+        me.window = gtk_widget_get_window(w);
+        me.state = GDK_BUTTON1_MASK;
+        me.x = be.x;
+        me.y = be.y;
+        me.x_root = x0 + (target_x - x0) + ww / 2;
+        me.y_root = be.y_root;
+        gtk_widget_event(w, (GdkEvent *)&me);
+
+        GdkEventButton re;
+        memset(&re, 0, sizeof(re));
+        re.type = GDK_BUTTON_RELEASE;
+        re.button = 1;
+        re.window = gtk_widget_get_window(w);
+        gtk_widget_event(w, (GdkEvent *)&re);
+        pump();
+        gint x1 = 0, y1 = 0;
+        gtk_window_get_position(GTK_WINDOW(w), &x1, &y1);
+        printf("     拖到右缘附近后: (%d,%d)，期望 x=%d\n", x1, y1, wa.x + wa.width - ww);
+        CHECK(x1 == wa.x + wa.width - ww, "松手后吸附到屏幕工作区右边缘");
+        /* 位置应已写入 widget.pos */
+        gchar *p = pos_file();
+        gchar *txt = NULL;
+        if (g_file_get_contents(p, &txt, NULL, NULL)) {
+            gint px = 0, py = 0;
+            int n = sscanf(txt, "%d,%d", &px, &py);
+            printf("     落盘: %s", txt);
+            CHECK(n >= 2 && px == x1, "吸附后的位置已落盘");
+            g_free(txt);
+        }
+        g_free(p);
+
+        /* 拖到上边缘内侧 8px：应吸到 workarea 顶边 */
+        x0 = x1; y0 = y1;
+        gint target_y = wa.y + 8;
+        memset(&be, 0, sizeof(be));
+        be.type = GDK_BUTTON_PRESS;
+        be.button = 1;
+        be.window = gtk_widget_get_window(w);
+        be.x = ww / 2.0;
+        be.y = hh / 2.0;
+        be.x_root = x0 + ww / 2;
+        be.y_root = y0 + hh / 2;
+        gtk_widget_event(w, (GdkEvent *)&be);
+        memset(&me, 0, sizeof(me));
+        me.type = GDK_MOTION_NOTIFY;
+        me.window = gtk_widget_get_window(w);
+        me.state = GDK_BUTTON1_MASK;
+        me.x = be.x;
+        me.y = be.y;
+        me.x_root = be.x_root;
+        me.y_root = y0 + (target_y - y0) + hh / 2;
+        gtk_widget_event(w, (GdkEvent *)&me);
+        memset(&re, 0, sizeof(re));
+        re.type = GDK_BUTTON_RELEASE;
+        re.button = 1;
+        re.window = gtk_widget_get_window(w);
+        gtk_widget_event(w, (GdkEvent *)&re);
+        pump();
+        gint x2 = 0, y2 = 0;
+        gtk_window_get_position(GTK_WINDOW(w), &x2, &y2);
+        printf("     拖到上缘附近后: (%d,%d)，期望 y=%d\n", x2, y2, wa.y);
+        CHECK(y2 == wa.y, "松手后吸附到屏幕工作区上边缘");
+    }
+
+    printf("\n[6c] 提示语浮窗预览与多行对齐\n");
+    {
+        widget_show(w);
+        pump();
+        GtkWidget *lq = NULL;
+        GList *st = g_list_append(NULL, w);
+        while (st && !lq) {
+            GtkWidget *x = st->data;
+            st = g_list_remove(st, x);
+            if (GTK_IS_LABEL(x)) {
+                const char *nm = gtk_widget_get_name(x);
+                if (nm && strcmp(nm, "wquote") == 0) { lq = x; break; }
+            }
+            if (GTK_IS_CONTAINER(x)) {
+                GList *ch = gtk_container_get_children(GTK_CONTAINER(x));
+                for (GList *i = ch; i; i = i->next) st = g_list_append(st, i->data);
+                g_list_free(ch);
+            }
+        }
+        g_list_free(st);
+        CHECK(lq != NULL, "找到浮窗提示语标签 #wquote");
+        if (lq) {
+            CHECK(gtk_label_get_xalign(GTK_LABEL(lq)) == 0.0 &&
+                  gtk_label_get_justify(GTK_LABEL(lq)) == GTK_JUSTIFY_LEFT,
+                  "提示语逐行左对齐（不按引号居中）");
+            CHECK(gtk_label_get_line_wrap(GTK_LABEL(lq)), "长文本自动换行");
+
+            const char *poem = "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡";
+            widget_preview_quote(w, poem);
+            pump();
+            const char *txt = gtk_label_get_text(GTK_LABEL(lq));
+            printf("     多行预览: %.20s…\n", txt ? txt : "");
+            CHECK(txt && strcmp(txt, poem) == 0,
+                  "预览多行诗词原样显示（不加整体弯引号）");
+            CHECK(txt && txt[0] != 0xE2, "首字符不是开引号，各行起点对齐");
+
+            widget_preview_quote(w, "千里之行，始于足下");
+            pump();
+            txt = gtk_label_get_text(GTK_LABEL(lq));
+            printf("     单行预览: %s\n", txt ? txt : "");
+            CHECK(txt && strstr(txt, "千里之行，始于足下") != NULL,
+                  "单行预览显示目标提示语");
+            CHECK(txt && strncmp(txt, "\xE2\x80\x9C", 3) == 0,
+                  "单行保留中文弯引号");
+
+            /* 经由 widget_preview_quote_text 作用于最后一个浮窗 */
+            widget_preview_quote_text("白日依山尽");
+            pump();
+            txt = gtk_label_get_text(GTK_LABEL(lq));
+            CHECK(txt && strstr(txt, "白日依山尽") != NULL,
+                  "widget_preview_quote_text 作用于当前浮窗");
+
+            /* 清除预览：恢复按周期取到的提示语，且不再停留在预览文本 */
+            widget_preview_quote(w, NULL);
+            pump();
+            txt = gtk_label_get_text(GTK_LABEL(lq));
+            printf("     清除预览后: %.24s\n", txt ? txt : "");
+            /* 当季轮换条目可能恰好就是刚才预览的那条，因此只要求
+             * 清除后仍显示一条非空的轮换提示语，且预览态已释放 */
+            CHECK(txt && txt[0] != 0, "清除预览后恢复轮换提示语");
+        }
+    }
+
+    printf("\n[6d] 提示语管理对话框「预览」联动浮窗\n");
+    {
+        gchar *qd = g_build_filename(g_get_user_config_dir(), "luntib", "quotes.json", NULL);
+        Quotes *q = quotes_new(qd);
+        g_free(g_preview_captured);
+        g_preview_captured = NULL;
+        QuoteDlg *dlg = quotedlg_create(q, NULL, NULL);
+        quotedlg_set_preview_cb(dlg, test_preview_cb, NULL);
+        quotedlg_present(dlg);
+        pump();
+
+        /* 找对话框里所有「预览」按钮：条目行的带 "ii" 数据，最后一个是底部按钮 */
+        GList *prevs = NULL;
+        GList *st = g_list_append(NULL, quotedlg_window(dlg));
+        while (st) {
+            GtkWidget *x = st->data;
+            st = g_list_remove(st, x);
+            if (GTK_IS_BUTTON(x) && !GTK_IS_CHECK_BUTTON(x)) {
+                const char *lb = gtk_button_get_label(GTK_BUTTON(x));
+                if (lb && strcmp(lb, "预览") == 0) prevs = g_list_append(prevs, x);
+            }
+            if (GTK_IS_CONTAINER(x)) {
+                GList *ch = gtk_container_get_children(GTK_CONTAINER(x));
+                for (GList *i = ch; i; i = i->next) st = g_list_append(st, i->data);
+                g_list_free(ch);
+            }
+        }
+        g_list_free(st);
+        printf("     「预览」按钮数量: %d\n", g_list_length(prevs));
+        CHECK(g_list_length(prevs) >= 2, "存在条目预览按钮与底部预览按钮");
+
+        GtkWidget *item_btn = NULL, *foot_btn = NULL;
+        for (GList *i = prevs; i; i = i->next) {
+            if (g_object_get_data(G_OBJECT(i->data), "ii") != NULL) item_btn = i->data;
+            else foot_btn = i->data;
+        }
+        CHECK(item_btn != NULL, "找到条目行预览按钮");
+        CHECK(foot_btn != NULL, "找到底部预览按钮");
+
+        if (item_btn) {
+            g_signal_emit_by_name(item_btn, "clicked");
+            pump();
+            CHECK(g_preview_captured != NULL && g_preview_captured[0] != 0,
+                  "条目预览把文本交给宿主回调");
+            if (g_preview_captured) printf("     条目预览文本: %s\n", g_preview_captured);
+        }
+        if (foot_btn) {
+            g_free(g_preview_captured); g_preview_captured = NULL;
+            g_signal_emit_by_name(foot_btn, "clicked");
+            pump();
+            CHECK(g_preview_captured != NULL && g_preview_captured[0] != 0,
+                  "底部预览把当前轮换条目交给宿主回调");
+            if (g_preview_captured) printf("     底部预览文本: %s\n", g_preview_captured);
+        }
+        g_free(g_preview_captured);
+        quotedlg_destroy(dlg);
+        quotes_free(q);
+        g_unlink(qd);
+        g_free(qd);
+        g_list_free(prevs);
     }
 
     printf("\n[7] 提示语系统\n");

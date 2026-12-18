@@ -50,6 +50,9 @@ struct WidgetCtx {
     gboolean keep_above;      /* 始终置顶状态（GTK3 无 getter，自己记） */
     gboolean sticky;          /* 所有工作区显示状态 */
     guint above_timer;        /* 置顶守护定时器（见 above_guard_tick） */
+    gint64 above_raise_us;    /* 上一次守护 raise 的单调时间，防抖用 */
+    char *preview_text;       /* 非 NULL 时用它在浮窗临时预览提示语 */
+    gint drag_new_x, drag_new_y; /* 拖动过程中（含吸附）的目标位置 */
 };
 
 /* 浮窗尺寸约束：下限保证内容可读，上限防止拖出屏幕 */
@@ -57,6 +60,9 @@ struct WidgetCtx {
 #define WIDGET_MIN_H 60
 #define WIDGET_MAX_W 720
 #define WIDGET_MAX_H 480
+
+/* 拖动靠近工作区边缘多少像素内自动吸附 */
+#define WIDGET_SNAP 24
 
 /* ---------- 配置读写（位置 + 尺寸记忆） ----------
  * widget.pos 文件格式兼容旧版：
@@ -173,6 +179,30 @@ static void clamp_to_monitors(gint *x, gint *y, gint w, gint h) {
     }
 }
 
+/* 拖动靠近显示器工作区（去掉面板后的区域）的某条边时吸附过去。
+ * 用工作区而不是物理屏幕边界，挂件才不会吸到任务栏下面去。 */
+static void snap_to_monitor(GtkWidget *win, gint *x, gint *y) {
+    gint w = 0, h = 0;
+    gtk_window_get_size(GTK_WINDOW(win), &w, &h);
+    GdkDisplay *disp = gdk_display_get_default();
+    if (!disp || w <= 1 || h <= 1) return;
+    GdkMonitor *mon = gdk_display_get_monitor_at_point(disp, *x + w / 2, *y + h / 2);
+    if (!mon) return;
+    GdkRectangle wa;
+    gdk_monitor_get_workarea(mon, &wa);
+    if (wa.width <= 0 || wa.height <= 0) gdk_monitor_get_geometry(mon, &wa);
+    if (wa.width <= 0 || wa.height <= 0) return;
+    if (ABS(*x - wa.x) <= WIDGET_SNAP) *x = wa.x;
+    else if (ABS((*x + w) - (wa.x + wa.width)) <= WIDGET_SNAP) *x = wa.x + wa.width - w;
+    if (ABS(*y - wa.y) <= WIDGET_SNAP) *y = wa.y;
+    else if (ABS((*y + h) - (wa.y + wa.height)) <= WIDGET_SNAP) *y = wa.y + wa.height - h;
+    /* 吸附后仍夹在工作区内，避免窗口比工作区还大时越界 */
+    if (*x < wa.x) *x = wa.x;
+    if (*y < wa.y) *y = wa.y;
+    if (*x + w > wa.x + wa.width) *x = wa.x + wa.width - w;
+    if (*y + h > wa.y + wa.height) *y = wa.y + wa.height - h;
+}
+
 /* 应用已记住的尺寸（没有就不动），并重新夹取位置 */
 static void apply_saved_size(GtkWidget *win) {
     gint w = 0, h = 0;
@@ -235,6 +265,9 @@ static gint count_windows_above(GdkWindow *top, GdkWindow *self_gw) {
     GdkScreen *scr = gdk_window_get_screen(self_gw);
     if (!scr) return 0;
     GdkWindow *self_tl = gdk_window_get_toplevel(self_gw);
+    GdkRectangle self_rect;
+    gdk_window_get_frame_extents(self_tl, &self_rect);
+    if (self_rect.width <= 0 || self_rect.height <= 0) return 0;
     GList *stack = gdk_screen_get_window_stack(scr);
     gulong my_pid = (gulong)getpid();
     gint above = 0;
@@ -247,13 +280,21 @@ static gint count_windows_above(GdkWindow *top, GdkWindow *self_gw) {
         GdkWindowTypeHint hint = gdk_window_get_type_hint(w);
         if (hint == GDK_WINDOW_TYPE_HINT_DOCK ||
             hint == GDK_WINDOW_TYPE_HINT_DESKTOP ||
-            hint == GDK_WINDOW_TYPE_HINT_DND)
-            continue;                        /* 面板/桌面/拖拽层不算遮挡 */
+            hint == GDK_WINDOW_TYPE_HINT_DND ||
+            hint == GDK_WINDOW_TYPE_HINT_NOTIFICATION)
+            continue;                        /* 面板/桌面/拖拽层/通知不算遮挡 */
         if (hint == GDK_WINDOW_TYPE_HINT_MENU ||
             hint == GDK_WINDOW_TYPE_HINT_DROPDOWN_MENU ||
             hint == GDK_WINDOW_TYPE_HINT_POPUP_MENU ||
             hint == GDK_WINDOW_TYPE_HINT_TOOLTIP)
             continue;                        /* 菜单/提示这类临时浮层不算遮挡 */
+        /* 只统计真正与挂件矩形相交的窗口。以前只看堆叠顺序，
+         * 屏幕另一角弹一条通知也会被当成遮挡，导致每 500ms 反复
+         * raise 挂件 —— 表现为点击其他窗口时挂件闪烁。 */
+        GdkRectangle r;
+        gdk_window_get_frame_extents(w, &r);
+        if (r.width <= 0 || r.height <= 0) continue;
+        if (!gdk_rectangle_intersect(&self_rect, &r, NULL)) continue;
         gulong pid = window_pid(w);
         if (pid && pid == my_pid) continue;  /* 本程序自己的窗口 */
         above++;
@@ -271,9 +312,26 @@ static gboolean above_guard_tick(gpointer data) {
     if (!gw) return G_SOURCE_CONTINUE;
     GdkWindow *top = gdk_window_get_toplevel(gw);
     if (!top) return G_SOURCE_CONTINUE;
-    if (count_windows_above(top, gw) > 0)
-        gdk_window_raise(gw);
+    if (count_windows_above(top, gw) > 0) {
+        /* 防抖：如果窗口管理器不配合，也不每秒反复抬升刷屏 */
+        gint64 now = g_get_monotonic_time();
+        if (now - ctx->above_raise_us > 1200 * 1000) {
+            ctx->above_raise_us = now;
+            gdk_window_raise(gw);
+        }
+    }
     return G_SOURCE_CONTINUE;
+}
+
+/* 窗口状态变化时兜底：某些 WM 会悄悄清掉 ABOVE 状态，丢了就补回来 */
+static gboolean on_window_state(GtkWidget *w, GdkEventWindowState *e, gpointer data) {
+    (void)w;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx || !ctx->window || !e) return FALSE;
+    if (!(e->changed_mask & GDK_WINDOW_STATE_ABOVE)) return FALSE;
+    if (ctx->keep_above && !(e->new_window_state & GDK_WINDOW_STATE_ABOVE))
+        gtk_window_set_keep_above(GTK_WINDOW(ctx->window), TRUE);
+    return FALSE;
 }
 
 /* 窗口真正 map 时再补发一次置顶/粘滞请求。
@@ -314,6 +372,32 @@ void widget_show(GtkWidget *win) {
     }
     /* show_all 会把 refresh 隐藏掉的分隔线/提示语重新显示出来，刷一次纠正 */
     widget_refresh(win);
+}
+
+/* 记录所有存活浮窗（通常只有一个，测试/多实例场景可能多个），
+ * 预览接口作用于最后一个创建且尚未销毁的那个。 */
+static GSList *g_live_widgets = NULL;
+static GtkWidget *last_live_widget(void) {
+    return g_live_widgets ? (GtkWidget *)g_slist_last(g_live_widgets)->data : NULL;
+}
+static void apply_quote_style(struct WidgetCtx *ctx);
+static void show_quote_text(struct WidgetCtx *ctx, const char *q);
+
+/* 在浮窗里临时预览一条提示语（提示语管理对话框点「预览」时调用）。
+ * 样式仍取当前 quotes 的字体/字号/斜体；下一次时段切换或再次编辑后恢复。 */
+void widget_preview_quote(GtkWidget *win, const char *text) {
+    if (!win) return;
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    if (!ctx) return;
+    if (ctx->quotes) quotes_reload_if_changed(ctx->quotes);
+    g_free(ctx->preview_text);
+    ctx->preview_text = (text && text[0]) ? g_strdup(text) : NULL;
+    if (!gtk_widget_get_visible(win)) {
+        widget_show(win);            /* 隐藏时先显示出来；刷新会沿用 preview_text */
+        return;
+    }
+    apply_quote_style(ctx);
+    show_quote_text(ctx, ctx->preview_text ? ctx->preview_text : "");
 }
 
 /* ---------- JSON 取值（够用即可，非完整解析） ---------- */
@@ -498,6 +582,8 @@ static gboolean quote_tick(gpointer data) {
     if (!ctx->quotes) return G_SOURCE_REMOVE;
     gboolean reloaded = quotes_reload_if_changed(ctx->quotes);
     if (reloaded || quote_slot(ctx->quotes) != ctx->quote_slot) {
+        g_free(ctx->preview_text);       /* 时段切换，预览结束 */
+        ctx->preview_text = NULL;
         widget_refresh(win);
     } else {
         schedule_quote_timer(ctx);
@@ -506,6 +592,29 @@ static gboolean quote_tick(gpointer data) {
 }
 
 /* ---------- 刷新 ---------- */
+
+/* 单行提示语保留中文弯引号；多行（诗词等）不加整体引号，
+ * 否则首行被开引号顶进去一格、末行被闭引号挤到右边，各行对不齐。 */
+static gchar *format_quote_text(const char *q) {
+    if (!q) return g_strdup("");
+    if (strchr(q, '\n')) return g_strdup(q);
+    return g_strdup_printf("“%s”", q);
+}
+
+/* 把一条提示语写到挂件标签上；空串则隐藏整块提示语区域 */
+static void show_quote_text(struct WidgetCtx *ctx, const char *q) {
+    if (!ctx || !ctx->lab_quote) return;
+    if (q && q[0]) {
+        gchar *line = format_quote_text(q);
+        gtk_label_set_text(GTK_LABEL(ctx->lab_quote), line);
+        g_free(line);
+        gtk_widget_show(ctx->quote_sep);
+        gtk_widget_show(ctx->lab_quote);
+    } else {
+        gtk_widget_hide(ctx->quote_sep);
+        gtk_widget_hide(ctx->lab_quote);
+    }
+}
 
 void widget_refresh(GtkWidget *win) {
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
@@ -569,18 +678,14 @@ void widget_refresh(GtkWidget *win) {
     if (ctx->quotes) quotes_reload_if_changed(ctx->quotes);
     if (ctx->quotes && ctx->lab_quote) {
         apply_quote_style(ctx);
-        char *q = quotes_pick(ctx->quotes);
-        if (q && q[0]) {
-            gchar *line = g_strdup_printf("“%s”", q);
-            gtk_label_set_text(GTK_LABEL(ctx->lab_quote), line);
-            g_free(line);
-            gtk_widget_show(ctx->quote_sep);
-            gtk_widget_show(ctx->lab_quote);
+        if (ctx->preview_text) {
+            /* 预览态：固定显示对话框点「预览」送来的那条 */
+            show_quote_text(ctx, ctx->preview_text);
         } else {
-            gtk_widget_hide(ctx->quote_sep);
-            gtk_widget_hide(ctx->lab_quote);
+            char *q = quotes_pick(ctx->quotes);
+            show_quote_text(ctx, q ? q : "");
+            free(q);
         }
-        free(q);
         ctx->quote_slot = quote_slot(ctx->quotes);
         schedule_quote_timer(ctx);
     }
@@ -718,28 +823,39 @@ static void on_menu_quote_next(GtkMenuItem *i, gpointer data) {
     (void)i;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     if (!ctx->quotes || !ctx->lab_quote) return;
+    g_free(ctx->preview_text);
+    ctx->preview_text = NULL;
     quotes_rotate(ctx->quotes);
     char *q = quotes_pick(ctx->quotes);
-    if (q && q[0]) {
-        gchar *line = g_strdup_printf("“%s”", q);
-        gtk_label_set_text(GTK_LABEL(ctx->lab_quote), line);
-        g_free(line);
-    }
+    show_quote_text(ctx, q ? q : "");
     free(q);
 }
 
 /* 打开「提示语管理」图形界面 */
 static void on_quote_dlg_changed(void *data) {
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
-    if (ctx && ctx->window) widget_refresh(ctx->window);
+    if (!ctx || !ctx->window) return;
+    /* 编辑/保存后恢复正常轮换，清掉上一次的临时预览 */
+    g_free(ctx->preview_text);
+    ctx->preview_text = NULL;
+    widget_refresh(ctx->window);
+}
+
+/* 提示语管理对话框点「预览」：把选中/当前条目送到浮窗展示 */
+static void on_quote_preview(const char *text, const QuotesStyle *style, void *data) {
+    (void)style;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (ctx && ctx->window) widget_preview_quote(ctx->window, text);
 }
 
 static void on_menu_quote_manage(GtkMenuItem *i, gpointer data) {
     (void)i;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     if (!ctx || !ctx->quotes) return;
-    if (!ctx->quote_dlg)
+    if (!ctx->quote_dlg) {
         ctx->quote_dlg = quotedlg_create(ctx->quotes, on_quote_dlg_changed, ctx);
+        quotedlg_set_preview_cb((QuoteDlg *)ctx->quote_dlg, on_quote_preview, ctx);
+    }
     /* 每次打开前重新载入，避免外部改过文件后界面还是旧的 */
     quotedlg_reload(ctx->quote_dlg);
     quotedlg_present(ctx->quote_dlg);
@@ -904,6 +1020,8 @@ static gboolean on_button_press(GtkWidget *w, GdkEventButton *e, gpointer data) 
         ctx->press_root_x = (gint)e->x_root;
         ctx->press_root_y = (gint)e->y_root;
         gtk_window_get_position(GTK_WINDOW(w), &ctx->press_win_x, &ctx->press_win_y);
+        ctx->drag_new_x = ctx->press_win_x;
+        ctx->drag_new_y = ctx->press_win_y;
         return TRUE;
     }
     if (e->button == 3) {
@@ -969,8 +1087,13 @@ static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer data) {
     gint dx = (gint)e->x_root - ctx->press_root_x;
     gint dy = (gint)e->y_root - ctx->press_root_y;
     if (!ctx->moved && (abs(dx) > 3 || abs(dy) > 3)) ctx->moved = TRUE;
-    if (ctx->moved)
-        gtk_window_move(GTK_WINDOW(w), ctx->press_win_x + dx, ctx->press_win_y + dy);
+    if (ctx->moved) {
+        gint nx = ctx->press_win_x + dx, ny = ctx->press_win_y + dy;
+        snap_to_monitor(w, &nx, &ny);
+        ctx->drag_new_x = nx;
+        ctx->drag_new_y = ny;
+        gtk_window_move(GTK_WINDOW(w), nx, ny);
+    }
     return TRUE;
 }
 
@@ -988,9 +1111,12 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer data) {
         return TRUE;
     }
     if (ctx->dragging && ctx->moved) {
-        gint x, y, ww = 0, hh = 0;
-        gtk_window_get_position(GTK_WINDOW(w), &x, &y);
+        gint x = ctx->drag_new_x, y = ctx->drag_new_y, ww = 0, hh = 0;
         gtk_window_get_size(GTK_WINDOW(w), &ww, &hh);
+        /* 松手时再确认一次吸附：位置以上一次 motion 的吸附结果为准，
+         * 最后一次移动和松手之间可能还差一点距离 */
+        snap_to_monitor(w, &x, &y);
+        gtk_window_move(GTK_WINDOW(w), x, y);
         save_state(x, y, ww, hh);
     }
     ctx->dragging = FALSE;
@@ -1001,7 +1127,7 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer data) {
 
 /* 窗口销毁时释放提示语上下文（ctx 本身由 g_object_set_data_full 的 g_free 释放） */
 static void on_widget_destroy(GtkWidget *w, gpointer data) {
-    (void)w;
+
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     if (!ctx) return;
     if (ctx->above_timer) { g_source_remove(ctx->above_timer); ctx->above_timer = 0; }
@@ -1020,7 +1146,10 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
     }
     g_free(ctx->quote_css_text);
     ctx->quote_css_text = NULL;
+    g_free(ctx->preview_text);
+    ctx->preview_text = NULL;
     if (ctx->quotes) { quotes_free(ctx->quotes); ctx->quotes = NULL; }
+    g_live_widgets = g_slist_remove(g_live_widgets, w);
 }
 
 GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer userdata) {
@@ -1110,6 +1239,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     ctx->lab_quote = gtk_label_new("");
     gtk_widget_set_name(ctx->lab_quote, "wquote");
     gtk_label_set_xalign(GTK_LABEL(ctx->lab_quote), 0.0);
+    gtk_label_set_justify(GTK_LABEL(ctx->lab_quote), GTK_JUSTIFY_LEFT);
     gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_quote), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_quote), 26);
     gtk_box_pack_start(GTK_BOX(box), ctx->lab_quote, FALSE, FALSE, 0);
@@ -1146,6 +1276,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     g_signal_connect(win, "motion-notify-event", G_CALLBACK(on_motion), NULL);
     g_signal_connect(win, "destroy", G_CALLBACK(on_widget_destroy), ctx);
     g_signal_connect(win, "map-event", G_CALLBACK(on_widget_map), ctx);
+    g_signal_connect(win, "window-state-event", G_CALLBACK(on_window_state), ctx);
 
     /* 窗口尺寸变化后若在边缘要更新光标（不改变已记住的尺寸） */
     g_signal_connect(win, "configure-event", G_CALLBACK(on_configure), ctx);
@@ -1154,5 +1285,21 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     ctx->above_timer = g_timeout_add(500, above_guard_tick, ctx);
 
     widget_refresh(win);
+    g_live_widgets = g_slist_append(g_live_widgets, win);
     return win;
+}
+
+void widget_preview_quote_text(const char *text) {
+    GtkWidget *w = last_live_widget();
+    if (w) widget_preview_quote(w, text);
+}
+
+void widget_refresh_last(void) {
+    GtkWidget *w = last_live_widget();
+    if (!w) return;
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(w), "ctx");
+    if (!ctx) return;
+    g_free(ctx->preview_text);
+    ctx->preview_text = NULL;
+    widget_refresh(w);
 }

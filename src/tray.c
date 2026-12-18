@@ -102,8 +102,19 @@ static gchar *config_dir(void) {
 
 /* ---------- 主窗口 ---------- */
 
+static void fire_notification(const char *title, const char *body);
+
+/* 主窗口的提醒预览请求转发到桌面通知（与真正触发提醒走同一套 libnotify） */
+static void on_mainwin_notify(const char *title, const char *body, void *data) {
+    (void)data;
+    fire_notification(title, body);
+}
+
 static void ensure_mainwin(void) {
-    if (!g_mainwin) g_mainwin = mainwin_create(g_engine);
+    if (!g_mainwin) {
+        g_mainwin = mainwin_create(g_engine);
+        mainwin_set_notify_cb(g_mainwin, on_mainwin_notify, NULL);
+    }
 }
 
 static void open_mainwin(void) {

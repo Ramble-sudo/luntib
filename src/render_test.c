@@ -300,6 +300,76 @@ int main(int argc, char **argv) {
         dump_widget(mainwin_widget(mw), path, 1);
     }
 
+    /* ---- 11b) 背景纹样：指定图形组 / 手动翻张 / 自定义图片 ---- */
+    {
+        MainWinView v;
+        mainwin_get_view(mw, &v);
+        v.show_bg = 1;
+        v.show_tibetan = 1;
+        snprintf(v.theme, sizeof(v.theme), "%s", "default");
+        snprintf(v.bg_custom, sizeof(v.bg_custom), "%s", "");
+        v.bg_group = 0;
+        v.bg_pick = -1;
+        mainwin_set_view(mw, &v);
+        pump(3);
+
+        /* 图形组一：固定第 1 张（与自动轮换的当天图不同也应能画出来） */
+        mainwin_set_bg_group(mw, 1);
+        pump(3);
+        mainwin_bg_step(mw, 1);   /* 组一 → 固定第 2 张 */
+        pump(3);
+        snprintf(path, sizeof(path), "%s-bg-group1.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+
+        /* 图形组三 */
+        mainwin_set_bg_group(mw, 3);
+        pump(3);
+        snprintf(path, sizeof(path), "%s-bg-group3.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+
+        /* 自定义图片：画一张临时 PNG（斜线纹）作为纹样，确认能替代内置图 */
+        char *cust = g_build_filename(dir, "custom-bg.png", NULL);
+        cairo_surface_t *cs = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 400, 400);
+        cairo_t *cc = cairo_create(cs);
+        cairo_set_source_rgb(cc, 0, 0, 0);
+        cairo_paint(cc);
+        cairo_set_source_rgb(cc, 0.85, 0.15, 0.15);
+        cairo_set_line_width(cc, 18);
+        for (int k = -400; k < 800; k += 70) {
+            cairo_move_to(cc, k, 0);
+            cairo_line_to(cc, k + 400, 400);
+            cairo_stroke(cc);
+        }
+        cairo_destroy(cc);
+        cairo_surface_write_to_png(cs, cust);
+        cairo_surface_destroy(cs);
+
+        gboolean okc = mainwin_set_bg_custom(mw, cust);
+        printf("自定义背景设置: %s（路径 %s）\n", okc ? "成功" : "失败", cust);
+        pump(4);
+        snprintf(path, sizeof(path), "%s-bg-custom.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+
+        /* 非法扩展名的文件被拒绝，且不改变当前设置 */
+        char *bad = g_build_filename(dir, "not-image.txt", NULL);
+        g_file_set_contents(bad, "hello", -1, NULL);
+        gboolean okbad = mainwin_set_bg_custom(mw, bad);
+        printf("非法自定义文件: %s\n", okbad ? "被接受(错)" : "已拒绝");
+        /* 不存在的文件也被拒绝 */
+        gboolean okmiss = mainwin_set_bg_custom(mw, "/tmp/luntib-definitely-missing.svg");
+        printf("缺失文件: %s\n", okmiss ? "被接受(错)" : "已拒绝");
+
+        /* 恢复自动轮换 */
+        mainwin_set_bg_custom(mw, NULL);
+        mainwin_set_bg_group(mw, 0);
+        pump(3);
+        snprintf(path, sizeof(path), "%s-bg-auto.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+
+        g_free(bad);
+        g_free(cust);
+    }
+
     /* ---- 12) 顶栏年份按钮 + 居中徽标（单独裁一张顶栏大图看细节）---- */
     {
         mainwin_goto(mw, 2026, 12);

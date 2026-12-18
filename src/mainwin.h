@@ -19,6 +19,9 @@ typedef struct {
     int show_fest;      /* 节日行 */
     int show_bg;        /* 背景纹样 */
     char theme[24];     /* 配色主题 id */
+    int bg_group;       /* 背景纹样组：0=自动轮换，1..3=指定组 */
+    int bg_pick;        /* 组内固定第几张：-1=按日期轮换，0..7=手动指定 */
+    char bg_custom[512];/* 自定义纹样图片路径，空=不用自定义 */
 } MainWinView;
 
 /* 创建主窗口（未显示）。engine 由调用方持有，生命周期需长于 MainWin。 */
@@ -66,5 +69,21 @@ gboolean mainwin_get_detail_visible(MainWin *mw);
 
 /* 打开"关于"对话框。 */
 void mainwin_open_about(MainWin *mw);
+
+/* 桌面通知回调（节日提醒预览用）。tray.c 在启动时注册；
+ * 未注册时 mainwin_preview_notification 返回 FALSE 且不阻塞。 */
+typedef void (*MainWinNotifyFn)(const char *title, const char *body, void *data);
+void mainwin_set_notify_cb(MainWin *mw, MainWinNotifyFn fn, void *data);
+gboolean mainwin_preview_notification(MainWin *mw, const char *title, const char *body);
+
+/* ---- 背景纹样选择 ---- */
+/* 选图形组：0=自动轮换，1..3=图案组一/二/三；切换后重置手动索引 */
+void mainwin_set_bg_group(MainWin *mw, int group);
+/* 在当前组内前后翻一张（delta=±1）；自动模式下会切到对应组并固定住 */
+void mainwin_bg_step(MainWin *mw, int delta);
+/* 用自定义图片作背景纹样；传 NULL/空串恢复内置纹样 */
+gboolean mainwin_set_bg_custom(MainWin *mw, const char *path);
+/* 取当前状态下指向的图片（供测试/外部检查） */
+const char *mainwin_bg_custom(MainWin *mw);
 
 #endif /* LTC_MAINWIN_H */

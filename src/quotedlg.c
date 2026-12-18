@@ -12,7 +12,7 @@
  *   │ [新建组][改名][删] │ [多行输入框 ..................]     │
  *   │                  │                    [添加]         │
  *   ├──────────────────┴───────────────────────────────────┤
- *   │ 预览（可多行）： “……”     [编辑 JSON 文件][重新载入]   │
+ *   │ [预览] 点预览在浮窗展示  [编辑 JSON 文件][重新载入]      │
  *   │ 所有修改即时保存                          （状态文字）  │
  *   └──────────────────────────────────────────────────────┘
  *
@@ -43,8 +43,11 @@ struct QuoteDlg {
     GtkWidget *item_title;    /* 右栏标题：当前组名 */
     GtkWidget *item_list;     /* GtkBox 装条目行 */
     GtkWidget *item_view;     /* 新条目输入（多行 GtkTextView） */
-    GtkWidget *preview;       /* 预览标签 */
+    GtkWidget *preview;       /* 预览提示标签 */
+    GtkWidget *preview_btn;   /* 底部「预览」按钮 */
     GtkWidget *status;        /* 底部小字提示 */
+    void (*preview_cb)(const char *text, const QuotesStyle *style, void *data);
+    void *preview_data;
     int sel_group;            /* 当前选中的组下标，-1 表示无 */
     gboolean lock;            /* 控件回填时屏蔽 changed 回调 */
     GtkCssProvider *css;      /* 当前主题的对话框样式，切主题时替换 */
@@ -56,6 +59,14 @@ static void rebuild_items(QuoteDlg *d);
 static void refresh_preview(QuoteDlg *d);
 static void refresh_freq_controls(QuoteDlg *d);
 static void refresh_style_controls(QuoteDlg *d);
+
+void quotedlg_set_preview_cb(QuoteDlg *d,
+                             void (*cb)(const char *text, const QuotesStyle *style, void *data),
+                             void *data) {
+    if (!d) return;
+    d->preview_cb = cb;
+    d->preview_data = data;
+}
 
 /* 统一收尾：保存 + 通知 + 刷新预览与状态 */
 static void commit(QuoteDlg *d, const char *msg) {
@@ -180,19 +191,53 @@ static void on_style_reset(GtkButton *b, gpointer data) {
 
 /* ---------- 预览 ---------- */
 
+/* 底部只写一行说明，真正的内容点「预览」后送到桌面浮窗上展示 */
 static void refresh_preview(QuoteDlg *d) {
     if (!d->preview) return;
-    char *p = quotes_pick(d->q);
-    if (p && p[0]) {
-        char fd[64];
-        freq_desc(d->q, fd, sizeof(fd));
-        gchar *t = g_strdup_printf("预览（%s）： “%s”", fd, p);
-        gtk_label_set_text(GTK_LABEL(d->preview), t);
-        g_free(t);
-    } else {
-        gtk_label_set_text(GTK_LABEL(d->preview), "预览： 当前没有启用的条目");
+    if (d->preview_btn) {
+        gboolean has = FALSE;
+        for (int gi = 0; gi < quotes_group_count(d->q) && !has; gi++)
+            if (quotes_group_enabled(d->q, gi) && quotes_item_count(d->q, gi) > 0)
+                has = TRUE;
+        gtk_widget_set_sensitive(d->preview_btn, has);
     }
+    char fd[64];
+    freq_desc(d->q, fd, sizeof(fd));
+    gchar *t = g_strdup_printf("点「预览」把提示语显示到桌面浮窗（%s更新）", fd);
+    gtk_label_set_text(GTK_LABEL(d->preview), t);
+    g_free(t);
+}
+
+/* 把 text 送到浮窗预览；cb_data 由宿主注入 */
+static void do_preview(QuoteDlg *d, const char *text) {
+    if (!d) return;
+    if (!text || !text[0]) {
+        if (d->status) gtk_label_set_text(GTK_LABEL(d->status), "没有可预览的提示语");
+        return;
+    }
+    if (d->preview_cb) {
+        d->preview_cb(text, quotes_get_style(d->q), d->preview_data);
+        if (d->status) gtk_label_set_text(GTK_LABEL(d->status), "已在浮窗预览");
+    } else if (d->status) {
+        gtk_label_set_text(GTK_LABEL(d->status), "已在浮窗预览");
+    }
+}
+
+/* 底部「预览」：展示当前时段会被选中的那条 */
+static void on_preview_pick(GtkButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    char *p = quotes_pick(d->q);
+    do_preview(d, p);
     free(p);
+}
+
+/* 条目行里的「预览」：展示指定条目 */
+static void on_item_preview(GtkButton *b, gpointer data) {
+    QuoteDlg *d = (QuoteDlg *)data;
+    int ii = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "ii"));
+    if (d->sel_group < 0) return;
+    do_preview(d, quotes_item_get(d->q, d->sel_group, ii));
 }
 
 /* ---------- 多行文本框工具 ---------- */
@@ -612,6 +657,14 @@ static void rebuild_items(QuoteDlg *d) {
         g_signal_connect(be, "clicked", G_CALLBACK(on_item_edit_open), d);
         gtk_box_pack_end(GTK_BOX(row), be, FALSE, FALSE, 0);
 
+        GtkWidget *bp = gtk_button_new_with_label("预览");
+        gtk_widget_set_name(bp, "mini");
+        gtk_widget_set_valign(bp, GTK_ALIGN_START);
+        gtk_widget_set_tooltip_text(bp, "在桌面浮窗上预览这一条");
+        g_object_set_data(G_OBJECT(bp), "ii", GINT_TO_POINTER(ii));
+        g_signal_connect(bp, "clicked", G_CALLBACK(on_item_preview), d);
+        gtk_box_pack_end(GTK_BOX(row), bp, FALSE, FALSE, 0);
+
         gtk_box_pack_start(GTK_BOX(d->item_list), row, FALSE, FALSE, 0);
         gtk_widget_show_all(row);
     }
@@ -905,11 +958,18 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     gtk_container_set_border_width(GTK_CONTAINER(foot), 10);
 
     GtkWidget *prow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    d->preview = gtk_label_new("预览：");
+    d->preview_btn = gtk_button_new_with_label("预览");
+    gtk_widget_set_name(d->preview_btn, "mini");
+    gtk_widget_set_tooltip_text(d->preview_btn,
+        "按更新频率选出下一条提示语，立即在桌面浮窗上展示（应用当前字体/字号/斜体）");
+    g_signal_connect(d->preview_btn, "clicked", G_CALLBACK(on_preview_pick), d);
+    gtk_box_pack_start(GTK_BOX(prow), d->preview_btn, FALSE, FALSE, 0);
+
+    d->preview = gtk_label_new("点「预览」把提示语显示到桌面浮窗");
     gtk_widget_set_name(d->preview, "qpreview");
     gtk_label_set_xalign(GTK_LABEL(d->preview), 0.0);
     gtk_label_set_line_wrap(GTK_LABEL(d->preview), TRUE);
-    gtk_label_set_max_width_chars(GTK_LABEL(d->preview), 52);
+    gtk_label_set_max_width_chars(GTK_LABEL(d->preview), 46);
     gtk_box_pack_start(GTK_BOX(prow), d->preview, TRUE, TRUE, 0);
 
     /* 直接编辑 quotes.json 的入口放在这里（原来在浮窗右键菜单里） */

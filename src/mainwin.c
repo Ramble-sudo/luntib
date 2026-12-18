@@ -27,6 +27,7 @@
 #include "quotedlg.h"
 #include "quotes.h"
 #include "bg.h"
+#include "widget.h"
 #include "theme.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
@@ -87,6 +88,8 @@ struct MainWin {
     GtkWidget *hamburger;     /* 右上角 ☰ 菜单按钮 */
     GtkWidget *week_grid;     /* 周视图的格子容器 */
     GtkWidget *day_box;       /* 日视图的详情容器 */
+    MainWinNotifyFn notify_cb;/* 桌面通知回调（tray 注册） */
+    void *notify_data;
 };
 
 /* ---------- 工具 ---------- */
@@ -568,8 +571,11 @@ static gboolean on_bg_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
 
     const Theme *t = theme_by_id(mw->view.theme);
 
-    /* 用当月中天的日期取图案：整月固定一张，翻月才换 */
-    GdkPixbuf *pb = bg_pixbuf_for(mw->bg, mw->view_year, mw->view_month, 15);
+    /* 用当月中天的日期取图案：整月固定一张，翻月才换。
+     * 支持按图形组选择、组内手动翻张与自定义纹样（见 bg.c）。 */
+    GdkPixbuf *pb = bg_pixbuf_select(mw->bg, mw->view_year, mw->view_month, 15,
+                                     mw->view.bg_group, mw->view.bg_pick,
+                                     mw->view.bg_custom);
     if (pb) bg_draw_centered(cr, pb, 0, 0, a.width, a.height, t->card, 0.55);
 
     /* 纹样之后覆一层纸色薄纱。这一步很关键：
@@ -1092,18 +1098,29 @@ static char *view_cfg_path(void) {
 
 static void save_view(MainWin *mw) {
     char *path = view_cfg_path();
-    char buf[512];
-    snprintf(buf, sizeof(buf),
+    /* 主题 id 只允许安全字符（theme.c 的提取逻辑也只认 "theme" 后的字符串） */
+    char theme[24];
+    snprintf(theme, sizeof(theme), "%s", mw->view.theme);
+    for (char *p = theme; *p; p++)
+        if (*p == '"' || *p == '\\' || (unsigned char)*p < 0x20) *p = '_';
+    char *cust = json_escape(mw->view.bg_custom[0] ? mw->view.bg_custom : "");
+    /* 路径可能很长（最多 512 字节，转义后翻倍），缓冲区按需分配 */
+    GString *b = g_string_new(NULL);
+    g_string_append_printf(b,
         "{\"lunar\":%s,\"tibetan\":%s,\"fest\":%s,\"bg\":%s,\"theme\":\"%s\","
-        "\"mode\":%d,\"detail\":%s}\n",
+        "\"mode\":%d,\"detail\":%s,\"bggroup\":%d,\"bgpick\":%d,\"bgcustom\":\"%s\"}\n",
         mw->view.show_lunar ? "true" : "false",
         mw->view.show_tibetan ? "true" : "false",
         mw->view.show_fest ? "true" : "false",
         mw->view.show_bg ? "true" : "false",
-        mw->view.theme,
+        theme,
         (int)mw->mode,
-        mw->show_detail ? "true" : "false");
-    g_file_set_contents(path, buf, -1, NULL);
+        mw->show_detail ? "true" : "false",
+        mw->view.bg_group, mw->view.bg_pick,
+        cust ? cust : "");
+    g_file_set_contents(path, b->str, (gssize)b->len, NULL);
+    g_string_free(b, TRUE);
+    free(cust);
     g_free(path);
 }
 
@@ -1116,6 +1133,9 @@ static void load_view(MainWin *mw) {
     mw->mode = MAINVIEW_MONTH;
     mw->show_detail = TRUE;
     snprintf(mw->view.theme, sizeof(mw->view.theme), "%s", theme_default()->id);
+    mw->view.bg_group = 0;
+    mw->view.bg_pick = -1;
+    mw->view.bg_custom[0] = 0;
 
     char *path = view_cfg_path();
     char *txt = NULL;
@@ -1133,6 +1153,18 @@ static void load_view(MainWin *mw) {
             if (json_get(j, "detail")) mw->show_detail = json_get_bool(j, "detail");
             const char *th = json_get_str(j, "theme");
             if (th[0]) snprintf(mw->view.theme, sizeof(mw->view.theme), "%s", th);
+            if (json_get(j, "bggroup")) {
+                int g = json_get_int(j, "bggroup");
+                if (g >= 1 && g <= BG_GROUP_COUNT) mw->view.bg_group = g;
+            }
+            if (json_get(j, "bgpick")) {
+                int pk = json_get_int(j, "bgpick");
+                if (pk >= 0 && pk < BG_PER_GROUP) mw->view.bg_pick = pk;
+            }
+            if (json_get(j, "bgcustom")) {
+                const char *bc = json_get_str(j, "bgcustom");
+                if (bc[0]) snprintf(mw->view.bg_custom, sizeof(mw->view.bg_custom), "%s", bc);
+            }
             json_free(j);
         }
         g_free(txt);
@@ -1190,6 +1222,197 @@ static void on_pick_theme(GtkCheckMenuItem *i, gpointer d) {
     save_view(mw);
 }
 
+static GtkWidget *build_bg_menu(MainWin *mw);
+
+/* ---------- 背景纹样组 / 自定义纹样 ---------- */
+
+static void bg_apply(MainWin *mw) {
+    if (!mw) return;
+    save_view(mw);
+    if (mw->gridwrap) gtk_widget_queue_draw(mw->gridwrap);
+}
+
+void mainwin_set_bg_group(MainWin *mw, int group) {
+    if (!mw) return;
+    if (group < 0 || group > BG_GROUP_COUNT) group = 0;
+    mw->view.bg_group = group;
+    mw->view.bg_pick = -1;          /* 换组后恢复按日期轮换 */
+    mw->view.bg_custom[0] = 0;      /* 选内置组即退出自定义纹样 */
+    bg_apply(mw);
+}
+
+void mainwin_bg_step(MainWin *mw, int delta) {
+    if (!mw) return;
+    mw->view.bg_custom[0] = 0;      /* 翻张针对内置纹样，退出自定义 */
+    int cur = mw->view.bg_pick;
+    int y = 0, m = 0, d = 0;
+    GDateTime *dt = g_date_time_new_now_local();
+    y = g_date_time_get_year(dt); m = g_date_time_get_month(dt);
+    d = g_date_time_get_day_of_month(dt);
+    g_date_time_unref(dt);
+    int dg = 1, di = 0;
+    bg_day_slot(y, m, d, &dg, &di);
+
+    if (cur < 0) {
+        /* 自动模式下按"当天实际显示的那张"为基准翻页，并固定到具体组 */
+        cur = di;
+        mw->view.bg_group = dg;
+    }
+    int n = cur + (delta >= 0 ? 1 : -1);
+    if (n < 0) n = BG_PER_GROUP - 1;
+    if (n >= BG_PER_GROUP) n = 0;
+    mw->view.bg_pick = n;
+    if (mw->view.bg_group < 1) mw->view.bg_group = dg;
+    bg_apply(mw);
+}
+
+gboolean mainwin_set_bg_custom(MainWin *mw, const char *path) {
+    if (!mw) return FALSE;
+    if (!path || !path[0]) {
+        mw->view.bg_custom[0] = 0;
+        bg_apply(mw);
+        return TRUE;
+    }
+    if (!bg_custom_valid(path)) return FALSE;
+    if (strlen(path) >= sizeof(mw->view.bg_custom)) return FALSE;
+    snprintf(mw->view.bg_custom, sizeof(mw->view.bg_custom), "%s", path);
+    bg_apply(mw);
+    return TRUE;
+}
+
+const char *mainwin_bg_custom(MainWin *mw) {
+    return mw ? mw->view.bg_custom : "";
+}
+
+/* 选自定义图片文件。选中的路径非法（无法解码等）时保持原状并提示。 */
+static void on_bg_custom_choose(GtkMenuItem *it, gpointer d) {
+    (void)it;
+    MainWin *mw = (MainWin *)d;
+    GtkWidget *fc = gtk_file_chooser_dialog_new("选择背景纹样图片",
+        mw->win ? GTK_WINDOW(mw->win) : NULL,
+        GTK_FILE_CHOOSER_ACTION_OPEN,
+        "取消", GTK_RESPONSE_CANCEL,
+        "使用", GTK_RESPONSE_ACCEPT, NULL);
+    GtkFileFilter *ff = gtk_file_filter_new();
+    gtk_file_filter_set_name(ff, "图片（SVG / PNG / JPG / WebP）");
+    gtk_file_filter_add_pattern(ff, "*.svg");
+    gtk_file_filter_add_pattern(ff, "*.SVG");
+    gtk_file_filter_add_pattern(ff, "*.png");
+    gtk_file_filter_add_pattern(ff, "*.PNG");
+    gtk_file_filter_add_pattern(ff, "*.jpg");
+    gtk_file_filter_add_pattern(ff, "*.jpeg");
+    gtk_file_filter_add_pattern(ff, "*.JPG");
+    gtk_file_filter_add_pattern(ff, "*.JPEG");
+    gtk_file_filter_add_pattern(ff, "*.webp");
+    gtk_file_filter_add_pattern(ff, "*.WEBP");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), ff);
+    char *chosen = NULL;
+    if (gtk_dialog_run(GTK_DIALOG(fc)) == GTK_RESPONSE_ACCEPT)
+        chosen = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
+    gtk_widget_destroy(fc);
+    if (!chosen) return;
+    if (!mainwin_set_bg_custom(mw, chosen)) {
+        GtkWidget *msg = gtk_message_dialog_new(mw->win ? GTK_WINDOW(mw->win) : NULL,
+            GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+            GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
+            "所选文件无法作为背景纹样使用：\n%s\n\n支持 SVG / PNG / JPG / JPEG / WebP，"
+            "且需为可正常解码的图片。", chosen);
+        gtk_window_set_title(GTK_WINDOW(msg), "背景纹样");
+        gtk_dialog_run(GTK_DIALOG(msg));
+        gtk_widget_destroy(msg);
+    }
+    g_free(chosen);
+}
+
+/* 恢复自动轮换：清掉自定义、回到按日期轮换 */
+static void on_bg_reset_auto(GtkMenuItem *it, gpointer d) {
+    (void)it;
+    MainWin *mw = (MainWin *)d;
+    mw->view.bg_group = 0;
+    mw->view.bg_pick = -1;
+    mw->view.bg_custom[0] = 0;
+    if (!mw->view.show_bg) {
+        mw->view.show_bg = 1;
+        apply_bg_class(mw);
+        rebuild_grid(mw);
+    }
+    bg_apply(mw);
+}
+
+static void on_bg_step(GtkMenuItem *i, gpointer d) {
+    MainWin *mw = (MainWin *)d;
+    int delta = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "step"));
+    mainwin_bg_step(mw, delta);
+}
+
+static void on_bg_radio(GtkCheckMenuItem *i, gpointer d) {
+    if (!gtk_check_menu_item_get_active(i)) return;
+    MainWin *mw = (MainWin *)d;
+    int g = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "bgroup"));
+    mw->view.bg_group = g;
+    mw->view.bg_pick = -1;
+    mw->view.bg_custom[0] = 0;
+    bg_apply(mw);
+}
+
+/* 生成背景纹样菜单：开关 + 图形组单选 + 翻张 + 自定义 */
+static GtkWidget *build_bg_menu(MainWin *mw) {
+    GtkWidget *menu = gtk_menu_new();
+
+    GtkWidget *i = gtk_check_menu_item_new_with_label("显示背景纹样");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(i), mw->view.show_bg);
+    g_signal_connect(i, "toggled", G_CALLBACK(on_toggle_bg), mw);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+    GSList *group = NULL;
+    for (int g = 0; g <= BG_GROUP_COUNT; g++) {
+        GtkWidget *it = gtk_radio_menu_item_new_with_label(group, bg_group_label(g));
+        group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(it));
+        g_object_set_data(G_OBJECT(it), "bgroup", GINT_TO_POINTER(g));
+        if (mw->view.bg_group == g && !mw->view.bg_custom[0])
+            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), TRUE);
+        g_signal_connect(it, "toggled", G_CALLBACK(on_bg_radio), mw);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+    }
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+    i = gtk_menu_item_new_with_label("上一张纹样");
+    g_object_set_data(G_OBJECT(i), "step", GINT_TO_POINTER(-1));
+    g_signal_connect(i, "activate", G_CALLBACK(on_bg_step), mw);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+
+    i = gtk_menu_item_new_with_label("下一张纹样");
+    g_object_set_data(G_OBJECT(i), "step", GINT_TO_POINTER(1));
+    g_signal_connect(i, "activate", G_CALLBACK(on_bg_step), mw);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+    i = gtk_menu_item_new_with_label("自定义背景纹样…");
+    g_signal_connect(i, "activate", G_CALLBACK(on_bg_custom_choose), mw);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+
+    if (mw->view.bg_custom[0]) {
+        char *base = g_path_get_basename(mw->view.bg_custom);
+        char *lb = g_strdup_printf("当前自定义：%s", base);
+        i = gtk_menu_item_new_with_label(lb);
+        gtk_widget_set_sensitive(i, FALSE);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+        g_free(lb);
+        g_free(base);
+    }
+
+    i = gtk_menu_item_new_with_label("恢复自动轮换");
+    g_signal_connect(i, "activate", G_CALLBACK(on_bg_reset_auto), mw);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+
+    gtk_widget_show_all(menu);
+    return menu;
+}
+
 /* 生成"历法"菜单：三个勾选项，对应旧 Web 版的三个 checkbox */
 static GtkWidget *build_view_menu(MainWin *mw) {
     GtkWidget *menu = gtk_menu_new();
@@ -1211,9 +1434,8 @@ static GtkWidget *build_view_menu(MainWin *mw) {
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
-    i = gtk_check_menu_item_new_with_label("背景纹样");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(i), mw->view.show_bg);
-    g_signal_connect(i, "toggled", G_CALLBACK(on_toggle_bg), mw);
+    i = gtk_menu_item_new_with_label("背景纹样…");
+    gtk_menu_item_set_submenu(GTK_MENU_ITEM(i), build_bg_menu(mw));
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
 
     gtk_widget_show_all(menu);
@@ -1258,6 +1480,18 @@ static void on_menu_festivals(GtkMenuItem *it, gpointer data) {
     mainwin_open_festivals((MainWin *)data);
 }
 
+/* 提示语保存后：通知浮窗重载语料并刷新 */
+static void on_quote_dlg_changed(void *data) {
+    (void)data;
+    widget_refresh_last();
+}
+
+/* 点「预览」：把选中的提示语送到浮窗展示 */
+static void on_quote_preview(const char *text, const QuotesStyle *style, void *data) {
+    (void)style; (void)data;
+    widget_preview_quote_text(text);
+}
+
 static void on_menu_quotes(GtkMenuItem *it, gpointer data) {
     (void)it;
     MainWin *mw = (MainWin *)data;
@@ -1268,7 +1502,8 @@ static void on_menu_quotes(GtkMenuItem *it, gpointer data) {
         char *qp = quotes_default_path();
         mw->quotes = quotes_new(qp);
         g_free(qp);
-        mw->quote_dlg = quotedlg_create(mw->quotes, NULL, NULL);
+        mw->quote_dlg = quotedlg_create(mw->quotes, on_quote_dlg_changed, mw);
+        quotedlg_set_preview_cb(mw->quote_dlg, on_quote_preview, mw);
         if (mw->win && quotedlg_window(mw->quote_dlg))
             gtk_window_set_transient_for(GTK_WINDOW(quotedlg_window(mw->quote_dlg)),
                 GTK_WINDOW(mw->win));
@@ -1669,6 +1904,18 @@ void mainwin_open_festivals(MainWin *mw) {
     festdlg_present(mw->fest_dlg);
 }
 
+void mainwin_set_notify_cb(MainWin *mw, MainWinNotifyFn fn, void *data) {
+    if (!mw) return;
+    mw->notify_cb = fn;
+    mw->notify_data = data;
+}
+
+gboolean mainwin_preview_notification(MainWin *mw, const char *title, const char *body) {
+    if (!mw || !mw->notify_cb) return FALSE;
+    mw->notify_cb(title ? title : "", body ? body : "", mw->notify_data);
+    return TRUE;
+}
+
 void mainwin_open_about(MainWin *mw) {
     GtkWidget *parent = mw ? mw->win : NULL;
     GtkWidget *dlg = gtk_message_dialog_new_with_markup(
@@ -1680,7 +1927,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.1.3　·　MIT 许可");
+        "版本 1.2.1　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));
