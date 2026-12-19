@@ -255,15 +255,48 @@ const char *theme_saved_id(void) {
     return buf;
 }
 
-/* 对话框共用主题样式。fdroot = 节日管理，qdroot = 提示语管理。
+/* 对话框共用主题样式。fdroot = 节日管理，qdroot = 提示语管理，
+ * sdroot = 系统设置，tdroot = 待办事项（管理窗与详情弹窗共用）。
  * 所有颜色都取主题字段，切换主题时重新生成并替换 provider 即可生效。 */
 char *theme_make_dialog_css(const Theme *t) {
     if (!t) t = theme_default();
     GString *s = g_string_new(NULL);
     g_string_append_printf(s,
         /* ---- 窗口与通用文字 ---- */
-        "#fdroot, #qdroot { background: %s; }\n"
-        "#fdroot label, #qdroot label { font-family: 'Noto Serif CJK SC', serif; }\n"
+        "#fdroot, #qdroot, #sdroot, #tdroot { background: %s; }\n"
+        "#fdroot label, #qdroot label, #sdroot label, #tdroot label {"
+        "  font-family: 'Noto Serif CJK SC', serif; }\n"
+        "#sdroot checkbutton label, #sdroot radio button label {"
+        "  font-size: 12px; color: %s; }\n"
+        /* ---- 待办事项 ---- */
+        "#tddatelabel { font-size: 14px; font-weight: bold; color: %s; }\n"
+        "#tdcount { font-size: 11.5px; color: %s; }\n"
+        "#tdpanel { background: %s; border: 1px solid %s;"
+        "  border-radius: 8px; padding: 10px; }\n"
+        "#tdlist { background: transparent; }\n"
+        "#tdempty { font-size: 12px; color: %s; }\n"
+        "#tdrow { padding: 2px 0; }\n"
+        "#tdformtitle { font-size: 13.5px; font-weight: bold; color: %s; }\n"
+        "#tdhint { font-size: 11px; color: %s; }\n"
+        "#tdstatus { font-size: 11px; color: %s; }\n"
+        "button#tdcheck { background: %s; border: 1px solid %s;"
+        "  border-radius: 5px; box-shadow: none; padding: 0; min-height: 20px;"
+        "  min-width: 20px; font-size: 12px; color: %s; }\n"
+        "button#tdcheck:hover { border-color: %s; }\n"
+        "button#tdcheck.done { background: %s; border-color: %s; color: #ffffff; }\n"
+        "button#tdopen { background: transparent; border: none; box-shadow: none;"
+        "  padding: 1px 2px; min-height: 0; font-size: 13px; color: %s; }\n"
+        "button#tdopen:hover { color: %s; }\n"
+        "button#tdopen.done { color: %s; }\n"
+        "#tdsummary { font-size: 11.5px; color: %s; }\n"
+        "#tdtext, #tdtext text { background: %s; color: %s;"
+        "  font-family: 'Noto Serif CJK SC', serif; font-size: 12.5px; }\n"
+        "scrolledwindow#tdtextsw { background: %s; border: 1px solid %s;"
+        "  border-radius: 6px; }\n"
+        "#tddetailtitle { font-size: 17px; color: %s; }\n"
+        "#tddetailsum { font-size: 12.5px; color: %s; }\n"
+        "#tddetailmeta { font-size: 11px; color: %s; }\n"
+        "#tddetailbody { font-size: 13px; color: %s; }\n"
         /* ---- 节日管理 ---- */
         "#festname { font-size: 13px; color: %s; font-weight: bold; }\n"
         "#festdesc { font-size: 11px; color: %s; }\n"
@@ -305,10 +338,11 @@ char *theme_make_dialog_css(const Theme *t) {
         "button#qselect:hover { background: %s; border-radius: 4px; }\n"
         "checkbutton#qcheck label, checkbutton#qitalic label {"
         "  font-size: 12.5px; color: %s; }\n"
-        "#fdroot entry, #qdroot entry { background: %s; color: %s;"
-        "  border: 1px solid %s; border-radius: 6px; box-shadow: none;"
+        "#fdroot entry, #qdroot entry, #sdroot entry, #tdroot entry { background: %s;"
+        "  color: %s; border: 1px solid %s; border-radius: 6px; box-shadow: none;"
         "  padding: 2px 6px; }\n"
-        "#fdroot entry:focus, #qdroot entry:focus { border-color: %s; }\n"
+        "#fdroot entry:focus, #qdroot entry:focus, #sdroot entry:focus,"
+        "  #tdroot entry:focus { border-color: %s; }\n"
         "entry { min-height: 24px; font-size: 12.5px; }\n"
         "spinbutton { font-size: 12.5px; }\n"
         "combobox button { font-size: 12.5px; min-height: 24px; }\n"
@@ -317,6 +351,21 @@ char *theme_make_dialog_css(const Theme *t) {
         "scrollbar slider { background: rgba(150,135,110,0.35);"
         "  border-radius: 3px; min-width: 5px; }\n",
         t->paper,
+        t->ink,                 /* #sdroot checkbutton/radio label */
+        t->ink,                 /* #tddatelabel */
+        t->ink3,                /* #tdcount */
+        t->card, t->line,       /* #tdpanel */
+        t->ink3,                /* #tdempty */
+        t->ink,                 /* #tdformtitle */
+        t->ink3,                /* #tdhint */
+        t->ink3,                /* #tdstatus */
+        t->card, t->line, t->ink3, t->ink3,   /* #tdcheck 常态 */
+        C_GREEN, C_GREEN,       /* #tdcheck.done */
+        t->ink, C_RED, t->ink3, /* #tdopen / hover / done */
+        t->ink2,                /* #tdsummary */
+        t->card, t->ink,        /* #tdtext */
+        t->card, t->line,       /* #tdtextsw */
+        t->ink, t->ink2, t->ink3, t->ink,   /* detail */
         t->ink, t->ink3, C_GOLD, t->ink3, t->ink2,
         t->card, t->line, t->ink2, t->ink,
         t->card, t->line, t->ink2, t->ink, t->ink, t->ink3, t->ink2, t->ink2,

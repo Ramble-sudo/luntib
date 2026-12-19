@@ -1,0 +1,348 @@
+/* test_tododlg.c —— 待办事项 GUI 测试（需要 X display 或 Xvfb）
+ *
+ * 覆盖：
+ *   1. 主窗口菜单入口「待办事项」能创建并显示对话框
+ *   2. 对话框内可新建待办（标题/概要/详述/日期），写盘为合法 JSON
+ *   3. 清单行勾选按钮切换完成状态并更新计数
+ *   4. 从浮窗也能看到今日待办（标题 + 悬停提示为概要）
+ *   5. 浮窗勾选完成 → 数据落盘、浮窗重绘
+ *   6. 详情弹窗渲染 Markdown（标题/粗体/列表/引用/代码）
+ *   7. 跨日未完成提醒（widget 通知回调收到、同日去重）
+ *
+ * 用法：./test_tododlg   （无头环境用 xvfb-run）
+ */
+#include "engine.h"
+#include "json.h"
+#include "mainwin.h"
+#include "widget.h"
+#include "todo.h"
+#include "tododlg.h"
+#include <gtk/gtk.h>
+#include <glib/gstdio.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_fail = 0;
+#define CHECK(cond, msg) do { \
+    if (cond) printf("  ✓ %s\n", msg); \
+    else { printf("  ✗ %s\n", msg); g_fail++; } \
+} while (0)
+
+static void pump(int n) {
+    for (int i = 0; i < n; i++) {
+        while (gtk_events_pending()) gtk_main_iteration();
+        g_usleep(8000);
+    }
+}
+
+static GtkWidget *find_window(const char *title) {
+    GtkWidget *hit = NULL;
+    GList *wins = gtk_window_list_toplevels();
+    for (GList *i = wins; i; i = i->next) {
+        GtkWidget *w = GTK_WIDGET(i->data);
+        const char *t = gtk_window_get_title(GTK_WINDOW(w));
+        if (t && strcmp(t, title) == 0) { hit = w; break; }
+    }
+    g_list_free(wins);
+    return hit;
+}
+
+static void collect_name(GtkWidget *root, const char *name, GList **out) {
+    if (!root) return;
+    const char *n = gtk_widget_get_name(root);
+    if (n && strcmp(n, name) == 0) *out = g_list_append(*out, root);
+    if (!GTK_IS_CONTAINER(root)) return;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    for (GList *i = ch; i; i = i->next) collect_name(GTK_WIDGET(i->data), name, out);
+    g_list_free(ch);
+}
+
+static GtkWidget *find_named(GtkWidget *root, const char *name) {
+    GList *l = NULL;
+    collect_name(root, name, &l);
+    GtkWidget *w = l ? GTK_WIDGET(l->data) : NULL;
+    g_list_free(l);
+    return w;
+}
+
+/* 找到表单里的第 n 个 GtkEntry（标题、概要、日期） */
+static void collect_entries(GtkWidget *root, GList **out) {
+    if (!root) return;
+    if (GTK_IS_ENTRY(root) && !GTK_IS_SPIN_BUTTON(root)) *out = g_list_append(*out, root);
+    if (!GTK_IS_CONTAINER(root)) return;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    for (GList *i = ch; i; i = i->next) collect_entries(GTK_WIDGET(i->data), out);
+    g_list_free(ch);
+}
+
+static GtkWidget *find_textview(GtkWidget *root) {
+    if (!root) return NULL;
+    if (GTK_IS_TEXT_VIEW(root)) return root;
+    if (!GTK_IS_CONTAINER(root)) return NULL;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    GtkWidget *hit = NULL;
+    for (GList *i = ch; i && !hit; i = i->next) hit = find_textview(GTK_WIDGET(i->data));
+    g_list_free(ch);
+    return hit;
+}
+
+/* 模拟点击：直接 emit clicked */
+static void click(GtkWidget *b) {
+    g_signal_emit_by_name(b, "clicked");
+}
+
+static int g_notify_count = 0;
+static gboolean g_notify_ok = TRUE;   /* 模拟通知发送失败（libnotify 未初始化） */
+static char g_notify_body[1024] = "";
+static gboolean test_notify(const char *title, const char *body, void *data) {
+    (void)title; (void)data;
+    g_notify_count++;
+    snprintf(g_notify_body, sizeof(g_notify_body), "%s", body ? body : "");
+    return g_notify_ok;
+}
+
+int main(int argc, char **argv) {
+    const char *cfg = "/tmp/luntib-todo-test";
+    g_setenv("XDG_CONFIG_HOME", cfg, TRUE);
+    g_mkdir_with_parents(cfg, 0700);
+    char *tp = g_build_filename(cfg, "luntib", "todos.json", NULL);
+    g_unlink(tp);
+    g_free(tp);
+
+    gtk_init(&argc, &argv);
+    Engine *e = engine_new("/tmp/luntib-todo-engine");
+    if (!e) { fprintf(stderr, "引擎初始化失败\n"); return 1; }
+
+    printf("\n[1] 主窗口入口打开待办对话框\n");
+    MainWin *mw = mainwin_create(e);
+    mainwin_show(mw);
+    pump(20);
+    mainwin_open_todos(mw, "2026-12-18", TRUE);
+    pump(6);
+    GtkWidget *win = find_window("待办事项");
+    CHECK(win != NULL, "待办事项对话框已创建");
+    if (!win) { mainwin_destroy(mw); engine_free(e); return 1; }
+
+    printf("\n[2] 在对话框里新建待办\n");
+    /* 表单在右侧 tdpanel 的最后一个：按顺序拿 entry：(0)标题 (1)概要 (2)日期 */
+    GList *entries = NULL;
+    collect_entries(win, &entries);
+    CHECK(g_list_length(entries) >= 3, "表单含标题/概要/日期输入框");
+    GtkWidget *e_title = g_list_nth_data(entries, 0);
+    GtkWidget *e_sum = g_list_nth_data(entries, 1);
+    GtkWidget *e_date = g_list_nth_data(entries, 2);
+    GtkWidget *tv = find_textview(win);
+    CHECK(e_title && e_sum && e_date && tv, "标题/概要/日期/详述控件齐全");
+    g_list_free(entries);
+
+    gtk_entry_set_text(GTK_ENTRY(e_title), "写周报");
+    gtk_entry_set_text(GTK_ENTRY(e_sum), "给本周工作收个尾");
+    gtk_entry_set_text(GTK_ENTRY(e_date), "2026-12-18");
+    GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
+    gtk_text_buffer_set_text(tb,
+        "# 周报\n\n- 完成 A\n- 进行中 B\n\n> 引用一句\n\n`代码` 与 **粗体**", -1);
+    /* 按按钮文本「保存」定位保存按钮 */
+    GtkWidget *btn_save = NULL;
+    GList *btns = NULL;
+    collect_name(win, "mini", &btns);
+    for (GList *i = btns; i; i = i->next) {
+        const char *lab = gtk_button_get_label(GTK_BUTTON(i->data));
+        if (lab && strcmp(lab, "保存") == 0) { btn_save = GTK_WIDGET(i->data); break; }
+    }
+    g_list_free(btns);
+    CHECK(btn_save != NULL, "找到「保存」按钮");
+    if (btn_save) { click(btn_save); pump(4); }
+
+    char *jp = g_build_filename(cfg, "luntib", "todos.json", NULL);
+    char *txt = NULL;
+    gboolean ok = g_file_get_contents(jp, &txt, NULL, NULL);
+    CHECK(ok && txt != NULL, "todos.json 已写入");
+    if (ok && txt) {
+        Json *j = json_parse(txt, NULL, 0);
+        CHECK(j && json_len(json_get(j, "items")) == 1, "JSON 中有一条待办");
+        if (j) {
+            const Json *it = json_path(j, "items.0");
+            CHECK(strcmp(json_get_str(it, "title"), "写周报") == 0 &&
+                  strcmp(json_get_str(it, "summary"), "给本周工作收个尾") == 0 &&
+                  strcmp(json_get_str(it, "date"), "2026-12-18") == 0,
+                  "标题/概要/日期写入正确");
+            CHECK(strstr(json_get_str(it, "detail"), "# 周报") != NULL,
+                  "Markdown 详述完整保存");
+            CHECK(!json_get_bool(it, "done"), "新待办默认未完成");
+            json_free(j);
+        }
+        g_free(txt);
+    }
+
+    printf("\n[3] 清单行完成勾选与计数\n");
+    GList *checks = NULL;
+    collect_name(win, "tdcheck", &checks);
+    CHECK(g_list_length(checks) == 1, "清单里出现一行（带完成勾）");
+    GtkWidget *cnt = find_named(win, "tdcount");
+    CHECK(cnt && strstr(gtk_label_get_text(GTK_LABEL(cnt)), "共 1 项 · 完成 0 项"),
+          "头部计数：共 1 项 · 完成 0 项");
+    if (checks) {
+        click(GTK_WIDGET(checks->data));
+        pump(6);
+    }
+    g_list_free(checks);
+    CHECK(cnt && strstr(gtk_label_get_text(GTK_LABEL(cnt)), "完成 1 项") != NULL,
+          "勾选后计数变为完成 1 项");
+
+    printf("\n[4] 详情弹窗渲染 Markdown\n");
+    {
+        char *mk = tododlg_markdown_to_markup(
+            "# 周报\n\n- 完成 A\n\n> 引用一句\n\n`代码` 与 **粗体** 和 *斜体*");
+        CHECK(mk && strstr(mk, "size='xx-large'") && strstr(mk, "<b>粗体</b>") &&
+              strstr(mk, "• 完成 A") && strstr(mk, "<tt>代码</tt>") &&
+              strstr(mk, "<i>") && !strstr(mk, "**"),
+              "Markdown 转 Pango markup：标题/粗体/列表/代码/斜体");
+        g_free(mk);
+        char *mk2 = tododlg_markdown_to_markup("原样 <b>不解释</b> & \"引号\"");
+        CHECK(mk2 && strstr(mk2, "&lt;b&gt;") && strstr(mk2, "&amp;"),
+              "HTML 特殊字符被转义，不会注入标签");
+        g_free(mk2);
+    }
+
+    printf("\n[4b] 详情弹窗里的标题/概要转义正确（不出现字面 &amp; &lt;）\n");
+    {
+        char tid[24] = "";
+        {
+            GList *opens = NULL;
+            collect_name(win, "tdopen", &opens);
+            if (opens) {
+                const char *p = (const char *)g_object_get_data(G_OBJECT(opens->data), "tid");
+                if (p) snprintf(tid, sizeof(tid), "%s", p);
+            }
+            g_list_free(opens);
+        }
+        CHECK(tid[0] != 0, "从清单行拿到待办 id");
+        TodoStore *tsd = todo_new(todo_default_path());
+        if (tid[0]) {
+            todo_update(tsd, tid, "写周报", "任务 <A&B> 说明", "详述", "2026-12-18");
+            todo_detail_dialog(tsd, tid, NULL, NULL, NULL);
+            pump(6);
+            GtkWidget *dw = find_window("待办详情");
+            CHECK(dw != NULL, "详情弹窗已打开");
+            if (dw) {
+                GtkWidget *sum = find_named(dw, "tddetailsum");
+                GtkWidget *ttl = find_named(dw, "tddetailtitle");
+                const char *st = sum ? gtk_label_get_text(GTK_LABEL(sum)) : "";
+                const char *tt = ttl ? gtk_label_get_text(GTK_LABEL(ttl)) : "";
+                printf("     概要: %s\n", st);
+                CHECK(strcmp(st, "任务 <A&B> 说明") == 0,
+                      "概要原文显示（没有二次转义成 &amp; / &lt;）");
+                CHECK(strcmp(tt, "写周报") == 0, "标题原文显示");
+                gtk_dialog_response(GTK_DIALOG(dw), GTK_RESPONSE_CLOSE);
+                pump(4);
+                CHECK(find_window("待办详情") == NULL, "点关闭后详情弹窗销毁");
+            }
+        }
+        todo_free(tsd);
+    }
+
+    printf("\n[5] 浮窗显示今日待办 + 悬停概要\n");
+    widget_refresh_last();
+    /* 造一个浮窗（mainwin 场景下没有 widget_create 过也照样建一个） */
+    GtkWidget *wg = widget_create(e, NULL, NULL);
+    gtk_widget_show_all(wg);
+    pump(4);
+    /* 先把 18 日那条改回未完成，浮窗只显示「今天」的待办，需以真实今天为准 */
+    char today[16];
+    todo_date_today(today, sizeof(today));
+    {
+        TodoStore *ts = todo_new(NULL);
+        char *tid = todo_add(ts, "浮窗里的今日待办", "悬停看到的概要", "**详述**", today);
+        /* 把上一步那条 18 日待办改回未完成并清掉其它今日项，保证只剩本条 */
+        TodoStore *all = todo_new(todo_default_path());
+        for (int i = todo_count(all) - 1; i >= 0; i--) {
+            const TodoItem *x = todo_get(all, i);
+            if (!x) continue;
+            if (strcmp(x->date, today) == 0 && strcmp(x->id, tid) != 0)
+                todo_remove(all, x->id);
+        }
+        todo_free(all);
+        widget_refresh(wg);
+        pump(4);
+        GList *titles = NULL;
+        collect_name(wg, "wtodotitle", &titles);
+        gboolean found_title = FALSE, found_tip = FALSE;
+        for (GList *i = titles; i; i = i->next) {
+            GtkWidget *b = GTK_WIDGET(i->data);
+            const char *lab = gtk_button_get_label(GTK_BUTTON(b));
+            const char *tip = gtk_widget_get_tooltip_text(b);
+            if (lab && strcmp(lab, "浮窗里的今日待办") == 0) found_title = TRUE;
+            if (tip && strcmp(tip, "悬停看到的概要") == 0) found_tip = TRUE;
+        }
+        g_list_free(titles);
+        CHECK(found_title, "浮窗显示今日待办标题");
+        CHECK(found_tip, "浮窗待办悬停提示为概要");
+        todo_free(ts);
+        g_free(tid);
+    }
+
+    printf("\n[6] 浮窗勾选完成 → 落盘\n");
+    {
+        GList *wchecks = NULL;
+        collect_name(wg, "wtodocheck", &wchecks);
+        CHECK(g_list_length(wchecks) >= 1, "浮窗待办行带完成勾");
+        if (wchecks) {
+            GtkWidget *b = GTK_WIDGET(wchecks->data);
+            char id[24] = "";
+            const char *idp = (const char *)g_object_get_data(G_OBJECT(b), "tid");
+            if (idp) snprintf(id, sizeof(id), "%s", idp);
+            click(b);
+            pump(8);
+            /* 数据文件里该条目应变为 done=true（或已被重新建表移除） */
+            TodoStore *chk = todo_new(todo_default_path());
+            const TodoItem *it = todo_find_ptr(chk, id);
+            CHECK(it != NULL && it->done, "点击浮窗勾后条目落盘为已完成");
+            todo_free(chk);
+        }
+        g_list_free(wchecks);
+    }
+
+    printf("\n[7] 昨日未完成提醒（去重 / 发送失败可重试）\n");
+    {
+        char yest[16];
+        todo_date_shift(today, -1, yest, sizeof(yest));
+        TodoStore *ts = todo_new(NULL);
+        char *oid = todo_add(ts, "昨天没做完的事", "概要", "", yest);
+        /* 先让通知回调"发失败"：既不能写去重标记，也不能把内存里标成已提醒 */
+        g_notify_ok = FALSE;
+        g_notify_count = 0;
+        widget_set_notify_cb(wg, test_notify, NULL);
+        widget_refresh(wg);
+        pump(4);
+        CHECK(g_notify_count == 1, "回调失败前仍会尝试通知");
+        char *rp0 = g_build_filename(cfg, "luntib", "todo-remind.txt", NULL);
+        CHECK(!g_file_test(rp0, G_FILE_TEST_EXISTS), "通知没发出去时不写去重标记文件");
+        g_notify_ok = TRUE;
+        widget_refresh(wg);
+        pump(4);
+        CHECK(g_notify_count == 2 && strstr(g_notify_body, "昨天没做完的事") != NULL,
+              "下次刷新重试并成功发出「昨日未完成」通知且含条目");
+        CHECK(g_file_test(rp0, G_FILE_TEST_EXISTS), "发送成功后落去重标记文件");
+        int c1 = g_notify_count;
+        widget_refresh(wg);
+        pump(4);
+        CHECK(g_notify_count == c1, "同一天重复刷新不重复提醒");
+        g_free(rp0);
+        todo_remove(ts, oid);
+        todo_free(ts);
+        g_free(oid);
+    }
+
+    g_free(jp);
+    gtk_widget_destroy(wg);
+    mainwin_destroy(mw);
+    engine_free(e);
+    g_unlink(todo_default_path());
+    char *rp = g_build_filename(cfg, "luntib", "todo-remind.txt", NULL);
+    g_unlink(rp);
+    g_free(rp);
+
+    printf("\n%s (失败 %d 项)\n\n", g_fail ? "有测试未通过" : "全部通过", g_fail);
+    return g_fail ? 1 : 0;
+}

@@ -5,8 +5,13 @@
 #include "widget.h"
 #include "quotes.h"
 #include "quotedlg.h"
+#include "feststyle.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
+#ifdef GDK_WINDOWING_X11
+#include <gdk/gdkx.h>
+#include <X11/Xlib.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +51,22 @@ static void write_pos(gint x, gint y) {
     g_free(d);
     g_free(dir);
     g_free(p);
+}
+
+/* 按 CSS name 递归查找子控件（用于验证节日样式 CSS 是否命中） */
+static GtkWidget *find_by_name(GtkWidget *w, const char *name) {
+    if (!w) return NULL;
+    const char *n = gtk_widget_get_name(w);
+    if (n && strcmp(n, name) == 0) return w;
+    if (GTK_IS_CONTAINER(w)) {
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList *it = ch; it; it = it->next) {
+            GtkWidget *f = find_by_name((GtkWidget *)it->data, name);
+            if (f) { g_list_free(ch); return f; }
+        }
+        g_list_free(ch);
+    }
+    return NULL;
 }
 
 int main(int argc, char **argv) {
@@ -119,7 +140,9 @@ int main(int argc, char **argv) {
         gchar *p = pos_file();
         gchar *dir = g_path_get_dirname(p);
         g_mkdir_with_parents(dir, 0700);
-        gchar *d = g_strdup_printf("300,200,320,190\n");
+        /* 记住的尺寸要高于内容最小高度（加了「今日待办」区块后约 200），
+         * 否则 GTK 会按最小高度夹住，测的就不是"恢复"而是"夹取"了 */
+        gchar *d = g_strdup_printf("300,200,320,250\n");
         g_file_set_contents(p, d, -1, NULL);
         g_free(d);
         g_free(dir);
@@ -133,7 +156,7 @@ int main(int argc, char **argv) {
         gtk_window_get_size(GTK_WINDOW(w2), &ww, &hh);
         gtk_window_get_position(GTK_WINDOW(w2), &xx, &yy);
         printf("     恢复尺寸: %dx%d @ (%d,%d)\n", ww, hh, xx, yy);
-        CHECK(ww == 320 && hh == 190, "记住的尺寸 320x190 已恢复");
+        CHECK(ww == 320 && hh == 250, "记住的尺寸 320x250 已恢复");
         CHECK(xx == 300 || yy == 200, "记住的位置已应用");
         gtk_widget_destroy(w2);
     }
@@ -229,6 +252,29 @@ int main(int argc, char **argv) {
         gtk_window_get_size(GTK_WINDOW(w), &ww1, &hh1);
         printf("     极限缩小后: %dx%d\n", ww1, hh1);
         CHECK(ww1 >= 140, "宽度被下限 140 夹住");
+    }
+
+    printf("\n[6a] 置顶浮窗用 override-redirect 防止被同层窗口盖住导致闪烁\n");
+    {
+#ifdef GDK_WINDOWING_X11
+        GdkWindow *gw = gtk_widget_get_window(w);
+        CHECK(gw != NULL, "浮窗 GdkWindow 已 realize");
+        if (gw) {
+            Window xw = GDK_WINDOW_XID(gw);
+            Display *xdpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
+            XWindowAttributes attrs = {0};
+            int xr = (xdpy && xw) ? XGetWindowAttributes(xdpy, xw, &attrs) : 0;
+            if (xr != 0) {   /* XGetWindowAttributes 返回 Status：非 0 为成功 */
+                printf("     X override_redirect = %d\n", attrs.override_redirect);
+                CHECK(attrs.override_redirect == True,
+                      "浮窗是 override-redirect（其它窗口 raise 也盖不到 → 不闪烁）");
+            } else {
+                CHECK(0, "读取浮窗 X 属性失败");
+            }
+        }
+#else
+        printf("     （非 X11 后端，跳过 override-redirect 检查）\n");
+#endif
     }
 
     printf("\n[6b] 拖动靠近屏幕边缘自动吸附\n");
@@ -659,6 +705,85 @@ int main(int argc, char **argv) {
         quotes_free(q);
         g_unlink(qp);
         g_free(qp);
+    }
+
+    /* ========== 节日字体/颜色配置与浮窗 CSS ========== */
+    printf("\n[13] 节日字体/颜色配置（feststyle.json）\n");
+    {
+        char *fp = feststyle_default_path();
+        g_unlink(fp);
+        FestStyleModel *fs = feststyle_new(fp);
+
+        /* 默认三字段全空 */
+        const FestStyle *st0 = feststyle_get(fs);
+        CHECK(st0->font[0] == 0 && st0->size == 0 && st0->color[0] == 0,
+              "首次运行默认样式全空（沿用主题默认）");
+
+        /* 设置 + 落盘 + 读回 */
+        FestStyle want;
+        memset(&want, 0, sizeof(want));
+        snprintf(want.font, sizeof(want.font), "KaiTi");
+        want.size = 15;
+        snprintf(want.color, sizeof(want.color), "#123abc");
+        feststyle_set(fs, &want);
+        const FestStyle *st1 = feststyle_get(fs);
+        CHECK(strcmp(st1->font, "KaiTi") == 0 && st1->size == 15 &&
+              strcmp(st1->color, "#123abc") == 0, "设置后读回字体/字号/颜色一致");
+
+        /* 非法颜色被拒绝 */
+        FestStyle bad = want;
+        snprintf(bad.color, sizeof(bad.color), "red;evil");
+        feststyle_set(fs, &bad);
+        CHECK(feststyle_get(fs)->color[0] == 0, "非法颜色被拒，按空串处理");
+
+        /* 字号越界被夹紧 */
+        FestStyle big = want;
+        big.size = 999;
+        feststyle_set(fs, &big);
+        CHECK(feststyle_get(fs)->size == 96, "字号上限夹紧到 96");
+
+        /* 外部改文件 → reload_if_changed 能感知 */
+        feststyle_reset(fs);
+        const char *raw = "{\"font\":\"Serif\",\"size\":9,\"color\":\"#aabbcc\"}\n";
+        g_file_set_contents(fp, raw, -1, NULL);
+        CHECK(feststyle_reload_if_changed(fs), "文件被外部修改后检测到变化");
+        const FestStyle *st2 = feststyle_get(fs);
+        CHECK(strcmp(st2->font, "Serif") == 0 && st2->size == 9 &&
+              strcmp(st2->color, "#aabbcc") == 0, "外部修改被重载");
+
+        /* 工具函数：颜色校验 / 字体过滤 */
+        CHECK(feststyle_valid_color("#AABBCC") && !feststyle_valid_color("aabbcc") &&
+              !feststyle_valid_color("#abcd"), "颜色校验只认 #RRGGBB");
+        char clean[64];
+        feststyle_sanitize_font("Noto'Serif;CJK{}SC,X", clean, sizeof(clean));
+        CHECK(strcmp(clean, "NotoSerifCJKSCX") == 0, "字体名过滤掉 CSS 危险字符");
+
+        /* 写回自定义样式，刷新浮窗，验证 #wfest 命中新颜色 */
+        FestStyle show;
+        memset(&show, 0, sizeof(show));
+        snprintf(show.color, sizeof(show.color), "#00ff00");
+        feststyle_set(fs, &show);
+        widget_refresh(w);
+        pump();
+        /* 今日有节日时名为 wfest，仅有临近节日时名为 wfestnear */
+        GtkWidget *fest = find_by_name(w, "wfest");
+        if (!fest) fest = find_by_name(w, "wfestnear");
+        CHECK(fest != NULL, "浮窗内找到节日标签（#wfest / #wfestnear）");
+        if (fest) {
+            GdkRGBA col;
+            gtk_style_context_get_color(gtk_widget_get_style_context(fest),
+                                        GTK_STATE_FLAG_NORMAL, &col);
+            printf("     节日文字计算色: #%02x%02x%02x\n",
+                   (int)(col.red*255+0.5), (int)(col.green*255+0.5),
+                   (int)(col.blue*255+0.5));
+            CHECK(col.green > col.red && col.green > col.blue,
+                  "浮窗节日文字应用了自定义绿色");
+        }
+
+        feststyle_reset(fs);
+        feststyle_free(fs);
+        g_unlink(fp);
+        g_free(fp);
     }
 
     g_unlink(pos_file());

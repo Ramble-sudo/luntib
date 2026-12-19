@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.2.1
+Version:        1.3.0
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -60,6 +60,12 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sat Dec 19 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.3.0-1
+- 新增每日待办事项（浮窗显示、昨日未完成提醒、Markdown 详述）。
+- 新增自定义节日字体/颜色设置，系统设置改为多 TAB。
+- 修复浮窗被同层窗口盖住时闪烁、详情栏节日行 markup 解析失败、
+  待办概要二次转义、启动提醒未初始化 libnotify 导致崩溃。
+
 * Fri Dec 18 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.2.1-1
 - 7 项 UI/UX 改进：节日窗口可缩放、浮窗防闪烁/边缘吸附、提醒与提示语预览、
   多行提示语逐行左对齐、背景纹样分组与自定义。

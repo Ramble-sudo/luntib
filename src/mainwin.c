@@ -25,7 +25,11 @@
 #include "json.h"
 #include "festdlg.h"
 #include "quotedlg.h"
+#include "settingsdlg.h"
+#include "tododlg.h"
+#include "todo.h"
 #include "quotes.h"
+#include "feststyle.h"
 #include "bg.h"
 #include "widget.h"
 #include "theme.h"
@@ -69,7 +73,11 @@ struct MainWin {
 
     FestDlg *fest_dlg;        /* 节日管理对话框（懒创建，指针由它自己释放） */
     void *quote_dlg;          /* 提示语管理对话框 QuoteDlg*（懒创建） */
+    void *settings_dlg;       /* 系统设置对话框 SettingsDlg*（懒创建） */
+    void *todo_dlg;           /* 待办事项对话框 TodoDlg*（懒创建） */
+    TodoStore *todos;         /* 待办数据（与浮窗共享文件） */
     Quotes *quotes;           /* 提示语语料模型（供对话框读写） */
+    FestStyleModel *fest;     /* 节日字体/颜色配置（供浮窗/月历/详情共用） */
 
     /* ---- 显示设置 ---- */
     MainWinView view;
@@ -77,6 +85,7 @@ struct MainWin {
     gboolean show_detail;     /* 右侧详情栏是否展开 */
     BgSet *bg;                /* 背景纹样素材集（懒加载） */
     GtkCssProvider *css;      /* 当前主题的样式表，切主题时替换 */
+    GtkCssProvider *fest_css; /* 节日字体/颜色覆盖样式（高优先级） */
     char *asset_dir;          /* 资源根目录，用于找 daily/ 背景图 */
 
     /* ---- 视图容器 ---- */
@@ -203,6 +212,7 @@ static void on_detail_toggle(GtkCheckMenuItem *it, gpointer data);
 static void on_detail_collapse(GtkButton *b, gpointer data);
 static void on_detail_expand(GtkButton *b, gpointer data);
 static void on_menu_quotes(GtkMenuItem *it, gpointer data);
+static void on_settings_changed(void *data);
 
 /* 把某日详情渲染到指定容器。右侧详情栏与「日视图」共用这一套渲染，
  * async_upcoming=1 时占位并在 idle 里补算近期节日（详情栏），日视图可关掉。 */
@@ -248,10 +258,30 @@ static void render_detail_into(MainWin *mw, GtkWidget *box, const char *ymd,
                               : (strcmp(cal, "tibetan") == 0 ? "#2f5d84" : "#ad3b2c");
             const char *tag = custom ? "自定义"
                             : (strcmp(cal, "tibetan") == 0 ? "藏历" : "农历");
-            gchar *m = g_markup_printf_escaped(
-                "<span foreground='%s' weight='bold'>◆ %s</span>"
+
+            /* 自定义节日字体/颜色：覆盖语义色，并按需加 font-family/size */
+            const FestStyle *fst = mw->fest ? feststyle_get(mw->fest) : NULL;
+            char fam[96] = "";
+            if (fst && fst->font[0]) feststyle_sanitize_font(fst->font, fam, sizeof(fam));
+            if (fst && fst->color[0]) color = fst->color;
+            GString *open = g_string_new(NULL);
+            g_string_append_printf(open, "<span foreground='%s' weight='bold'", color);
+            if (fam[0]) g_string_append_printf(open, " font_family='%s'", fam);
+            /* Pango markup 的 size 是 1024 分之一点；这里用近似值即可 */
+            if (fst && fst->size > 0)
+                g_string_append_printf(open, " size='%d'", fst->size * 1024);
+            g_string_append(open, ">");
+
+            /* 注意：open->str 是未转义的 <span …> 开标签，不能塞进
+             * g_markup_printf_escaped（会被转义成 &lt;span… 导致解析失败、
+             * 整行节日消失）。只对名称做转义，开标签直接拼在前面。 */
+            char *ename = g_markup_escape_text(name, -1);
+            gchar *m = g_strdup_printf(
+                "%s◆ %s</span>"
                 "<span foreground='%s' size='small'>　%s</span>",
-                color, name, "#9a9083", tag);
+                open->str, ename, "#9a9083", tag);
+            g_free(ename);
+            g_string_free(open, TRUE);
             add_markup(box, m);
             g_free(m);
         }
@@ -610,9 +640,61 @@ static void apply_theme(MainWin *mw, const char *id) {
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     mw->css = p;
 
-    /* 节日管理、提示语管理也要跟着换肤，不能仍是默认淡黄 */
+    /* 节日管理、提示语管理、系统设置也要跟着换肤，不能仍是默认淡黄 */
     if (mw->fest_dlg) festdlg_refresh_theme(mw->fest_dlg, mw->view.theme);
     if (mw->quote_dlg) quotedlg_refresh_theme(mw->quote_dlg, mw->view.theme);
+    if (mw->settings_dlg) settingsdlg_refresh_theme((SettingsDlg *)mw->settings_dlg,
+                                                    mw->view.theme);
+    if (mw->todo_dlg) tododlg_refresh_theme((TodoDlg *)mw->todo_dlg, mw->view.theme);
+}
+
+/* 把 feststyle.json 的节日字体/字号/颜色覆盖到月历格子（#cellfest 三个
+ * 变体）。详情栏节日文字用 Pango markup 画，CSS 管不到 inline foreground，
+ * 那部分在 render_detail_into 里直接取 feststyle 写进 markup。 */
+static void apply_fest_style(MainWin *mw) {
+    if (!mw || !mw->win) return;
+    const FestStyle *st = mw->fest ? feststyle_get(mw->fest) : NULL;
+
+    char fam[96] = "";
+    if (st && st->font[0]) feststyle_sanitize_font(st->font, fam, sizeof(fam));
+    int size = st ? st->size : 0;
+    const char *color = (st && st->color[0]) ? st->color : NULL;
+
+    GString *s = g_string_new(NULL);
+    g_string_append(s, "#cellfest, #cellfest.tib, #cellfest.cus { ");
+    if (fam[0])
+        g_string_append_printf(s, "font-family: '%s','Noto Serif CJK SC',serif; ", fam);
+    if (size > 0) g_string_append_printf(s, "font-size: %dpx; ", size);
+    if (color) g_string_append_printf(s, "color: %s; ", color);
+    g_string_append(s, "}\n");
+
+    GdkScreen *scr = gtk_widget_get_screen(mw->win);
+    if (mw->fest_css) {
+        if (scr) gtk_style_context_remove_provider_for_screen(scr,
+            GTK_STYLE_PROVIDER(mw->fest_css));
+        g_object_unref(mw->fest_css);
+        mw->fest_css = NULL;
+    }
+    if (!scr) { g_string_free(s, TRUE); return; }
+    GtkCssProvider *p = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(p, s->str, -1, NULL);
+    /* 比主题样式（APPLICATION）高一级，覆盖 theme_make_css 里的语义色 */
+    gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 3);
+    mw->fest_css = p;
+    g_string_free(s, TRUE);
+}
+
+/* 系统设置对话框里任一设置变更后调用。 */
+static void on_settings_changed(void *data) {
+    MainWin *mw = (MainWin *)data;
+    if (!mw) return;
+    if (mw->fest) feststyle_reload_if_changed(mw->fest);
+    apply_fest_style(mw);
+    /* 详情栏节日文字用 markup 画的，需重建才能带上新颜色/字体 */
+    render_detail(mw, mw->selected);
+    /* 浮窗下一次刷新会自行通过 mtime 重载 feststyle；这里主动触发一次 */
+    widget_refresh_last();
 }
 
 
@@ -1189,41 +1271,6 @@ void mainwin_set_view(MainWin *mw, const MainWinView *v) {
     if (mw->gridwrap) gtk_widget_queue_draw(mw->gridwrap);
 }
 
-/* ---------- 工具栏回调 ---------- */
-
-static void on_toggle_lunar(GtkCheckMenuItem *i, gpointer d) {
-    MainWin *mw = (MainWin *)d;
-    mw->view.show_lunar = gtk_check_menu_item_get_active(i) ? 1 : 0;
-    save_view(mw); rebuild_grid(mw);
-}
-static void on_toggle_tibetan(GtkCheckMenuItem *i, gpointer d) {
-    MainWin *mw = (MainWin *)d;
-    mw->view.show_tibetan = gtk_check_menu_item_get_active(i) ? 1 : 0;
-    save_view(mw); rebuild_grid(mw);
-}
-static void on_toggle_fest(GtkCheckMenuItem *i, gpointer d) {
-    MainWin *mw = (MainWin *)d;
-    mw->view.show_fest = gtk_check_menu_item_get_active(i) ? 1 : 0;
-    save_view(mw); rebuild_grid(mw);
-}
-static void on_toggle_bg(GtkCheckMenuItem *i, gpointer d) {
-    MainWin *mw = (MainWin *)d;
-    mw->view.show_bg = gtk_check_menu_item_get_active(i) ? 1 : 0;
-    save_view(mw);
-    apply_bg_class(mw);
-    if (mw->gridwrap) gtk_widget_queue_draw(mw->gridwrap);
-}
-static void on_pick_theme(GtkCheckMenuItem *i, gpointer d) {
-    MainWin *mw = (MainWin *)d;
-    if (!gtk_check_menu_item_get_active(i)) return;
-    const char *id = (const char *)g_object_get_data(G_OBJECT(i), "tid");
-    if (!id) return;
-    apply_theme(mw, id);
-    save_view(mw);
-}
-
-static GtkWidget *build_bg_menu(MainWin *mw);
-
 /* ---------- 背景纹样组 / 自定义纹样 ---------- */
 
 static void bg_apply(MainWin *mw) {
@@ -1284,182 +1331,6 @@ const char *mainwin_bg_custom(MainWin *mw) {
     return mw ? mw->view.bg_custom : "";
 }
 
-/* 选自定义图片文件。选中的路径非法（无法解码等）时保持原状并提示。 */
-static void on_bg_custom_choose(GtkMenuItem *it, gpointer d) {
-    (void)it;
-    MainWin *mw = (MainWin *)d;
-    GtkWidget *fc = gtk_file_chooser_dialog_new("选择背景纹样图片",
-        mw->win ? GTK_WINDOW(mw->win) : NULL,
-        GTK_FILE_CHOOSER_ACTION_OPEN,
-        "取消", GTK_RESPONSE_CANCEL,
-        "使用", GTK_RESPONSE_ACCEPT, NULL);
-    GtkFileFilter *ff = gtk_file_filter_new();
-    gtk_file_filter_set_name(ff, "图片（SVG / PNG / JPG / WebP）");
-    gtk_file_filter_add_pattern(ff, "*.svg");
-    gtk_file_filter_add_pattern(ff, "*.SVG");
-    gtk_file_filter_add_pattern(ff, "*.png");
-    gtk_file_filter_add_pattern(ff, "*.PNG");
-    gtk_file_filter_add_pattern(ff, "*.jpg");
-    gtk_file_filter_add_pattern(ff, "*.jpeg");
-    gtk_file_filter_add_pattern(ff, "*.JPG");
-    gtk_file_filter_add_pattern(ff, "*.JPEG");
-    gtk_file_filter_add_pattern(ff, "*.webp");
-    gtk_file_filter_add_pattern(ff, "*.WEBP");
-    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), ff);
-    char *chosen = NULL;
-    if (gtk_dialog_run(GTK_DIALOG(fc)) == GTK_RESPONSE_ACCEPT)
-        chosen = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
-    gtk_widget_destroy(fc);
-    if (!chosen) return;
-    if (!mainwin_set_bg_custom(mw, chosen)) {
-        GtkWidget *msg = gtk_message_dialog_new(mw->win ? GTK_WINDOW(mw->win) : NULL,
-            GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-            GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
-            "所选文件无法作为背景纹样使用：\n%s\n\n支持 SVG / PNG / JPG / JPEG / WebP，"
-            "且需为可正常解码的图片。", chosen);
-        gtk_window_set_title(GTK_WINDOW(msg), "背景纹样");
-        gtk_dialog_run(GTK_DIALOG(msg));
-        gtk_widget_destroy(msg);
-    }
-    g_free(chosen);
-}
-
-/* 恢复自动轮换：清掉自定义、回到按日期轮换 */
-static void on_bg_reset_auto(GtkMenuItem *it, gpointer d) {
-    (void)it;
-    MainWin *mw = (MainWin *)d;
-    mw->view.bg_group = 0;
-    mw->view.bg_pick = -1;
-    mw->view.bg_custom[0] = 0;
-    if (!mw->view.show_bg) {
-        mw->view.show_bg = 1;
-        apply_bg_class(mw);
-        rebuild_grid(mw);
-    }
-    bg_apply(mw);
-}
-
-static void on_bg_step(GtkMenuItem *i, gpointer d) {
-    MainWin *mw = (MainWin *)d;
-    int delta = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "step"));
-    mainwin_bg_step(mw, delta);
-}
-
-static void on_bg_radio(GtkCheckMenuItem *i, gpointer d) {
-    if (!gtk_check_menu_item_get_active(i)) return;
-    MainWin *mw = (MainWin *)d;
-    int g = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "bgroup"));
-    mw->view.bg_group = g;
-    mw->view.bg_pick = -1;
-    mw->view.bg_custom[0] = 0;
-    bg_apply(mw);
-}
-
-/* 生成背景纹样菜单：开关 + 图形组单选 + 翻张 + 自定义 */
-static GtkWidget *build_bg_menu(MainWin *mw) {
-    GtkWidget *menu = gtk_menu_new();
-
-    GtkWidget *i = gtk_check_menu_item_new_with_label("显示背景纹样");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(i), mw->view.show_bg);
-    g_signal_connect(i, "toggled", G_CALLBACK(on_toggle_bg), mw);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-
-    GSList *group = NULL;
-    for (int g = 0; g <= BG_GROUP_COUNT; g++) {
-        GtkWidget *it = gtk_radio_menu_item_new_with_label(group, bg_group_label(g));
-        group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(it));
-        g_object_set_data(G_OBJECT(it), "bgroup", GINT_TO_POINTER(g));
-        if (mw->view.bg_group == g && !mw->view.bg_custom[0])
-            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), TRUE);
-        g_signal_connect(it, "toggled", G_CALLBACK(on_bg_radio), mw);
-        gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
-    }
-
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-
-    i = gtk_menu_item_new_with_label("上一张纹样");
-    g_object_set_data(G_OBJECT(i), "step", GINT_TO_POINTER(-1));
-    g_signal_connect(i, "activate", G_CALLBACK(on_bg_step), mw);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-
-    i = gtk_menu_item_new_with_label("下一张纹样");
-    g_object_set_data(G_OBJECT(i), "step", GINT_TO_POINTER(1));
-    g_signal_connect(i, "activate", G_CALLBACK(on_bg_step), mw);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-
-    i = gtk_menu_item_new_with_label("自定义背景纹样…");
-    g_signal_connect(i, "activate", G_CALLBACK(on_bg_custom_choose), mw);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-
-    if (mw->view.bg_custom[0]) {
-        char *base = g_path_get_basename(mw->view.bg_custom);
-        char *lb = g_strdup_printf("当前自定义：%s", base);
-        i = gtk_menu_item_new_with_label(lb);
-        gtk_widget_set_sensitive(i, FALSE);
-        gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-        g_free(lb);
-        g_free(base);
-    }
-
-    i = gtk_menu_item_new_with_label("恢复自动轮换");
-    g_signal_connect(i, "activate", G_CALLBACK(on_bg_reset_auto), mw);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-
-    gtk_widget_show_all(menu);
-    return menu;
-}
-
-/* 生成"历法"菜单：三个勾选项，对应旧 Web 版的三个 checkbox */
-static GtkWidget *build_view_menu(MainWin *mw) {
-    GtkWidget *menu = gtk_menu_new();
-
-    GtkWidget *i = gtk_check_menu_item_new_with_label("农历");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(i), mw->view.show_lunar);
-    g_signal_connect(i, "toggled", G_CALLBACK(on_toggle_lunar), mw);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-
-    i = gtk_check_menu_item_new_with_label("藏历");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(i), mw->view.show_tibetan);
-    g_signal_connect(i, "toggled", G_CALLBACK(on_toggle_tibetan), mw);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-
-    i = gtk_check_menu_item_new_with_label("节日");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(i), mw->view.show_fest);
-    g_signal_connect(i, "toggled", G_CALLBACK(on_toggle_fest), mw);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-
-    i = gtk_menu_item_new_with_label("背景纹样…");
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(i), build_bg_menu(mw));
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-
-    gtk_widget_show_all(menu);
-    return menu;
-}
-
-/* 配色菜单：四套纸张基调 */
-static GtkWidget *build_theme_menu(MainWin *mw) {
-    GtkWidget *menu = gtk_menu_new();
-    GSList *group = NULL;
-    const Theme *all = theme_all();
-    for (int i = 0; i < theme_count(); i++) {
-        GtkWidget *it = gtk_radio_menu_item_new_with_label(group, all[i].name);
-        group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(it));
-        g_object_set_data_full(G_OBJECT(it), "tid", g_strdup(all[i].id), g_free);
-        if (strcmp(all[i].id, mw->view.theme) == 0)
-            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), TRUE);
-        g_signal_connect(it, "toggled", G_CALLBACK(on_pick_theme), mw);
-        gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
-    }
-    gtk_widget_show_all(menu);
-    return menu;
-}
-
 /* ---------- 右上角 ☰ 菜单 ---------- */
 
 static void on_mode_radio(GtkCheckMenuItem *it, gpointer data) {
@@ -1478,6 +1349,24 @@ static void on_detail_toggle(GtkCheckMenuItem *it, gpointer data) {
 static void on_menu_festivals(GtkMenuItem *it, gpointer data) {
     (void)it;
     mainwin_open_festivals((MainWin *)data);
+}
+
+/* 打开统一系统设置对话框（懒创建，整个进程共用一份设置状态） */
+void mainwin_open_settings(MainWin *mw) {
+    if (!mw) return;
+    if (!mw->settings_dlg) {
+        mw->settings_dlg = settingsdlg_create(mw, mw->fest,
+                                              on_settings_changed, mw);
+        GtkWidget *sw = settingsdlg_window((SettingsDlg *)mw->settings_dlg);
+        if (mw->win && sw)
+            gtk_window_set_transient_for(GTK_WINDOW(sw), GTK_WINDOW(mw->win));
+    }
+    settingsdlg_present((SettingsDlg *)mw->settings_dlg);
+}
+
+static void on_menu_settings(GtkMenuItem *it, gpointer data) {
+    (void)it;
+    mainwin_open_settings((MainWin *)data);
 }
 
 /* 提示语保存后：通知浮窗重载语料并刷新 */
@@ -1512,28 +1401,31 @@ static void on_menu_quotes(GtkMenuItem *it, gpointer data) {
     quotedlg_present(mw->quote_dlg);
 }
 
+static void on_todo_dlg_changed(void *data) {
+    (void)data;
+    widget_refresh_last();
+}
+
+void mainwin_open_todos(MainWin *mw, const char *ymd, gboolean focus_new) {
+    if (!mw) return;
+    if (!mw->todos) mw->todos = todo_new(NULL);
+    if (!mw->todo_dlg) {
+        mw->todo_dlg = tododlg_create(mw->todos, on_todo_dlg_changed, mw);
+        GtkWidget *tw = tododlg_window((TodoDlg *)mw->todo_dlg);
+        if (mw->win && tw)
+            gtk_window_set_transient_for(GTK_WINDOW(tw), GTK_WINDOW(mw->win));
+    }
+    tododlg_present((TodoDlg *)mw->todo_dlg, ymd, focus_new);
+}
+
+static void on_menu_todos(GtkMenuItem *it, gpointer data) {
+    (void)it;
+    mainwin_open_todos((MainWin *)data, NULL, FALSE);
+}
+
 static void on_menu_about(GtkMenuItem *it, gpointer data) {
     (void)it; (void)data;
     mainwin_open_about(NULL);
-}
-
-/* 系统配置子菜单：复用现有的历法开关 / 配色菜单逻辑 */
-static GtkWidget *build_sysconfig_menu(MainWin *mw) {
-    GtkWidget *menu = gtk_menu_new();
-
-    GtkWidget *sec = gtk_menu_item_new_with_label("历法与背景");
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), sec);
-    /* 把 build_view_menu 的各项搬过来作为一个子菜单 */
-    GtkWidget *sub = build_view_menu(mw);
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(sec), sub);
-
-    sec = gtk_menu_item_new_with_label("配色主题");
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), sec);
-    sub = build_theme_menu(mw);
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(sec), sub);
-
-    gtk_widget_show_all(menu);
-    return menu;
 }
 
 static GtkWidget *build_hamburger_menu(MainWin *mw) {
@@ -1564,12 +1456,16 @@ static GtkWidget *build_hamburger_menu(MainWin *mw) {
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_festivals), mw);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
+    it = gtk_menu_item_new_with_label("待办事项");
+    g_signal_connect(it, "activate", G_CALLBACK(on_menu_todos), mw);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+
     it = gtk_menu_item_new_with_label("提示语管理");
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_quotes), mw);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
-    GtkWidget *cfg = gtk_menu_item_new_with_label("系统配置");
-    gtk_menu_item_set_submenu(GTK_MENU_ITEM(cfg), build_sysconfig_menu(mw));
+    GtkWidget *cfg = gtk_menu_item_new_with_label("系统设置…");
+    g_signal_connect(cfg, "activate", G_CALLBACK(on_menu_settings), mw);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), cfg);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
@@ -1620,6 +1516,10 @@ MainWin *mainwin_create(Engine *engine) {
 
     /* 样式表要等窗口存在后才有 screen 可用 */
     apply_theme(mw, mw->view.theme);
+
+    /* 节日字体/颜色：共享配置文件，覆盖月历格子节日文字 */
+    mw->fest = feststyle_new(NULL);
+    apply_fest_style(mw);
 
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_name(root, "mwroot");
@@ -1839,7 +1739,17 @@ void mainwin_destroy(MainWin *mw) {
     if (mw->upc_id) { g_source_remove(mw->upc_id); mw->upc_id = 0; }
     if (mw->fest_dlg) { festdlg_destroy(mw->fest_dlg); mw->fest_dlg = NULL; }
     if (mw->quote_dlg) { quotedlg_destroy(mw->quote_dlg); mw->quote_dlg = NULL; }
+    if (mw->settings_dlg) {
+        settingsdlg_destroy((SettingsDlg *)mw->settings_dlg);
+        mw->settings_dlg = NULL;
+    }
+    if (mw->todo_dlg) {
+        tododlg_destroy((TodoDlg *)mw->todo_dlg);
+        mw->todo_dlg = NULL;
+    }
+    if (mw->todos) { todo_free(mw->todos); mw->todos = NULL; }
     if (mw->quotes) { quotes_free(mw->quotes); mw->quotes = NULL; }
+    if (mw->fest) { feststyle_free(mw->fest); mw->fest = NULL; }
     if (mw->month_data) { json_free(mw->month_data); mw->month_data = NULL; }
     if (mw->upc_data) { json_free(mw->upc_data); mw->upc_data = NULL; }
     if (mw->css) {
@@ -1849,6 +1759,14 @@ void mainwin_destroy(MainWin *mw) {
             scr, GTK_STYLE_PROVIDER(mw->css));
         g_object_unref(mw->css);
         mw->css = NULL;
+    }
+    if (mw->fest_css) {
+        GdkScreen *scr = mw->win ? gtk_widget_get_screen(mw->win)
+                                 : gdk_screen_get_default();
+        if (scr) gtk_style_context_remove_provider_for_screen(
+            scr, GTK_STYLE_PROVIDER(mw->fest_css));
+        g_object_unref(mw->fest_css);
+        mw->fest_css = NULL;
     }
     if (mw->bg) { bg_free(mw->bg); mw->bg = NULL; }
     g_free(mw->asset_dir);
@@ -1927,7 +1845,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.2.1　·　MIT 许可");
+        "版本 1.3.0　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

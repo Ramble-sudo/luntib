@@ -11,7 +11,12 @@
 #include "widget.h"
 #include "quotedlg.h"
 #include "quotes.h"
+#include "settingsdlg.h"
+#include "feststyle.h"
+#include "todo.h"
+#include "tododlg.h"
 #include <gtk/gtk.h>
+#include <glib/gstdio.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -273,6 +278,45 @@ int main(int argc, char **argv) {
         g_free(qp);
     }
 
+    /* ---- 10b) 多 TAB 系统设置对话框（三页各渲染一张） ---- */
+    {
+        char *fp = g_build_filename(dir, "feststyle.json", NULL);
+        FestStyleModel *fs = feststyle_new(fp);
+        SettingsDlg *sd = settingsdlg_create(mw, fs, NULL, NULL);
+        settingsdlg_present(sd);
+        pump(6);
+
+        GtkWidget *sdwin = settingsdlg_window(sd);
+        GtkWidget *nb = NULL;
+        /* 找 notebook */
+        {
+            GList *stack = g_list_append(NULL, sdwin);
+            while (stack && !nb) {
+                GtkWidget *w = (GtkWidget *)stack->data;
+                stack = g_list_delete_link(stack, stack);
+                if (GTK_IS_NOTEBOOK(w)) { nb = w; break; }
+                if (GTK_IS_CONTAINER(w)) {
+                    GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+                    for (GList *i = ch; i; i = i->next)
+                        stack = g_list_append(stack, i->data);
+                    g_list_free(ch);
+                }
+            }
+            g_list_free(stack);
+        }
+        const char *tabs[] = {"display", "theme", "fest"};
+        for (int i = 0; i < 3 && nb; i++) {
+            gtk_notebook_set_current_page(GTK_NOTEBOOK(nb), i);
+            pump(6);
+            snprintf(path, sizeof(path), "%s-settings-%s.png", prefix, tabs[i]);
+            dump_widget(sdwin, path, 1);
+        }
+
+        settingsdlg_destroy(sd);
+        feststyle_free(fs);
+        g_free(fp);
+    }
+
     /* ---- 11) 回归：周/日视图后切回月视图，月历不能是空白 ----
      * 之前 apply_mode 的月视图分支只改标题不加载数据，rebuild_grid 看到
      * month_data==NULL 就清空返回 → 空白。这里按用户复现路径走一遍：
@@ -423,6 +467,62 @@ int main(int argc, char **argv) {
 
         quotes_free(q);
         g_free(defq);
+    }
+
+    /* ---- 14) 每日待办：浮窗待办区 + 管理对话框 + 详情弹窗 ---- */
+    {
+        char *tpath = todo_default_path();   /* 与浮窗共用 XDG 下的同一份 */
+        g_unlink(tpath);
+        TodoStore *ts = todo_new(tpath);
+        /* 今天的两条（一条未完成、一条已完成）+ 昨天未完成一条 */
+        char today[16], yest[16];
+        todo_date_today(today, sizeof(today));
+        todo_date_shift(today, -1, yest, sizeof(yest));
+        char *t1 = todo_add(ts, "写周报", "给本周工作收个尾",
+            "# 本周工作周报\n\n- 完成 **农历藏历对照** 修复\n- 进行中：待办事项功能\n- 待办：补充测试\n\n"
+            "> 下周一前发到群里\n\n`make test` 全通过后再发", today);
+        char *t2 = todo_add(ts, "买菜", "西红柿、鸡蛋", "## 清单\n1. 西红柿\n2. 鸡蛋", today);
+        todo_set_done(ts, t2, TRUE);
+        char *t3 = todo_add(ts, "昨天的活", "还没做完，今天继续", "", yest);
+        (void)t1; (void)t3;
+
+        /* 14a) 浮窗待办区 */
+        GtkWidget *wg4 = widget_create(e, NULL, NULL);
+        gtk_widget_show_all(wg4);
+        pump(5);
+        snprintf(path, sizeof(path), "%s-widget-todo.png", prefix);
+        dump_widget(wg4, path, 0);
+
+        /* 14b) 管理对话框 */
+        TodoDlg *td = tododlg_create(ts, NULL, NULL);
+        tododlg_present(td, today, TRUE);
+        pump(6);
+        snprintf(path, sizeof(path), "%s-tododlg.png", prefix);
+        dump_widget(tododlg_window(td), path, 1);
+
+        /* 14c) 详情弹窗（Markdown 渲染）。在独立主循环里展示再截图 */
+        todo_detail_dialog(ts, t1, NULL, NULL, NULL);
+        pump(6);
+        GtkWidget *det = NULL;
+        GList *wins2 = gtk_window_list_toplevels();
+        for (GList *i = wins2; i; i = i->next) {
+            GtkWidget *w = GTK_WIDGET(i->data);
+            const char *t = gtk_window_get_title(GTK_WINDOW(w));
+            if (t && strcmp(t, "待办详情") == 0 && gtk_widget_get_visible(w)) { det = w; break; }
+        }
+        g_list_free(wins2);
+        if (det) {
+            snprintf(path, sizeof(path), "%s-todo-detail.png", prefix);
+            dump_widget(det, path, 1);
+            gtk_widget_destroy(det);
+        } else {
+            fprintf(stderr, "没找到待办详情窗口\n");
+        }
+
+        tododlg_destroy(td);
+        gtk_widget_destroy(wg4);
+        todo_free(ts);
+        g_free(tpath);
     }
 
     mainwin_destroy(mw);

@@ -102,12 +102,18 @@ static gchar *config_dir(void) {
 
 /* ---------- 主窗口 ---------- */
 
-static void fire_notification(const char *title, const char *body);
+static gboolean fire_notification(const char *title, const char *body);
 
 /* 主窗口的提醒预览请求转发到桌面通知（与真正触发提醒走同一套 libnotify） */
 static void on_mainwin_notify(const char *title, const char *body, void *data) {
     (void)data;
     fire_notification(title, body);
+}
+
+/* 浮窗的「昨日未完成待办」提醒转发到桌面通知 */
+static gboolean on_widget_notify(const char *title, const char *body, void *data) {
+    (void)data;
+    return fire_notification(title, body);
 }
 
 static void ensure_mainwin(void) {
@@ -198,6 +204,13 @@ static void on_menu_festivals(GtkMenuItem *item, gpointer data) {
     open_festivals();
 }
 
+static void on_menu_todos(GtkMenuItem *item, gpointer data) {
+    (void)item; (void)data;
+    ensure_mainwin();
+    mainwin_show(g_mainwin);
+    mainwin_open_todos(g_mainwin, NULL, TRUE);
+}
+
 static void on_menu_refresh(GtkMenuItem *item, gpointer data) {
     (void)item; (void)data;
     refresh_everything();
@@ -229,6 +242,10 @@ static GtkWidget *build_menu(GApplication *app) {
 
     item = gtk_menu_item_new_with_label("节日管理");
     g_signal_connect(item, "activate", G_CALLBACK(on_menu_festivals), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+
+    item = gtk_menu_item_new_with_label("待办事项");
+    g_signal_connect(item, "activate", G_CALLBACK(on_menu_todos), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
@@ -433,9 +450,19 @@ static int parse_hhmm(const char *s) {
     return 480;
 }
 
-static void fire_notification(const char *title, const char *body) {
+/* 发送一条桌面通知。返回 FALSE 表示"根本没送出去、可以稍后重试"
+ * （目前只有 libnotify 尚未初始化这一种情况）；返回 TRUE 表示已交给
+ * 通知服务，之后 show 失败（比如没装通知守护进程）也不重试。
+ *
+ * 注意：libnotify 的 notify_notification_show() 在未 notify_init() 时会
+ * 直接 Bail out! 让整个进程 SIGABRT，所以这里必须先守卫。 */
+static gboolean fire_notification(const char *title, const char *body) {
+    if (!notify_is_initted()) {
+        g_debug("libnotify 尚未初始化，跳过通知：%s", title ? title : "");
+        return FALSE;
+    }
     NotifyNotification *n = notify_notification_new(title, body, "luntib");
-    if (!n) return;
+    if (!n) return FALSE;
     notify_notification_set_timeout(n, 10000);  /* 10 秒 */
     notify_notification_set_urgency(n, NOTIFY_URGENCY_NORMAL);
     GError *err = NULL;
@@ -443,6 +470,7 @@ static void fire_notification(const char *title, const char *body) {
         if (err) { g_debug("通知发送失败: %s", err->message); g_error_free(err); }
     }
     g_object_unref(n);
+    return TRUE;
 }
 
 /* 每分钟检查一次到期的节日提醒 */
@@ -541,6 +569,8 @@ static void on_startup(GApplication *app, gpointer data) {
 
     /* 挂件与主窗口共享同一个引擎 */
     g_widget = widget_create(g_engine, widget_open_cb, NULL);
+    /* 待办提醒走与节日提醒相同的桌面通知通道 */
+    widget_set_notify_cb(g_widget, on_widget_notify, NULL);
 
     /* 托盘图标（可选；没有 SNI host 时仅提示，不影响主窗口与挂件） */
     gchar *icon_path = find_icon_theme_path();
@@ -553,6 +583,18 @@ static void on_startup(GApplication *app, gpointer data) {
         fprintf(stderr, "未找到图标目录 assets/icons，跳过托盘图标\n");
     }
 
+    /* 通知：初始化 libnotify 并每分钟检查一次到期的节日提醒。
+     * 必须放在任何 widget_refresh 之前 —— widget_show() / refresh_everything()
+     * 都会触发 widget_refresh → maybe_notify_overdue → fire_notification，
+     * 若那时还没 notify_init，libnotify 会直接 Bail out! 让进程 SIGABRT。
+     * 没有通知守护进程时 notify_init 仍会成功，只是 show 静默失败，不影响主程序。 */
+    if (notify_init("luntib")) {
+        check_reminders(NULL);
+        g_timeout_add_seconds(60, check_reminders, NULL);
+    } else {
+        g_debug("libnotify 初始化失败，节日桌面提醒不可用");
+    }
+
     /* 先显示再定位，保证拿到真实窗口尺寸；同时重新置顶 */
     gtk_widget_show_all(g_widget);
     while (gtk_events_pending()) gtk_main_iteration();
@@ -562,15 +604,6 @@ static void on_startup(GApplication *app, gpointer data) {
     refresh_everything();
     check_day_change(NULL);
     g_timeout_add_seconds(30, check_day_change, NULL);
-
-    /* 节日提醒：初始化 libnotify 并每分钟检查一次到期项。
-     * 没有通知守护进程时 notify_init 仍会成功，只是 show 静默失败，不影响主程序。 */
-    if (notify_init("luntib")) {
-        check_reminders(NULL);
-        g_timeout_add_seconds(60, check_reminders, NULL);
-    } else {
-        g_debug("libnotify 初始化失败，节日桌面提醒不可用");
-    }
 
     g_message("藏汉双历已启动（%s%s）",
               g_indicator ? "托盘图标 + 桌面挂件" : "桌面挂件",

@@ -1,0 +1,237 @@
+/* test_settings.c —— 统一多 TAB 系统设置对话框测试
+ *
+ * 覆盖：
+ *   1. 主窗口菜单入口能懒创建设置对话框
+ *   2. 对话框是 GtkNotebook，含三页（显示与历法 / 主题与背景 / 节日字体与颜色）
+ *   3. 三个分页的关键控件存在、可切换
+ *   4. 节日字体/颜色改动写入 feststyle.json，关闭重开后仍保持
+ *   5. 显示开关/主题改动写回 view.json
+ *   6. 反复开关对话框不崩溃（隐藏复用）
+ *
+ * 用法：./test_settings   （无头环境需 Xvfb）
+ */
+#include "engine.h"
+#include "mainwin.h"
+#include "feststyle.h"
+#include "json.h"
+#include <gtk/gtk.h>
+#include <glib/gstdio.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_fail = 0;
+#define CHECK(cond, msg) do { \
+    if (cond) printf("  ✓ %s\n", msg); \
+    else { printf("  ✗ %s\n", msg); g_fail++; } \
+} while (0)
+
+static void pump(int n) {
+    for (int i = 0; i < n; i++) {
+        while (gtk_events_pending()) gtk_main_iteration();
+        g_usleep(6000);
+    }
+}
+
+static GtkWidget *find_window(const char *title) {
+    GtkWidget *hit = NULL;
+    GList *wins = gtk_window_list_toplevels();
+    for (GList *i = wins; i; i = i->next) {
+        GtkWidget *w = GTK_WIDGET(i->data);
+        const char *t = gtk_window_get_title(GTK_WINDOW(w));
+        if (t && strcmp(t, title) == 0) { hit = w; break; }
+    }
+    g_list_free(wins);
+    return hit;
+}
+
+/* 按 name 递归收集控件 */
+static void collect(GtkWidget *root, const char *name, GList **out) {
+    if (!root) return;
+    const char *n = gtk_widget_get_name(root);
+    if (n && strcmp(n, name) == 0) *out = g_list_append(*out, root);
+    if (!GTK_IS_CONTAINER(root)) return;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    for (GList *i = ch; i; i = i->next)
+        collect(GTK_WIDGET(i->data), name, out);
+    g_list_free(ch);
+}
+
+/* 找 notebook（任意层级第一个） */
+static GtkWidget *find_notebook(GtkWidget *root) {
+    if (!root) return NULL;
+    if (GTK_IS_NOTEBOOK(root)) return root;
+    if (!GTK_IS_CONTAINER(root)) return NULL;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    GtkWidget *hit = NULL;
+    for (GList *i = ch; i && !hit; i = i->next)
+        hit = find_notebook(GTK_WIDGET(i->data));
+    g_list_free(ch);
+    return hit;
+}
+
+static GtkWidget *find_entry(GtkWidget *root) {
+    if (!root) return NULL;
+    if (GTK_IS_ENTRY(root)) return root;
+    if (!GTK_IS_CONTAINER(root)) return NULL;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    GtkWidget *hit = NULL;
+    for (GList *i = ch; i && !hit; i = i->next)
+        hit = find_entry(GTK_WIDGET(i->data));
+    g_list_free(ch);
+    return hit;
+}
+
+static GtkWidget *find_spin(GtkWidget *root) {
+    if (!root) return NULL;
+    if (GTK_IS_SPIN_BUTTON(root)) return root;
+    if (!GTK_IS_CONTAINER(root)) return NULL;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    GtkWidget *hit = NULL;
+    for (GList *i = ch; i && !hit; i = i->next)
+        hit = find_spin(GTK_WIDGET(i->data));
+    g_list_free(ch);
+    return hit;
+}
+
+int main(int argc, char **argv) {
+    /* 隔离配置：必须在 gtk_init 之前设置，GLib 会缓存 config dir */
+    const char *cfg = "/tmp/luntib-settings-test";
+    g_setenv("XDG_CONFIG_HOME", cfg, TRUE);
+    g_mkdir_with_parents(cfg, 0700);
+
+    gtk_init(&argc, &argv);
+
+    Engine *e = engine_new(cfg);
+    if (!e) { fprintf(stderr, "引擎初始化失败\n"); return 1; }
+
+    MainWin *mw = mainwin_create(e);
+    mainwin_show(mw);
+    pump(30);
+
+    printf("\n[1] 打开系统设置对话框\n");
+    mainwin_open_settings(mw);
+    pump(6);
+    GtkWidget *win = find_window("系统设置");
+    CHECK(win != NULL, "系统设置窗口已创建");
+    if (!win) { mainwin_destroy(mw); engine_free(e); return 1; }
+
+    printf("\n[2] 多 TAB 结构\n");
+    GtkWidget *nb = find_notebook(win);
+    CHECK(nb != NULL && GTK_IS_NOTEBOOK(nb), "对话框内含 GtkNotebook");
+    if (nb) {
+        int np = gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb));
+        printf("     页数: %d\n", np);
+        CHECK(np == 3, "共 3 个分页");
+        if (np >= 3) {
+            GtkWidget *l0 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
+                               gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 0));
+            GtkWidget *l1 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
+                               gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 1));
+            GtkWidget *l2 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
+                               gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 2));
+            const char *t0 = gtk_label_get_text(GTK_LABEL(l0));
+            const char *t1 = gtk_label_get_text(GTK_LABEL(l1));
+            const char *t2 = gtk_label_get_text(GTK_LABEL(l2));
+            CHECK(strcmp(t0, "显示与历法") == 0, "第 1 页标题为『显示与历法』");
+            CHECK(strcmp(t1, "主题与背景") == 0, "第 2 页标题为『主题与背景』");
+            CHECK(strcmp(t2, "节日字体与颜色") == 0, "第 3 页标题为『节日字体与颜色』");
+
+            /* 逐页切换不崩溃 */
+            for (int i = 0; i < np; i++) {
+                gtk_notebook_set_current_page(GTK_NOTEBOOK(nb), i);
+                pump(2);
+            }
+            CHECK(TRUE, "三个分页依次切换正常");
+        }
+    }
+
+    printf("\n[3] 节日字体/颜色设置写盘\n");
+    /* 切到第 3 页 */
+    if (nb) gtk_notebook_set_current_page(GTK_NOTEBOOK(nb), 2);
+    pump(3);
+    GtkWidget *entry = find_entry(win);
+    GtkWidget *spin = find_spin(win);
+    CHECK(entry != NULL, "字体输入框存在");
+    CHECK(spin != NULL, "字号输入框存在");
+    GList *previews = NULL;
+    collect(win, "sfpreview", &previews);
+    CHECK(previews != NULL, "节日样式预览标签存在");
+    g_list_free(previews);
+
+    if (entry && spin) {
+        gtk_entry_set_text(GTK_ENTRY(entry), "KaiTi");
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), 20);
+        pump(4);
+
+        char *fp = g_build_filename(cfg, "luntib", "feststyle.json", NULL);
+        char *txt = NULL;
+        gboolean ok = g_file_get_contents(fp, &txt, NULL, NULL);
+        CHECK(ok, "feststyle.json 已写入");
+        if (ok && txt) {
+            Json *j = json_parse(txt, NULL, 0);
+            CHECK(j != NULL, "feststyle.json 是合法 JSON");
+            if (j) {
+                CHECK(strcmp(json_get_str(j, "font"), "KaiTi") == 0,
+                      "字体写入为 KaiTi");
+                CHECK(json_get_int(j, "size") == 20, "字号写入为 20");
+                json_free(j);
+            }
+            g_free(txt);
+        }
+        g_free(fp);
+    }
+
+    printf("\n[4] 关闭后重开保持设置\n");
+    gtk_widget_hide(win);
+    pump(3);
+    mainwin_open_settings(mw);
+    pump(4);
+    win = find_window("系统设置");
+    CHECK(win != NULL, "设置对话框复用（未销毁）");
+    if (win) {
+        GtkWidget *e2 = find_entry(win);
+        if (e2)
+            CHECK(strcmp(gtk_entry_get_text(GTK_ENTRY(e2)), "KaiTi") == 0,
+                  "重开后字体仍为 KaiTi");
+    }
+
+    printf("\n[5] 显示开关写回 view.json\n");
+    {
+        MainWinView v;
+        mainwin_get_view(mw, &v);
+        CHECK(v.show_lunar == 1 && v.show_fest == 1, "默认农历/节日开启");
+        /* 直接通过公开接口切换，验证写盘 */
+        v.show_lunar = 0;
+        mainwin_set_view(mw, &v);
+        char *vp = g_build_filename(cfg, "luntib", "view.json", NULL);
+        char *txt = NULL;
+        if (g_file_get_contents(vp, &txt, NULL, NULL) && txt) {
+            Json *j = json_parse(txt, NULL, 0);
+            if (j) {
+                CHECK(!json_get_bool(j, "lunar"), "view.json 中农历开关关闭");
+                json_free(j);
+            }
+            g_free(txt);
+        }
+        g_free(vp);
+        v.show_lunar = 1;
+        mainwin_set_view(mw, &v);
+    }
+
+    printf("\n[6] 反复开关不崩溃\n");
+    for (int i = 0; i < 5; i++) {
+        mainwin_open_settings(mw);
+        pump(2);
+        win = find_window("系统设置");
+        if (win) gtk_widget_hide(win);
+        pump(2);
+    }
+    CHECK(TRUE, "设置对话框反复开关 5 次正常");
+
+    mainwin_destroy(mw);
+    engine_free(e);
+
+    printf("\n%s (失败 %d 项)\n\n", g_fail ? "有测试未通过" : "全部通过", g_fail);
+    return g_fail ? 1 : 0;
+}

@@ -67,8 +67,15 @@ MainViewMode mainwin_get_mode(MainWin *mw);
 void mainwin_set_detail_visible(MainWin *mw, gboolean visible);
 gboolean mainwin_get_detail_visible(MainWin *mw);
 
+/* 打开统一「系统设置」对话框（多 TAB）。重复调用只置前。 */
+void mainwin_open_settings(MainWin *mw);
+
 /* 打开"关于"对话框。 */
 void mainwin_open_about(MainWin *mw);
+
+/* 打开「待办事项」管理对话框。ymd 指定日期（NULL/空=今天），
+ * focus_new=TRUE 时打开后直接聚焦新建标题输入框。 */
+void mainwin_open_todos(MainWin *mw, const char *ymd, gboolean focus_new);
 
 /* 桌面通知回调（节日提醒预览用）。tray.c 在启动时注册；
  * 未注册时 mainwin_preview_notification 返回 FALSE 且不阻塞。 */

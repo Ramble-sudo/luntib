@@ -145,6 +145,13 @@ static gboolean builtin_dialog_auto(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+/* 统计 Gtk 域 WARNING 条数（判断 markup 解析是否报错） */
+static void count_gtk_warning(const gchar *domain, GLogLevelFlags level,
+                              const gchar *message, gpointer data) {
+    (void)domain; (void)level; (void)message;
+    (*(int *)data)++;
+}
+
 static int custom_count(Engine *e) {
     char *js = engine_custom_list(e);
     Json *a = json_parse(js, NULL, 0);
@@ -520,6 +527,86 @@ int main(int argc, char **argv) {
             GtkWidget *dlg_left = find_window("配置提醒 — 中秋");
             CHECK(dlg_left == NULL, "点取消后弹窗已关闭");
         }
+    }
+
+    printf("\n[13] 主窗口详情栏的节日条目（markup 不能坏）\n");
+    {
+        /* 之前这里把未转义的 <span …> 开标签塞进 g_markup_printf_escaped，
+         * 整行被转义成 &lt;span… 导致 Pango 解析失败、今日节日一行直接消失，
+         * 日志里只留下一条 Gtk-WARNING。这条回归测试同时盯住警告与渲染结果。 */
+        static int gtk_warn = 0;
+        gtk_warn = 0;
+        guint warn_handler = g_log_set_handler("Gtk",
+            G_LOG_LEVEL_WARNING, count_gtk_warning, &gtk_warn);
+
+        /* 造一条今日必然命中的自定义节日，名称里带 & < > 验证转义 */
+        GDateTime *now = g_date_time_new_now_local();
+        int yy = g_date_time_get_year(now), mm = g_date_time_get_month(now),
+            dd = g_date_time_get_day_of_month(now);
+        g_date_time_unref(now);
+        char mjs[64];
+        snprintf(mjs, sizeof(mjs), "%04d-%02d-%02d", yy, mm, dd);
+        char *mj = engine_month_json(e, yy, mm);
+        Json *mon = json_parse(mj, NULL, 0);
+        free(mj);
+        int tday = 1;
+        for (int i = 0; i < json_len(json_get(mon, "days")); i++) {
+            char p[48];
+            snprintf(p, sizeof(p), "days.%d.isToday", i);
+            if (json_get_bool(mon, p)) {
+                /* 取该日藏历日号（everyMonth 规则按藏历日匹配） */
+                char q[48];
+                snprintf(q, sizeof(q), "days.%d.tibetanDay", i);
+                tday = json_get_int(mon, q);
+                break;
+            }
+        }
+        json_free(mon);
+
+        char rule[256];
+        snprintf(rule, sizeof(rule),
+            "{\"calendar\":\"tibetan\",\"month\":0,\"day\":%d,"
+            "\"everyMonth\":true,\"name\":\"测试 & 节<一>\",\"short\":\"测试\"}",
+            tday > 0 ? tday : 1);
+        char *err = engine_custom_add(e, rule);
+        CHECK(err == NULL, "添加今日测试节日（名称含 & < >）");
+        if (err) free(err);
+
+        mainwin_refresh(mw);
+        pump(8);
+
+        /* 详情栏容器名为 detail，找出其中所有 label 的纯文本 */
+        GList *boxes = NULL;
+        collect_by_name(mainwin_widget(mw), "detail", &boxes);
+        int hit = 0;
+        for (GList *b = boxes; b && !hit; b = b->next) {
+            GList *labs = NULL;
+            collect_by_name(GTK_WIDGET(b->data), "GtkLabel", &labs);
+            for (GList *i = labs; i && !hit; i = i->next) {
+                const char *txt = gtk_label_get_text(GTK_LABEL(i->data));
+                if (txt && strstr(txt, "◆ 测试 & 节<一>")) hit = 1;
+                /* 不允许出现被二次转义的痕迹 */
+                if (txt && strstr(txt, "&lt;span")) hit = -1;
+            }
+            g_list_free(labs);
+        }
+        g_list_free(boxes);
+        printf("     命中=%d  警告=%d  日期 %s 藏历日 %d\n", hit, gtk_warn, mjs, tday);
+        CHECK(hit == 1, "今日节日整行渲染出来（含 ◆ 与原文名称）");
+        CHECK(hit != -1, "没有被转义成 &lt;span 的坏 markup");
+        CHECK(gtk_warn == 0, "渲染时没有 Gtk-WARNING（markup 解析成功）");
+
+        g_log_remove_handler("Gtk", warn_handler);
+        char *cl = engine_custom_list(e);
+        Json *ca = json_parse(cl, NULL, 0);
+        if (json_len(ca) > 0) {
+            const char *id = json_get_str(json_path(ca, "0"), "id");
+            if (id && *id) { char *e2 = engine_custom_remove(e, id); if (e2) free(e2); }
+        }
+        json_free(ca);
+        free(cl);
+        mainwin_refresh(mw);
+        pump(4);
     }
 
     mainwin_destroy(mw);

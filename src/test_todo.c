@@ -1,0 +1,161 @@
+/* test_todo.c —— 待办事项数据模型测试（无 GTK，无显示环境要求）
+ *
+ * 覆盖：增删改、完成/取消（记录 done_at）、按日筛选（未完成在前）、
+ * 跨日未完成提醒汇总、日期工具、单行化、外部修改重载、落盘 JSON 合法性。
+ */
+#include "todo.h"
+#include "json.h"
+#include <glib.h>
+#include <glib/gstdio.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_fail = 0;
+#define CHECK(cond, msg) do { \
+    if (cond) printf("  ✓ %s\n", msg); \
+    else { printf("  ✗ %s\n", msg); g_fail++; } \
+} while (0)
+
+int main(void) {
+    char *path = g_build_filename("/tmp", "luntib-test-todos.json", NULL);
+    g_unlink(path);
+    TodoStore *ts = todo_new(path);
+
+    printf("\n[1] 增删改与落盘\n");
+    CHECK(todo_count(ts) == 0, "初始为空");
+    char *id1 = todo_add(ts, "写周报", "给本周工作收尾", "# 周报\n\n- 完成 A\n- **进行中** B", "2026-12-18");
+    CHECK(id1 && id1[0], "新增第一条返回 id");
+    char *id2 = todo_add(ts, "买菜", "西红柿、鸡蛋", "## 清单\n1. 西红柿\n2. 鸡蛋\n`找零`", "2026-12-18");
+    char *id3 = todo_add(ts, "昨天的活", "", "", "2026-12-17");
+    CHECK(todo_count(ts) == 3, "共 3 条");
+    CHECK(todo_add(ts, "   \n  ", "x", "y", "2026-12-18") == NULL, "空标题被拒");
+
+    /* 标题/概要单行化 */
+    const TodoItem *i1 = todo_find_ptr(ts, id1);
+    CHECK(i1 && strcmp(i1->title, "写周报") == 0 && !i1->done &&
+          strcmp(i1->date, "2026-12-18") == 0, "字段正确，默认未完成");
+    char *idml = todo_add(ts, "多行\n标题\t带空白", "概要\n第二行", "d", "2026-12-18");
+    const TodoItem *im = todo_find_ptr(ts, idml);
+    CHECK(im && strcmp(im->title, "多行 标题 带空白") == 0 &&
+          strcmp(im->summary, "概要 第二行") == 0, "标题/概要压成单行");
+    todo_remove(ts, idml);
+
+    /* 修改 */
+    CHECK(todo_update(ts, id1, "写周报（改）", "更精确的概要", "新详述\n第二行", "2026-12-19"),
+          "更新成功");
+    i1 = todo_find_ptr(ts, id1);
+    CHECK(strcmp(i1->title, "写周报（改）") == 0 &&
+          strcmp(i1->detail, "新详述\n第二行") == 0 &&
+          strcmp(i1->date, "2026-12-19") == 0, "更新字段生效");
+    CHECK(!todo_update(ts, id1, "  ", "s", "d", "2026-12-19"), "更新空标题失败");
+    CHECK(!todo_update(ts, "nope", "t", "s", "d", "2026-12-19"), "更新不存在 id 失败");
+
+    printf("\n[2] 完成 / 取消完成\n");
+    CHECK(todo_set_done(ts, id2, TRUE), "标记完成");
+    const TodoItem *i2 = todo_find_ptr(ts, id2);
+    CHECK(i2->done && i2->done_at[0] != 0, "done=true 且记录完成时间");
+    CHECK(todo_set_done(ts, id2, FALSE) && !todo_find_ptr(ts, id2)->done &&
+          todo_find_ptr(ts, id2)->done_at[0] == 0, "取消完成并清空完成时间");
+
+    printf("\n[3] 按日筛选与排序\n");
+    /* 2026-12-17 的 id3 未完成；18 日有 id2；再给 18 日加一条并完成的 */
+    char *id4 = todo_add(ts, "18 日已完成", "", "", "2026-12-18");
+    todo_set_done(ts, id4, TRUE);
+    GPtrArray *d18 = todo_list_for_date(ts, "2026-12-18", TRUE);
+    CHECK(d18->len == 2, "18 日共 2 条");
+    CHECK(strcmp(((TodoItem *)g_ptr_array_index(d18, 0))->title, "买菜") == 0 &&
+          strcmp(((TodoItem *)g_ptr_array_index(d18, 1))->title, "18 日已完成") == 0,
+          "未完成排在已完成之前");
+    g_ptr_array_free(d18, TRUE);
+    GPtrArray *d18u = todo_list_for_date(ts, "2026-12-18", FALSE);
+    CHECK(d18u->len == 1, "只看未完成时过滤掉已完成");
+    g_ptr_array_free(d18u, TRUE);
+    GPtrArray *dnone = todo_list_for_date(ts, "2020-01-01", TRUE);
+    CHECK(dnone->len == 0, "无待办的日期返回空");
+    g_ptr_array_free(dnone, TRUE);
+
+    printf("\n[4] 跨日未完成提醒\n");
+    /* 以 2026-12-18 为今天：17 日的 id3 未完成应被提醒；18 日的不算 */
+    GPtrArray *un = todo_list_unfinished_before(ts, "2026-12-18");
+    CHECK(un->len == 1 && strcmp(((TodoItem *)g_ptr_array_index(un, 0))->title, "昨天的活") == 0,
+          "只列出早于今天且未完成的");
+    g_ptr_array_free(un, TRUE);
+    char *msg = todo_overdue_notification(ts, "2026-12-18");
+    CHECK(msg && strstr(msg, "昨天的活") != NULL, "通知正文包含昨日未完成项");
+    g_free(msg);
+    char *none = todo_overdue_notification(ts, "2026-12-16");
+    CHECK(none == NULL, "没有更早未完成项时不产生通知");
+    g_free(none);
+    /* 多日未完成按日期升序并截断 */
+    char *ida = todo_add(ts, "更早的", "", "", "2026-12-10");
+    char *idd = todo_add(ts, "中间日", "", "", "2026-12-15");
+    GPtrArray *un2 = todo_list_unfinished_before(ts, "2026-12-18");
+    CHECK(un2->len == 3 &&
+          strcmp(((TodoItem *)g_ptr_array_index(un2, 0))->title, "更早的") == 0 &&
+          strcmp(((TodoItem *)g_ptr_array_index(un2, 1))->title, "中间日") == 0 &&
+          strcmp(((TodoItem *)g_ptr_array_index(un2, 2))->title, "昨天的活") == 0,
+          "多日未完成按日期升序");
+    g_ptr_array_free(un2, TRUE);
+
+    printf("\n[5] 日期工具与单行化\n");
+    char buf[16];
+    todo_date_shift("2026-12-31", 1, buf, sizeof(buf));
+    CHECK(strcmp(buf, "2027-01-01") == 0, "跨年 +1 天 → 2027-01-01");
+    todo_date_shift("2028-03-01", -1, buf, sizeof(buf));
+    CHECK(strcmp(buf, "2028-02-29") == 0, "闰年 3 月 1 日前一天为 2 月 29 日");
+    todo_date_shift("2026-12-18", -1, buf, sizeof(buf));
+    CHECK(strcmp(buf, "2026-12-17") == 0, "-1 天 → 2026-12-17");
+    CHECK(todo_valid_date("2026-12-18") && !todo_valid_date("2026-02-30") &&
+          !todo_valid_date("2026-13-01") && !todo_valid_date("2026-12-18x") &&
+          !todo_valid_date(""), "日期合法性校验");
+    char one[64];
+    todo_oneline("  a\n\tb  c　d  ", one, sizeof(one));
+    CHECK(strcmp(one, "a b c d") == 0, "单行化：空白合并并去首尾（含全角空格）");
+
+    printf("\n[6] 重读 / 外部修改 / 删除\n");
+    TodoStore *ts2 = todo_new(path);
+    CHECK(todo_count(ts2) == todo_count(ts), "重新打开后条数一致");
+    const TodoItem *r1 = todo_find_ptr(ts2, id1);
+    CHECK(r1 && strcmp(r1->title, "写周报（改）") == 0 &&
+          strcmp(r1->detail, "新详述\n第二行") == 0, "重新打开后字段保留");
+    /* 外部改文件（mtime 变化） */
+    char *txt = NULL;
+    g_file_get_contents(path, &txt, NULL, NULL);
+    CHECK(txt && json_parse(txt, NULL, 0) != NULL, "落盘文件是合法 JSON");
+    g_free(txt);
+    g_usleep(20000);
+    char *manual =
+        "{\n  \"next\": 50,\n  \"items\": [\n"
+        "    {\"id\":\"7\",\"date\":\"2026-12-18\",\"done\":false,"
+        "\"created\":\"\",\"done_at\":\"\",\"title\":\"手改加的\","
+        "\"summary\":\"手工编辑\",\"detail\":\"**粗体**\"}\n  ]\n}\n";
+    g_file_set_contents(path, manual, -1, NULL);
+    CHECK(todo_reload_if_changed(ts2), "检测到外部修改并重载");
+    CHECK(todo_count(ts2) == 1 && strcmp(todo_get(ts2, 0)->title, "手改加的") == 0,
+          "外部内容读入正确");
+    char *nid = todo_add(ts2, "新 id 不应撞号", "", "", "2026-12-18");
+    CHECK(nid && strcmp(nid, "50") == 0, "新增 id 从外部 next 继续");
+
+    CHECK(todo_remove(ts, id1) && !todo_find_ptr(ts, id1), "删除指定条目");
+    CHECK(!todo_remove(ts, "nope"), "删除不存在条目返回 FALSE");
+    CHECK(todo_remove(ts, id2) && todo_remove(ts, id3) && todo_remove(ts, id4), "清理其余条目");
+
+    /* 损坏文件不崩溃 */
+    g_file_set_contents(path, "{{{{ not json", -1, NULL);
+    TodoStore *ts3 = todo_new(path);
+    CHECK(ts3 && todo_count(ts3) == 0, "损坏文件当作空列表处理");
+    todo_free(ts3);
+
+    (void)ida; (void)idd;
+    g_free(nid);
+    g_free(id1); g_free(id2); g_free(id3); g_free(id4);
+    g_free(ida); g_free(idd);
+    todo_free(ts2);
+    todo_free(ts);
+    g_unlink(path);
+    g_free(path);
+
+    printf("\n%s (失败 %d 项)\n\n", g_fail ? "有测试未通过" : "全部通过", g_fail);
+    return g_fail ? 1 : 0;
+}

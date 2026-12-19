@@ -1,3 +1,12 @@
+luntib (1.3.0-1) unstable; urgency=medium
+
+  * 新增每日待办事项（浮窗显示、昨日未完成提醒、Markdown 详述）。
+  * 新增自定义节日字体/颜色设置，系统设置改为多 TAB。
+  * 修复浮窗被同层窗口盖住时闪烁、详情栏节日行 markup 解析失败、
+    待办概要二次转义、启动提醒未初始化 libnotify 导致崩溃。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 19 Dec 2026 15:00:00 +0800
+
 luntib (1.2.1-1) unstable; urgency=medium
 
   * 7 项 UI/UX 改进：节日窗口可缩放、浮窗防闪烁/边缘吸附、提醒与提示语预览、

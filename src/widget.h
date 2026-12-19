@@ -35,4 +35,17 @@ void widget_preview_quote_text(const char *text);
 /* 刷新最后一个浮窗实例（清掉预览态、按周期重新取提示语）。 */
 void widget_refresh_last(void);
 
+/* 桌面通知回调的返回值：FALSE 表示通知没发出去（例如 libnotify 尚未
+ * 初始化），调用方据此决定是否保留当天的提醒标记、稍后重试。
+ * TRUE 表示已交给通知服务（即便守护进程不在，也算尽力送达）。 */
+typedef gboolean (*WidgetNotifyFn)(const char *title, const char *body, void *data);
+
+/* 注册桌面通知回调（tray 启动时调用；「昨日未完成待办」提醒用）。
+ * 未注册时不弹通知，只更新浮窗界面。 */
+void widget_set_notify_cb(GtkWidget *win, WidgetNotifyFn fn, void *data);
+
+/* 打开最后一个浮窗实例的「待办事项」管理对话框（托盘菜单用）。
+ * 无存活浮窗时返回 FALSE。 */
+gboolean widget_open_todos_last(void);
+
 #endif /* LUNAR_WIDGET_H */

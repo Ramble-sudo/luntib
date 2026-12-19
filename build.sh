@@ -43,7 +43,7 @@ LIBS="-lduktape -lm"
 
 # 全部源码（不含测试）
 SRCS_CORE="src/engine.c src/cache.c src/json.c"
-SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c src/quotedlg.c"
+SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c src/quotedlg.c src/feststyle.c src/settingsdlg.c src/todo.c src/tododlg.c"
 SRCS_MAIN="$SRCS_CORE $SRCS_UI src/tray.c"
 
 pkg_flags() { pkg-config --cflags --libs "$@" 2>/dev/null || return 1; }
@@ -79,7 +79,10 @@ do_build() {
 build_test() {
     local out="$1"; shift
     local src="$1"; shift
-    $CC $CFLAGS "$src" "$@" $(pkg_flags $PKGS_UI) $LIBS -o "build/$out"
+    # X11 头/库供测试校验浮窗 override-redirect；缺 x11 时测试里对应段落会跳过。
+    local ui_pkgs="$PKGS_UI"
+    if pkg-config --exists x11 2>/dev/null; then ui_pkgs="$PKGS_UI x11"; fi
+    $CC $CFLAGS "$src" "$@" $(pkg_flags $ui_pkgs) $LIBS -o "build/$out"
 }
 
 case "${1:-build}" in
@@ -149,14 +152,29 @@ test)
     }
 
     echo ""
+    echo "===== 4a. 待办事项数据模型 ====="
+    build_test test_todo src/test_todo.c src/todo.c src/json.c
+    ./build/test_todo
+
+    echo ""
     echo "===== 4. 挂件行为 ====="
-    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c src/theme.c
+    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c src/theme.c src/feststyle.c src/todo.c src/tododlg.c
     run_gui_test test_widget
 
     echo ""
     echo "===== 5. 节日管理流程 ====="
     build_test test_festdlg src/test_festdlg.c $SRCS_CORE $SRCS_UI
     run_gui_test test_festdlg
+
+    echo ""
+    echo "===== 6. 多 TAB 系统设置 ====="
+    build_test test_settings src/test_settings.c $SRCS_CORE $SRCS_UI
+    run_gui_test test_settings
+
+    echo ""
+    echo "===== 7. 每日待办事项 ====="
+    build_test test_tododlg src/test_tododlg.c $SRCS_CORE $SRCS_UI
+    run_gui_test test_tododlg
 
     echo ""
     echo "全部测试完成。"

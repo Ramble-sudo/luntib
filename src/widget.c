@@ -10,6 +10,9 @@
 #include "widget.h"
 #include "quotes.h"
 #include "quotedlg.h"
+#include "feststyle.h"
+#include "todo.h"
+#include "tododlg.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +34,9 @@ struct WidgetCtx {
     void *quote_dlg;          /* 提示语管理对话框 QuoteDlg*（懒创建） */
     GtkCssProvider *quote_css;/* 动态提示语样式（字体/字号/斜体） */
     char *quote_css_text;     /* 上次生成的 CSS，变化时才换 provider */
+    FestStyleModel *fest;     /* 节日字体/颜色配置（与设置对话框共享文件） */
+    GtkCssProvider *fest_css; /* 动态节日样式（字体/字号/颜色） */
+    char *fest_css_text;      /* 上次生成的节日 CSS，变化时才换 provider */
     guint quote_timer;        /* 按提示语周期安排刷新的定时器 */
     long quote_period;        /* 上次安排定时器时的周期（秒） */
     gint64 quote_slot;        /* 上次刷新时所在的时段槽位号 */
@@ -53,6 +59,19 @@ struct WidgetCtx {
     gint64 above_raise_us;    /* 上一次守护 raise 的单调时间，防抖用 */
     char *preview_text;       /* 非 NULL 时用它在浮窗临时预览提示语 */
     gint drag_new_x, drag_new_y; /* 拖动过程中（含吸附）的目标位置 */
+
+    /* ---- 每日待办 ---- */
+    TodoStore *todos;         /* 待办数据（与主窗口对话框共享文件） */
+    GtkWidget *todo_section;  /* 待办整块（标题行 + 列表） */
+    GtkWidget *todo_sep;      /* 待办前的分隔线 */
+    GtkWidget *todo_count;    /* "完成 1/2" 计数 */
+    GtkWidget *todo_box;      /* 待办行容器 */
+    void *todo_dlg;           /* 待办管理对话框 TodoDlg*（懒创建） */
+    guint todo_idle;          /* 延迟刷新（避免在按钮回调里销毁自己） */
+    char todo_sig[80];        /* 上次渲染的今日待办签名，未变则不重建 */
+    char overdue_notified[16];/* 已发过「昨日未完成」桌面提醒的日期 */
+    WidgetNotifyFn notify_cb; /* NULL = 未注册（测试/离屏渲染不弹通知） */
+    void *notify_data;
 };
 
 /* 浮窗尺寸约束：下限保证内容可读，上限防止拖出屏幕 */
@@ -334,6 +353,17 @@ static gboolean on_window_state(GtkWidget *w, GdkEventWindowState *e, gpointer d
     return FALSE;
 }
 
+/* realize 时把浮窗设为 override-redirect：完全脱离窗口管理器的堆叠管理。
+ * 这样其它窗口（即使同样带 _NET_WM_STATE_ABOVE）被点击/raise 时也盖不到它，
+ * 从根本上消除“下方窗口被点击→浮窗被盖→守护再抬回”造成的闪烁。
+ * 必须在窗口 map 之前设置，故挂在 realize 信号上。 */
+static void on_widget_realize(GtkWidget *w, gpointer data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    GdkWindow *gw = gtk_widget_get_window(w);
+    if (gw && ctx)
+        gdk_window_set_override_redirect(gw, ctx->keep_above ? TRUE : FALSE);
+}
+
 /* 窗口真正 map 时再补发一次置顶/粘滞请求。
  * 某些窗口管理器会忽略窗口 realize 之前设置的 _NET_WM_STATE_ABOVE，
  * 等窗口出现（map-event）后再发才能稳定生效。 */
@@ -549,6 +579,52 @@ static void apply_quote_style(struct WidgetCtx *ctx) {
     ctx->quote_css = p;
 }
 
+/* 把 feststyle.json 里的节日字体/字号/颜色应用到 #wfest/#wfestnear。
+ * 字体名先过滤掉可能破坏 CSS 的字符（与提示语样式同一套做法）。 */
+static void apply_fest_style(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->window) return;
+    const FestStyle *st = ctx->fest ? feststyle_get(ctx->fest) : NULL;
+
+    char fam[96] = "";
+    if (st && st->font[0]) feststyle_sanitize_font(st->font, fam, sizeof(fam));
+    int size = st ? st->size : 0;
+    const char *color = (st && st->color[0]) ? st->color : NULL;
+
+    GString *s = g_string_new(NULL);
+    /* 临近节日默认色比今日节日浅一些；自定义色时两者统一用自定义色，
+     * 仍保留 near 的字号继承（跟随同一 font-size）。 */
+    g_string_append(s, "#wfest, #wfestnear { ");
+    if (fam[0])
+        g_string_append_printf(s, "font-family: '%s','Noto Serif CJK SC',serif; ", fam);
+    else
+        g_string_append(s, "font-family: 'Noto Serif CJK SC', serif; ");
+    if (size > 0) g_string_append_printf(s, "font-size: %dpx; ", size);
+    if (color) g_string_append_printf(s, "color: %s; ", color);
+    g_string_append(s, "}\n");
+
+    if (ctx->fest_css_text && strcmp(ctx->fest_css_text, s->str) == 0) {
+        g_string_free(s, TRUE);
+        return;
+    }
+    g_free(ctx->fest_css_text);
+    ctx->fest_css_text = g_string_free(s, FALSE);
+
+    GdkScreen *scr = gtk_widget_get_screen(ctx->window);
+    if (ctx->fest_css) {
+        if (scr) gtk_style_context_remove_provider_for_screen(scr,
+            GTK_STYLE_PROVIDER(ctx->fest_css));
+        g_object_unref(ctx->fest_css);
+        ctx->fest_css = NULL;
+    }
+    if (!scr) return;
+    GtkCssProvider *p = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(p, ctx->fest_css_text, -1, NULL);
+    /* 比基础浮窗样式（APPLICATION+1）和提示语样式（+2）都高，确保覆盖 */
+    gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 3);
+    ctx->fest_css = p;
+}
+
 static gboolean quote_tick(gpointer data);
 
 /* 当前时段槽位号，与 quotes.c 的算法一致 */
@@ -590,6 +666,10 @@ static gboolean quote_tick(gpointer data) {
     }
     return G_SOURCE_REMOVE;
 }
+
+static void render_todos(struct WidgetCtx *ctx);
+static void sync_todo_visibility(struct WidgetCtx *ctx);
+static void maybe_notify_overdue(struct WidgetCtx *ctx);
 
 /* ---------- 刷新 ---------- */
 
@@ -673,6 +753,17 @@ void widget_refresh(GtkWidget *win) {
     }
     free(json);
 
+    /* 每日待办：检测外部改动并渲染今日清单 */
+    if (ctx->todos) {
+        todo_reload_if_changed(ctx->todos);
+        render_todos(ctx);
+        sync_todo_visibility(ctx);
+    }
+
+    /* 节日样式：设置对话框在别处改了 feststyle.json 就重载并换 CSS */
+    if (ctx->fest) feststyle_reload_if_changed(ctx->fest);
+    apply_fest_style(ctx);
+
     /* 提示语：同一时段内 quotes_pick 稳定，刷新不会乱跳。
      * 先看文件是否被别处（提示语管理对话框）改过，改过就重新载入。 */
     if (ctx->quotes) quotes_reload_if_changed(ctx->quotes);
@@ -689,6 +780,9 @@ void widget_refresh(GtkWidget *win) {
         ctx->quote_slot = quote_slot(ctx->quotes);
         schedule_quote_timer(ctx);
     }
+
+    /* 跨天/启动时提醒昨日未完成待办（有通知回调时才会真正弹） */
+    maybe_notify_overdue(ctx);
 }
 
 /* ---------- 开机自启 ---------- */
@@ -750,6 +844,206 @@ static void autostart_toggle(void) {
     g_free(p);
 }
 
+/* ---------- 每日待办 ---------- */
+
+/* 桌面通知回调（tray 启动时注册；未注册时只更新界面不弹通知） */
+void widget_set_notify_cb(GtkWidget *win, WidgetNotifyFn fn, void *data) {
+    if (!win) return;
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    if (!ctx) return;
+    ctx->notify_cb = fn;
+    ctx->notify_data = data;
+}
+
+/* 「昨日未完成」提醒去重标记：每天最多弹一次，写文件跨重启记住 */
+static gchar *todo_remind_path(void) {
+    gchar *dir = g_build_filename(g_get_user_config_dir(), "luntib", NULL);
+    gchar *p = g_build_filename(dir, "todo-remind.txt", NULL);
+    g_free(dir);
+    return p;
+}
+
+static void todo_remind_load(struct WidgetCtx *ctx) {
+    gchar *p = todo_remind_path();
+    gchar *txt = NULL;
+    if (g_file_get_contents(p, &txt, NULL, NULL) && txt) {
+        char buf[16] = "";
+        if (sscanf(txt, "%15s", buf) == 1 && todo_valid_date(buf))
+            snprintf(ctx->overdue_notified, sizeof(ctx->overdue_notified), "%s", buf);
+        g_free(txt);
+    }
+    g_free(p);
+}
+
+/* 今天若还没提醒过，且存在早于今天未完成的待办 → 弹一条桌面通知汇总。
+ * 只在有通知回调时记录标记，避免无托盘环境（测试/离屏渲染）写状态文件。 */
+static void maybe_notify_overdue(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->todos || !ctx->notify_cb) return;
+    todo_reload_if_changed(ctx->todos);
+    char today[16];
+    todo_date_today(today, sizeof(today));
+    if (strcmp(ctx->overdue_notified, today) == 0) return;
+    char *body = todo_overdue_notification(ctx->todos, today);
+    if (!body) return;
+    /* 先发通知，回调确认发出去了再落去重标记。
+     * 若回调返回 FALSE（如 libnotify 尚未初始化），这次不记，下次刷新
+     * （30 秒后）还能补发，不会把当天的提醒白白吞掉。 */
+    gboolean sent = ctx->notify_cb("藏汉双历 · 昨日待办未完成", body, ctx->notify_data);
+    g_free(body);
+    if (!sent) return;
+    snprintf(ctx->overdue_notified, sizeof(ctx->overdue_notified), "%s", today);
+    gchar *rp = todo_remind_path();
+    gchar *rd = g_path_get_dirname(rp);
+    g_mkdir_with_parents(rd, 0700);
+    g_file_set_contents(rp, today, -1, NULL);
+    g_free(rd);
+    g_free(rp);
+}
+
+static gboolean todo_idle_cb(gpointer data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx) return G_SOURCE_REMOVE;
+    ctx->todo_idle = 0;
+    if (ctx->window) widget_refresh(ctx->window);
+    return G_SOURCE_REMOVE;
+}
+
+static void queue_todo_refresh(struct WidgetCtx *ctx) {
+    if (!ctx) return;
+    if (!ctx->todo_idle) ctx->todo_idle = g_timeout_add(20, todo_idle_cb, ctx);
+}
+
+static void on_w_todo_check(GtkButton *b, gpointer data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    const char *id = (const char *)g_object_get_data(G_OBJECT(b), "tid");
+    if (!ctx || !ctx->todos || !id) return;
+    const TodoItem *it = todo_find_ptr(ctx->todos, id);
+    if (!it) return;
+    todo_set_done(ctx->todos, id, !it->done);
+    queue_todo_refresh(ctx);
+}
+
+static void on_w_todo_click(GtkButton *b, gpointer data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    const char *id = (const char *)g_object_get_data(G_OBJECT(b), "tid");
+    if (!ctx || !ctx->todos || !id) return;
+    /* 浮窗是 override-redirect 窗，不宜做模态窗的 transient parent */
+    todo_detail_dialog(ctx->todos, id, NULL,
+        (void (*)(void *))queue_todo_refresh, ctx);
+}
+
+static void on_w_todo_dlg_changed(void *data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    queue_todo_refresh(ctx);
+}
+
+static void on_w_todo_add(GtkButton *b, gpointer data) {
+    (void)b;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx || !ctx->todos) return;
+    if (!ctx->todo_dlg) {
+        ctx->todo_dlg = tododlg_create(ctx->todos, on_w_todo_dlg_changed, ctx);
+    }
+    tododlg_present((TodoDlg *)ctx->todo_dlg, NULL, TRUE);
+}
+
+/* 把当日待办渲染进浮窗：每行左边是完成勾，右边是标题（悬停看概要）。
+ * 没完成的在前、已完成的在后并加删除线。 */
+static void render_todos(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->todo_box) return;
+
+    char today[16];
+    todo_date_today(today, sizeof(today));
+    GPtrArray *arr = todo_list_for_date(ctx->todos, today, TRUE);
+
+    /* 内容签名：列表没变就不重建控件（30 秒定时刷新时不闪） */
+    char sig[80];
+    guint32 h = g_str_hash(today);
+    for (guint i = 0; i < arr->len; i++) {
+        const TodoItem *it = g_ptr_array_index(arr, i);
+        h = h * 31u + (guint32)it->done;
+        h = h * 31u + g_str_hash(it->title);
+        h = h * 31u + g_str_hash(it->summary);
+    }
+    snprintf(sig, sizeof(sig), "%04x:%u", h, arr->len);
+    if (strcmp(sig, ctx->todo_sig) == 0) {
+        g_ptr_array_free(arr, TRUE);
+        return;
+    }
+    snprintf(ctx->todo_sig, sizeof(ctx->todo_sig), "%s", sig);
+
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(ctx->todo_box));
+    for (GList *i = ch; i; i = i->next) gtk_widget_destroy(GTK_WIDGET(i->data));
+    g_list_free(ch);
+
+    int done = 0;
+    for (guint i = 0; i < arr->len; i++) {
+        const TodoItem *it = g_ptr_array_index(arr, i);
+        if (it->done) done++;
+    }
+    if (arr->len == 0) {
+        GtkWidget *none = gtk_label_new("暂无待办");
+        gtk_widget_set_name(none, "wtodoempty");
+        gtk_label_set_xalign(GTK_LABEL(none), 0.0);
+        gtk_box_pack_start(GTK_BOX(ctx->todo_box), none, FALSE, FALSE, 0);
+        gtk_widget_show(none);
+    }
+
+    char cnt[32];
+    snprintf(cnt, sizeof(cnt), "完成 %d/%d", done, (int)arr->len);
+    gtk_label_set_text(GTK_LABEL(ctx->todo_count), cnt);
+    /* 全部完成时计数用完成态绿色 */
+    if (arr->len > 0 && done == (int)arr->len)
+        gtk_style_context_add_class(gtk_widget_get_style_context(ctx->todo_count), "all");
+    else
+        gtk_style_context_remove_class(gtk_widget_get_style_context(ctx->todo_count), "all");
+
+    for (guint i = 0; i < arr->len; i++) {
+        const TodoItem *it = g_ptr_array_index(arr, i);
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        gtk_widget_set_name(row, "wtodorow");
+
+        GtkWidget *chk = gtk_button_new_with_label(it->done ? "✓" : "");
+        gtk_widget_set_name(chk, "wtodocheck");
+        if (it->done)
+            gtk_style_context_add_class(gtk_widget_get_style_context(chk), "done");
+        gtk_widget_set_valign(chk, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(chk, it->done ? "点击标记为未完成" : "点击标记为已完成");
+        g_object_set_data_full(G_OBJECT(chk), "tid", g_strdup(it->id), g_free);
+        g_signal_connect(chk, "clicked", G_CALLBACK(on_w_todo_check), ctx);
+        gtk_box_pack_start(GTK_BOX(row), chk, FALSE, FALSE, 0);
+
+        GtkWidget *open = gtk_button_new_with_label(it->title);
+        gtk_widget_set_name(open, "wtodotitle");
+        GtkWidget *lab = gtk_bin_get_child(GTK_BIN(open));
+        if (lab && GTK_IS_LABEL(lab)) {
+            gtk_label_set_xalign(GTK_LABEL(lab), 0.0);
+            gtk_label_set_ellipsize(GTK_LABEL(lab), PANGO_ELLIPSIZE_END);
+            gtk_label_set_max_width_chars(GTK_LABEL(lab), 24);
+        }
+        if (it->done)
+            gtk_style_context_add_class(gtk_widget_get_style_context(open), "done");
+        gtk_widget_set_halign(open, GTK_ALIGN_START);
+        gtk_widget_set_tooltip_text(open, it->summary[0] ? it->summary : "点击查看详情");
+        g_object_set_data_full(G_OBJECT(open), "tid", g_strdup(it->id), g_free);
+        g_signal_connect(open, "clicked", G_CALLBACK(on_w_todo_click), ctx);
+        gtk_box_pack_start(GTK_BOX(row), open, TRUE, TRUE, 0);
+
+        gtk_box_pack_start(GTK_BOX(ctx->todo_box), row, FALSE, FALSE, 0);
+        gtk_widget_show_all(row);
+    }
+    g_ptr_array_free(arr, TRUE);
+}
+
+/* 待办区域是否需要显示：今天有待办，或用户在设置里常显。
+ * 这里按「今天有待办就显示，没有就只留最小的一行入口」处理 ——
+ * 标题行始终显示，方便随时点「＋」添加。 */
+static void sync_todo_visibility(struct WidgetCtx *ctx) {
+    if (!ctx) return;
+    if (ctx->todo_section) gtk_widget_show_all(ctx->todo_section);
+    if (ctx->todo_sep) gtk_widget_show(ctx->todo_sep);
+}
+
 /* ---------- 交互 ---------- */
 
 static void on_menu_panel(GtkMenuItem *i, gpointer data) {
@@ -785,16 +1079,18 @@ static void on_menu_hide(GtkMenuItem *i, gpointer data) {
     if (ctx->window) gtk_widget_hide(ctx->window);
 }
 
-/* 置顶开关（永远显示在其它窗口之上） */
+/* 置顶开关（永远显示在其它窗口之上）。
+ * 开启时用 override-redirect 让浮窗脱离 WM 堆叠管理，其它窗口（即使同样
+ * 置顶）被点击/raise 也盖不到它，避免“被盖住再抬回”的闪烁；关闭时切回
+ * 普通 managed 窗，恢复可被其它窗口正常遮挡的行为。 */
 static void on_menu_keep_above(GtkCheckMenuItem *i, gpointer data) {
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     ctx->keep_above = gtk_check_menu_item_get_active(i);
     if (!ctx->window) return;
+    GdkWindow *gw = gtk_widget_get_window(ctx->window);
+    if (gw) gdk_window_set_override_redirect(gw, ctx->keep_above ? TRUE : FALSE);
     gtk_window_set_keep_above(GTK_WINDOW(ctx->window), ctx->keep_above);
-    if (ctx->keep_above) {
-        GdkWindow *gw = gtk_widget_get_window(ctx->window);
-        if (gw) gdk_window_raise(gw);
-    }
+    if (ctx->keep_above && gw) gdk_window_raise(gw);
 }
 
 /* 所有工作区显示（sticky） */
@@ -859,6 +1155,11 @@ static void on_menu_quote_manage(GtkMenuItem *i, gpointer data) {
     /* 每次打开前重新载入，避免外部改过文件后界面还是旧的 */
     quotedlg_reload(ctx->quote_dlg);
     quotedlg_present(ctx->quote_dlg);
+}
+
+static void on_menu_todo_manage(GtkMenuItem *i, gpointer data) {
+    (void)i;
+    on_w_todo_add(NULL, data);
 }
 
 static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
@@ -935,6 +1236,11 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     gtk_menu_shell_append(GTK_MENU_SHELL(qmenu), qm);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), qsub);
+
+    /* -- 待办 -- */
+    it = gtk_menu_item_new_with_label("待办事项…");
+    g_signal_connect(it, "activate", G_CALLBACK(on_menu_todo_manage), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
@@ -1136,6 +1442,12 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
         quotedlg_destroy((QuoteDlg *)ctx->quote_dlg);
         ctx->quote_dlg = NULL;
     }
+    if (ctx->todo_idle) { g_source_remove(ctx->todo_idle); ctx->todo_idle = 0; }
+    if (ctx->todo_dlg) {
+        tododlg_destroy((TodoDlg *)ctx->todo_dlg);
+        ctx->todo_dlg = NULL;
+    }
+    if (ctx->todos) { todo_free(ctx->todos); ctx->todos = NULL; }
     if (ctx->quote_css) {
         GdkScreen *scr = ctx->window ? gtk_widget_get_screen(ctx->window) : NULL;
         if (scr && gdk_screen_get_default() == scr)
@@ -1146,6 +1458,17 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
     }
     g_free(ctx->quote_css_text);
     ctx->quote_css_text = NULL;
+    if (ctx->fest_css) {
+        GdkScreen *scr = ctx->window ? gtk_widget_get_screen(ctx->window) : NULL;
+        if (scr && gdk_screen_get_default() == scr)
+            gtk_style_context_remove_provider_for_screen(scr,
+                GTK_STYLE_PROVIDER(ctx->fest_css));
+        g_object_unref(ctx->fest_css);
+        ctx->fest_css = NULL;
+    }
+    g_free(ctx->fest_css_text);
+    ctx->fest_css_text = NULL;
+    if (ctx->fest) { feststyle_free(ctx->fest); ctx->fest = NULL; }
     g_free(ctx->preview_text);
     ctx->preview_text = NULL;
     if (ctx->quotes) { quotes_free(ctx->quotes); ctx->quotes = NULL; }
@@ -1176,6 +1499,9 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     ctx->keep_above = TRUE;   /* 创建时已 set_keep_above(TRUE) */
     ctx->sticky = FALSE;
     ctx->quotes = quotes_new(quotes_default_path());
+    ctx->fest = feststyle_new(NULL);
+    ctx->todos = todo_new(NULL);
+    todo_remind_load(ctx);
     g_object_set_data_full(G_OBJECT(win), "ctx", ctx, g_free);
 
     /* 透明背景 + 圆角（仅在有合成器时启用，否则退回不透明） */
@@ -1231,6 +1557,34 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_fest), 22);
     gtk_box_pack_start(GTK_BOX(box), ctx->lab_fest, FALSE, FALSE, 0);
 
+    /* 每日待办：分隔线 + 标题行（计数 + ＋按钮）+ 清单 */
+    ctx->todo_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_set_name(ctx->todo_sep, "wsep");
+    gtk_box_pack_start(GTK_BOX(box), ctx->todo_sep, FALSE, FALSE, 2);
+
+    ctx->todo_section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    gtk_widget_set_name(ctx->todo_section, "wtodos");
+    GtkWidget *thead = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *tl = gtk_label_new("今日待办");
+    gtk_widget_set_name(tl, "wtodohdr");
+    gtk_label_set_xalign(GTK_LABEL(tl), 0.0);
+    gtk_box_pack_start(GTK_BOX(thead), tl, FALSE, FALSE, 0);
+    ctx->todo_count = gtk_label_new("");
+    gtk_widget_set_name(ctx->todo_count, "wtodocount");
+    gtk_box_pack_start(GTK_BOX(thead), ctx->todo_count, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(thead), gtk_label_new(""), TRUE, TRUE, 0);
+    GtkWidget *addb = gtk_button_new_with_label("＋添加");
+    gtk_widget_set_name(addb, "wtodoadd");
+    gtk_widget_set_tooltip_text(addb, "打开待办事项管理，新建一条待办");
+    g_signal_connect(addb, "clicked", G_CALLBACK(on_w_todo_add), ctx);
+    gtk_box_pack_end(GTK_BOX(thead), addb, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ctx->todo_section), thead, FALSE, FALSE, 0);
+
+    ctx->todo_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    gtk_widget_set_name(ctx->todo_box, "wtodolist");
+    gtk_box_pack_start(GTK_BOX(ctx->todo_section), ctx->todo_box, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), ctx->todo_section, FALSE, FALSE, 0);
+
     /* 提示语：分隔线 + 一行小字 */
     ctx->quote_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_widget_set_name(ctx->quote_sep, "wsep");
@@ -1259,7 +1613,26 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
         "#wfest { color: #9a6b12; font-size: 11px; padding-top: 1px; }\n"
         "#wfestnear { color: #a89070; font-size: 11px; padding-top: 1px; }\n"
         "#wquote { color: #8a7f6f; font-size: 10.5px; font-style: italic;"
-        "  padding-top: 2px; }\n",
+        "  padding-top: 2px; }\n"
+        "#wtodohdr { color: #6b6255; font-size: 11px; font-weight: bold; }\n"
+        "#wtodocount { color: #9a9083; font-size: 10px; padding-left: 4px; }\n"
+        "#wtodocount.all { color: #4c7256; }\n"
+        "button#wtodoadd { background: transparent; border: 1px solid rgba(160,148,128,0.5);"
+        "  border-radius: 6px; box-shadow: none; padding: 0 6px; min-height: 16px;"
+        "  min-width: 0; font-size: 10px; color: #8a7f6f; }\n"
+        "button#wtodoadd:hover { background: rgba(166,58,43,0.08); border-color: #a63a2b;"
+        "  color: #a63a2b; }\n"
+        "button#wtodocheck { background: #fffdf9; border: 1px solid #c9bba3;"
+        "  border-radius: 4px; box-shadow: none; padding: 0; min-height: 14px;"
+        "  min-width: 14px; font-size: 10px; color: #fffdf9; }\n"
+        "button#wtodocheck:hover { border-color: #a63a2b; }\n"
+        "button#wtodocheck.done { background: #4c7256; border-color: #4c7256;"
+        "  color: #ffffff; }\n"
+        "button#wtodotitle { background: transparent; border: none; box-shadow: none;"
+        "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: #37312a; }\n"
+        "button#wtodotitle:hover { color: #a63a2b; }\n"
+        "button#wtodotitle.done { color: #a39a8c; }\n"
+        "#wtodoempty { color: #b0a696; font-size: 10.5px; padding: 1px 0 0 2px; }\n",
         bg);
     GtkCssProvider *css = gtk_css_provider_new();
     gtk_css_provider_load_from_data(css, css_text, -1, NULL);
@@ -1275,6 +1648,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     g_signal_connect(win, "button-release-event", G_CALLBACK(on_release), NULL);
     g_signal_connect(win, "motion-notify-event", G_CALLBACK(on_motion), NULL);
     g_signal_connect(win, "destroy", G_CALLBACK(on_widget_destroy), ctx);
+    g_signal_connect(win, "realize", G_CALLBACK(on_widget_realize), ctx);
     g_signal_connect(win, "map-event", G_CALLBACK(on_widget_map), ctx);
     g_signal_connect(win, "window-state-event", G_CALLBACK(on_window_state), ctx);
 
@@ -1302,4 +1676,13 @@ void widget_refresh_last(void) {
     g_free(ctx->preview_text);
     ctx->preview_text = NULL;
     widget_refresh(w);
+}
+
+gboolean widget_open_todos_last(void) {
+    GtkWidget *w = last_live_widget();
+    if (!w) return FALSE;
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(w), "ctx");
+    if (!ctx || !ctx->todos) return FALSE;
+    on_w_todo_add(NULL, ctx);
+    return TRUE;
 }
