@@ -12,6 +12,12 @@
 #include <string.h>
 
 static int g_fail = 0;
+static gboolean arr_has(GPtrArray *a, gconstpointer p) {
+    if (!a) return FALSE;
+    for (guint i = 0; i < a->len; i++)
+        if (g_ptr_array_index(a, i) == p) return TRUE;
+    return FALSE;
+}
 #define CHECK(cond, msg) do { \
     if (cond) printf("  ✓ %s\n", msg); \
     else { printf("  ✗ %s\n", msg); g_fail++; } \
@@ -140,6 +146,100 @@ int main(void) {
     CHECK(todo_remove(ts, id1) && !todo_find_ptr(ts, id1), "删除指定条目");
     CHECK(!todo_remove(ts, "nope"), "删除不存在条目返回 FALSE");
     CHECK(todo_remove(ts, id2) && todo_remove(ts, id3) && todo_remove(ts, id4), "清理其余条目");
+
+    printf("\n[新] 三类任务：当日 / 长期 / 循环\n");
+    {
+        const char *cal = "{\"solarMonth\":12,\"solarDay\":19,"
+                          "\"lunarMonth\":11,\"lunarDay\":1,"
+                          "\"tibetanMonth\":10,\"tibetanDay\":10}";
+        TodoExtra x;
+        todo_extra_default(&x);
+        CHECK(x.type == TODO_DAILY && strcmp(x.due_hhmm, "17:30") == 0,
+              "默认当日任务、截止 17:30");
+
+        /* 当日：显式指定日期，避免依赖「今天」导致跨天后断言失效 */
+        g_snprintf(x.date, sizeof(x.date), "2026-12-19");
+        char *da = todo_add_full(ts, "当日汇报", "", "", &x);
+        /* 长期：12-01 ～ 12-31，00:00 */
+        todo_extra_default(&x);
+        x.type = TODO_LONGTERM;
+        g_snprintf(x.date, sizeof(x.date), "2026-12-01");
+        g_snprintf(x.due_date, sizeof(x.due_date), "2026-12-31");
+        g_snprintf(x.due_hhmm, sizeof(x.due_hhmm), "00:00");
+        char *lg = todo_add_full(ts, "长期项目", "", "", &x);
+        /* 循环：农历 正月初一～初七（用 01-01～01-07 的月日数字模拟） */
+        todo_extra_default(&x);
+        x.type = TODO_RECURRING;
+        x.cal = TODO_CAL_LUNAR;
+        g_snprintf(x.from_md, sizeof(x.from_md), "11-01");
+        g_snprintf(x.to_md, sizeof(x.to_md), "11-07");
+        char *rc = todo_add_full(ts, "春节任务", "", "", &x);
+
+        const TodoItem *ia = todo_find_ptr(ts, da);
+        const TodoItem *il = todo_find_ptr(ts, lg);
+        const TodoItem *ir = todo_find_ptr(ts, rc);
+        CHECK(ia && ia->type == TODO_DAILY && strcmp(ia->due_hhmm, "17:30") == 0,
+              "当日任务落盘类型/截止时刻正确");
+        CHECK(il && il->type == TODO_LONGTERM && strcmp(il->due_date, "2026-12-31") == 0 &&
+              strcmp(il->due_hhmm, "00:00") == 0, "长期任务起止/截止正确");
+        CHECK(ir && ir->type == TODO_RECURRING && ir->cal == TODO_CAL_LUNAR &&
+              strcmp(ir->from_md, "11-01") == 0, "循环任务历法/区间正确");
+
+        CHECK(strcmp(todo_type_key(TODO_LONGTERM), "longterm") == 0 &&
+              strcmp(todo_type_name(TODO_RECURRING), "每年") == 0, "类型名/键正确");
+        CHECK(todo_type_from_key("recurring", TODO_DAILY) == TODO_RECURRING &&
+              todo_cal_from_key("tibetan", TODO_CAL_SOLAR) == TODO_CAL_TIBETAN,
+              "类型/历法字符串反解正确");
+
+        /* 列表过滤：当日任务只在当天；长期在区间内；循环按历法月日 */
+        GPtrArray *l19 = todo_list_for_date_full(ts, "2026-12-19", TRUE, cal);
+        CHECK(todo_find_ptr(ts, da) && strcmp(ia->date, "2026-12-19") == 0 &&
+              arr_has(l19, ia), "当日任务出现在其日期");
+        CHECK(arr_has(l19, il), "长期任务在区间内出现");
+        CHECK(arr_has(l19, ir), "循环任务按农历月日命中");
+        g_ptr_array_free(l19, TRUE);
+
+        GPtrArray *l01 = todo_list_for_date_full(ts, "2026-01-01", TRUE, cal);
+        CHECK(!arr_has(l01, il), "长期任务在区间外不出现");
+        g_ptr_array_free(l01, TRUE);
+
+        int m = 0, d = 0;
+        CHECK(todo_cal_md(cal, TODO_CAL_LUNAR, &m, &d) && m == 11 && d == 1,
+              "历法月日解析正确");
+        CHECK(todo_recurring_active(ir, cal), "循环任务区间判断命中");
+        TodoExtra rx; todo_extra_default(&rx); rx.type = TODO_RECURRING;
+        rx.cal = TODO_CAL_SOLAR;
+        g_snprintf(rx.from_md, sizeof(rx.from_md), "12-25");
+        g_snprintf(rx.to_md, sizeof(rx.to_md), "01-05");
+        char *cross = todo_add_full(ts, "跨年循环", "", "", &rx);
+        CHECK(!todo_recurring_active(todo_find_ptr(ts, cross), cal),
+              "跨年循环区间（12-25～01-05）在 12-19 不命中");
+        const char *cal2 = "{\"solarMonth\":1,\"solarDay\":2,"
+                           "\"lunarMonth\":11,\"lunarDay\":20,"
+                           "\"tibetanMonth\":11,\"tibetanDay\":20}";
+        CHECK(todo_recurring_active(todo_find_ptr(ts, cross), cal2),
+              "跨年循环区间在 01-02 命中");
+        todo_remove(ts, cross);
+        g_free(cross);
+
+        /* 期限文字：倒计时 / 终止日期、天 / 天+小时 */
+        char *t1 = todo_deadline_text(ia, 0, 0);
+        char *t2 = todo_deadline_text(il, 1, 0);
+        char *t3 = todo_deadline_text(ir, 0, 1);
+        CHECK(t1 && t2 && t3 && strstr(t3, "农历") != NULL,
+              "三类期限文字均可生成，循环含历法名");
+        g_free(t1); g_free(t2); g_free(t3);
+
+        /* 落盘 JSON 含类型字段 */
+        char *txt = NULL;
+        g_file_get_contents(path, &txt, NULL, NULL);
+        CHECK(txt && strstr(txt, "\"type\":\"recurring\"") != NULL &&
+              strstr(txt, "\"cal\":\"lunar\"") != NULL, "JSON 落盘含类型与历法");
+        g_free(txt);
+
+        todo_remove(ts, da); todo_remove(ts, lg); todo_remove(ts, rc);
+        g_free(da); g_free(lg); g_free(rc);
+    }
 
     /* 损坏文件不崩溃 */
     g_file_set_contents(path, "{{{{ not json", -1, NULL);

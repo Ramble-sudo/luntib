@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 struct TodoStore {
     char *path;
@@ -18,6 +19,10 @@ struct TodoStore {
     long next_id;
     gint64 mtime;
 };
+
+/* 类型/历法的字符串键（序列化用，定义在后面，此处先声明） */
+const char *todo_type_key(TodoType type);
+const char *todo_cal_key(TodoCalendar cal);
 
 /* ---------- 日期工具 ---------- */
 
@@ -134,11 +139,15 @@ static void store_save(TodoStore *ts) {
         char *su = json_escape(it->summary);
         char *de = json_escape(it->detail ? it->detail : "");
         g_string_append_printf(b,
-            "%s\n    {\"id\":\"%s\",\"date\":\"%s\",\"done\":%s,"
+            "%s\n    {\"id\":\"%s\",\"type\":\"%s\",\"date\":\"%s\","
+            "\"due_date\":\"%s\",\"due\":\"%s\",\"cal\":\"%s\","
+            "\"from\":\"%s\",\"to\":\"%s\",\"done\":%s,"
             "\"created\":\"%s\",\"done_at\":\"%s\","
             "\"title\":\"%s\",\"summary\":\"%s\",\"detail\":\"%s\"}",
             i ? "," : "",
-            it->id, it->date, it->done ? "true" : "false",
+            it->id, todo_type_key(it->type), it->date,
+            it->due_date, it->due_hhmm, todo_cal_key(it->cal),
+            it->from_md, it->to_md, it->done ? "true" : "false",
             it->created, it->done_at,
             ti, su, de);
         g_free(ti); g_free(su); g_free(de);
@@ -180,6 +189,22 @@ static void store_load(TodoStore *ts) {
                     g_snprintf(it->date, sizeof(it->date), "%s", date);
                 else
                     todo_date_today(it->date, sizeof(it->date));
+                /* 任务类型（旧文件无 type → 当日） */
+                it->type = todo_type_from_key(json_get_str(o, "type"), TODO_DAILY);
+                g_snprintf(it->due_date, sizeof(it->due_date), "%.*s",
+                           (int)sizeof(it->due_date) - 1, json_get_str(o, "due_date"));
+                const char *due = json_get_str(o, "due");
+                if (due[0] && strlen(due) >= 4)
+                    g_snprintf(it->due_hhmm, sizeof(it->due_hhmm), "%.*s",
+                               (int)sizeof(it->due_hhmm) - 1, due);
+                else
+                    g_snprintf(it->due_hhmm, sizeof(it->due_hhmm), "%s",
+                               it->type == TODO_LONGTERM ? "00:00" : "17:30");
+                it->cal = todo_cal_from_key(json_get_str(o, "cal"), TODO_CAL_SOLAR);
+                g_snprintf(it->from_md, sizeof(it->from_md), "%.*s",
+                           (int)sizeof(it->from_md) - 1, json_get_str(o, "from"));
+                g_snprintf(it->to_md, sizeof(it->to_md), "%.*s",
+                           (int)sizeof(it->to_md) - 1, json_get_str(o, "to"));
                 it->done = json_get_bool(o, "done") ? TRUE : FALSE;
                 g_snprintf(it->created, sizeof(it->created), "%.*s",
                            (int)sizeof(it->created) - 1, json_get_str(o, "created"));
@@ -266,23 +291,48 @@ static void now_stamp(char *buf, size_t n) {
     g_date_time_unref(dt);
 }
 
-char *todo_add(TodoStore *ts, const char *title, const char *summary,
-               const char *detail, const char *date) {
+void todo_extra_default(TodoExtra *x) {
+    if (!x) return;
+    memset(x, 0, sizeof(*x));
+    x->type = TODO_DAILY;
+    todo_date_today(x->date, sizeof(x->date));
+    g_snprintf(x->due_hhmm, sizeof(x->due_hhmm), "17:30");
+    x->cal = TODO_CAL_SOLAR;
+}
+
+char *todo_add_full(TodoStore *ts, const char *title, const char *summary,
+                    const char *detail, const TodoExtra *x) {
     if (!ts) return NULL;
     char t[256], s[512];
     todo_oneline(title, t, sizeof(t));
     if (!t[0]) return NULL;
     todo_oneline(summary, s, sizeof(s));
 
+    TodoExtra ex;
+    if (x) ex = *x; else todo_extra_default(&ex);
+
     TodoItem *it = g_new0(TodoItem, 1);
     g_snprintf(it->id, sizeof(it->id), "%ld", ts->next_id++);
     g_snprintf(it->title, sizeof(it->title), "%s", t);
     g_snprintf(it->summary, sizeof(it->summary), "%s", s);
     it->detail = g_strdup(detail ? detail : "");
-    if (date && todo_valid_date(date))
-        g_snprintf(it->date, sizeof(it->date), "%s", date);
+    it->type = ex.type;
+    if (ex.date[0] && todo_valid_date(ex.date))
+        g_snprintf(it->date, sizeof(it->date), "%s", ex.date);
     else
         todo_date_today(it->date, sizeof(it->date));
+    if (ex.due_date[0] && todo_valid_date(ex.due_date))
+        g_snprintf(it->due_date, sizeof(it->due_date), "%s", ex.due_date);
+    else if (ex.type == TODO_LONGTERM)
+        g_snprintf(it->due_date, sizeof(it->due_date), "%s", it->date);
+    if (ex.due_hhmm[0])
+        g_snprintf(it->due_hhmm, sizeof(it->due_hhmm), "%s", ex.due_hhmm);
+    else
+        g_snprintf(it->due_hhmm, sizeof(it->due_hhmm), "%s",
+                   ex.type == TODO_LONGTERM ? "00:00" : "17:30");
+    it->cal = ex.cal;
+    g_snprintf(it->from_md, sizeof(it->from_md), "%s", ex.from_md);
+    g_snprintf(it->to_md, sizeof(it->to_md), "%s", ex.to_md);
     it->done = FALSE;
     now_stamp(it->created, sizeof(it->created));
     g_ptr_array_add(ts->items, it);
@@ -290,23 +340,54 @@ char *todo_add(TodoStore *ts, const char *title, const char *summary,
     return g_strdup(it->id);
 }
 
-gboolean todo_update(TodoStore *ts, const char *id, const char *title,
-                     const char *summary, const char *detail, const char *date) {
+gboolean todo_update_full(TodoStore *ts, const char *id, const char *title,
+                          const char *summary, const char *detail,
+                          const TodoExtra *x) {
     int idx = todo_find(ts, id);
     if (idx < 0) return FALSE;
     char t[256], s[512];
     todo_oneline(title, t, sizeof(t));
     if (!t[0]) return FALSE;
     todo_oneline(summary, s, sizeof(s));
+
+    TodoExtra ex;
+    if (x) ex = *x; else todo_extra_default(&ex);
+
     TodoItem *it = g_ptr_array_index(ts->items, (guint)idx);
     g_snprintf(it->title, sizeof(it->title), "%s", t);
     g_snprintf(it->summary, sizeof(it->summary), "%s", s);
     g_free(it->detail);
     it->detail = g_strdup(detail ? detail : "");
-    if (date && todo_valid_date(date))
-        g_snprintf(it->date, sizeof(it->date), "%s", date);
+    it->type = ex.type;
+    if (ex.date[0] && todo_valid_date(ex.date))
+        g_snprintf(it->date, sizeof(it->date), "%s", ex.date);
+    if (ex.due_date[0] && todo_valid_date(ex.due_date))
+        g_snprintf(it->due_date, sizeof(it->due_date), "%s", ex.due_date);
+    else if (ex.type == TODO_LONGTERM && !it->due_date[0])
+        g_snprintf(it->due_date, sizeof(it->due_date), "%s", it->date);
+    if (ex.due_hhmm[0])
+        g_snprintf(it->due_hhmm, sizeof(it->due_hhmm), "%s", ex.due_hhmm);
+    it->cal = ex.cal;
+    g_snprintf(it->from_md, sizeof(it->from_md), "%s", ex.from_md);
+    g_snprintf(it->to_md, sizeof(it->to_md), "%s", ex.to_md);
     store_save(ts);
     return TRUE;
+}
+
+char *todo_add(TodoStore *ts, const char *title, const char *summary,
+               const char *detail, const char *date) {
+    TodoExtra x;
+    todo_extra_default(&x);
+    if (date) g_snprintf(x.date, sizeof(x.date), "%s", date);
+    return todo_add_full(ts, title, summary, detail, &x);
+}
+
+gboolean todo_update(TodoStore *ts, const char *id, const char *title,
+                     const char *summary, const char *detail, const char *date) {
+    TodoExtra x;
+    todo_extra_default(&x);
+    if (date) g_snprintf(x.date, sizeof(x.date), "%s", date);
+    return todo_update_full(ts, id, title, summary, detail, &x);
 }
 
 gboolean todo_set_done(TodoStore *ts, const char *id, gboolean done) {
@@ -330,19 +411,166 @@ gboolean todo_remove(TodoStore *ts, const char *id) {
     return TRUE;
 }
 
-GPtrArray *todo_list_for_date(TodoStore *ts, const char *ymd, gboolean include_done) {
+const char *todo_type_name(TodoType type) {
+    switch (type) {
+    case TODO_LONGTERM: return "长期";
+    case TODO_RECURRING: return "每年";
+    default: return "当日";
+    }
+}
+
+const char *todo_type_key(TodoType type) {
+    switch (type) {
+    case TODO_LONGTERM: return "longterm";
+    case TODO_RECURRING: return "recurring";
+    default: return "daily";
+    }
+}
+
+TodoType todo_type_from_key(const char *key, TodoType fallback) {
+    if (!key) return fallback;
+    if (strcmp(key, "longterm") == 0) return TODO_LONGTERM;
+    if (strcmp(key, "recurring") == 0) return TODO_RECURRING;
+    if (strcmp(key, "daily") == 0) return TODO_DAILY;
+    return fallback;
+}
+
+const char *todo_cal_name(TodoCalendar cal) {
+    switch (cal) {
+    case TODO_CAL_LUNAR: return "农历";
+    case TODO_CAL_TIBETAN: return "藏历";
+    default: return "公历";
+    }
+}
+
+const char *todo_cal_key(TodoCalendar cal) {
+    switch (cal) {
+    case TODO_CAL_LUNAR: return "lunar";
+    case TODO_CAL_TIBETAN: return "tibetan";
+    default: return "solar";
+    }
+}
+
+TodoCalendar todo_cal_from_key(const char *key, TodoCalendar fallback) {
+    if (!key || !key[0]) return fallback;
+    if (strcmp(key, "lunar") == 0) return TODO_CAL_LUNAR;
+    if (strcmp(key, "tibetan") == 0) return TODO_CAL_TIBETAN;
+    if (strcmp(key, "solar") == 0) return TODO_CAL_SOLAR;
+    return fallback;
+}
+
+gboolean todo_cal_md(const char *cal_json, TodoCalendar cal, int *month, int *day) {
+    if (!cal_json || !month || !day) return FALSE;
+    Json *j = json_parse(cal_json, NULL, 0);
+    if (!j) return FALSE;
+    const char *mk = cal == TODO_CAL_LUNAR ? "lunarMonth" :
+                     cal == TODO_CAL_TIBETAN ? "tibetanMonth" : "solarMonth";
+    const char *dk = cal == TODO_CAL_LUNAR ? "lunarDay" :
+                     cal == TODO_CAL_TIBETAN ? "tibetanDay" : "solarDay";
+    int m = json_get_int(j, mk);
+    int d = json_get_int(j, dk);
+    json_free(j);
+    if (m < 1 || m > 12 || d < 1 || d > 31) return FALSE;
+    *month = m; *day = d;
+    return TRUE;
+}
+
+gboolean todo_recurring_active(const TodoItem *it, const char *cal_json) {
+    if (!it || it->type != TODO_RECURRING) return FALSE;
+    int fm = 0, fd = 0, tm = 0, td = 0;
+    if (sscanf(it->from_md, "%d-%d", &fm, &fd) != 2 ||
+        sscanf(it->to_md, "%d-%d", &tm, &td) != 2) return FALSE;
+    int cm = 0, cd = 0;
+    if (!todo_cal_md(cal_json, it->cal, &cm, &cd)) return FALSE;
+    /* 把月日换成序号（月*100+日），支持跨年区间（起 > 止） */
+    int cur = cm * 100 + cd, from = fm * 100 + fd, to = tm * 100 + td;
+    if (from <= to) return cur >= from && cur <= to;
+    return cur >= from || cur <= to;
+}
+
+GPtrArray *todo_list_for_date_full(TodoStore *ts, const char *ymd,
+                                   gboolean include_done, const char *cal_json) {
     GPtrArray *out = g_ptr_array_new();
     if (!ts || !ymd) return out;
     for (int pass = 0; pass < 2; pass++) {
         for (guint i = 0; i < ts->items->len; i++) {
             TodoItem *it = g_ptr_array_index(ts->items, i);
-            if (strcmp(it->date, ymd) != 0) continue;
             if (pass == 0 && it->done) continue;
             if (pass == 1 && (!it->done || !include_done)) continue;
-            g_ptr_array_add(out, it);
+            gboolean active = FALSE;
+            switch (it->type) {
+            case TODO_LONGTERM: {
+                const char *end = it->due_date[0] ? it->due_date : it->date;
+                active = strcmp(it->date, ymd) <= 0 && strcmp(end, ymd) >= 0;
+                break;
+            }
+            case TODO_RECURRING:
+                active = todo_recurring_active(it, cal_json);
+                break;
+            default:
+                active = strcmp(it->date, ymd) == 0;
+                break;
+            }
+            if (active) g_ptr_array_add(out, it);
         }
     }
     return out;
+}
+
+GPtrArray *todo_list_for_date(TodoStore *ts, const char *ymd, gboolean include_done) {
+    return todo_list_for_date_full(ts, ymd, include_done, NULL);
+}
+
+char *todo_deadline_text(const TodoItem *it, int mode, int precision) {
+    if (!it) return g_strdup("");
+    if (it->type == TODO_RECURRING) {
+        int fm = 0, fd = 0, tm = 0, td = 0;
+        if (sscanf(it->from_md, "%d-%d", &fm, &fd) == 2 &&
+            sscanf(it->to_md, "%d-%d", &tm, &td) == 2)
+            return g_strdup_printf("每年 %d月%d日～%d月%d日（%s）",
+                                   fm, fd, tm, td, todo_cal_name(it->cal));
+        return g_strdup_printf("每年（%s）", todo_cal_name(it->cal));
+    }
+    const char *end = it->type == TODO_LONGTERM && it->due_date[0] ?
+                      it->due_date : it->date;
+    const char *hhmm = it->due_hhmm[0] ? it->due_hhmm : "17:30";
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+    if (sscanf(end, "%d-%d-%d", &y, &mo, &d) != 3 ||
+        sscanf(hhmm, "%d:%d", &h, &mi) != 2)
+        return g_strdup_printf("截止 %s %s", end, hhmm);
+
+    if (mode == 1) { /* 终止日期 */
+        gchar *ret = g_strdup_printf("截止 %04d-%02d-%02d %s", y, mo, d, hhmm);
+        if (precision == 0 && g_str_has_suffix(ret, " 00:00")) {
+            ret[strlen(ret) - 6] = 0;
+        }
+        return ret;
+    }
+
+    /* 倒计时 */
+    GDateTime *due = g_date_time_new_local(y, mo, d, h, mi, 0);
+    if (!due) return g_strdup_printf("截止 %s %s", end, hhmm);
+    GDateTime *now = g_date_time_new_now_local();
+    GTimeSpan span = g_date_time_difference(due, now);
+    gint64 secs = (gint64)(span / G_TIME_SPAN_SECOND);
+    g_date_time_unref(due);
+    g_date_time_unref(now);
+
+    gboolean overdue = secs < 0;
+    if (overdue) secs = -secs;
+    int days = (int)(secs / 86400);
+    int hours = (int)((secs % 86400) / 3600);
+    if (precision == 0) {
+        if (days > 0)
+            return g_strdup_printf(overdue ? "已逾期 %d 天" : "剩 %d 天", days);
+        return g_strdup_printf(overdue ? "已逾期不足 1 天" : "今天 %s 截止", hhmm);
+    }
+    if (days > 0)
+        return g_strdup_printf(overdue ? "已逾期 %d 天 %d 小时" : "剩 %d 天 %d 小时",
+                               days, hours);
+    if (hours > 0)
+        return g_strdup_printf(overdue ? "已逾期 %d 小时" : "剩 %d 小时", hours);
+    return g_strdup_printf(overdue ? "已逾期不足 1 小时" : "不足 1 小时");
 }
 
 GPtrArray *todo_list_unfinished_before(TodoStore *ts, const char *ymd) {

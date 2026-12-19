@@ -7,6 +7,7 @@
 #include "settingsdlg.h"
 #include "theme.h"
 #include "bg.h"
+#include "todoview.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +40,14 @@ struct SettingsDlg {
     GtkWidget *fest_color;
     GtkWidget *fest_preview;
     GtkCssProvider *preview_css;
+
+    /* 页4：待办事项显示 */
+    TodoViewModel *tv;
+    GtkWidget *ck_color[3];      /* 三类任务是否自定义颜色 */
+    GtkWidget *color_btn[3];
+    GtkWidget *cb_mode;          /* 倒计时 / 终止日期 */
+    GtkWidget *cb_precision;     /* 天 / 天+小时 */
+    GtkWidget *ck_show[TODOVIEW_SHOW_COUNT];
 };
 
 static void sync_controls(SettingsDlg *d);
@@ -145,6 +154,49 @@ static void on_fest_reset(GtkButton *b, gpointer data) {
     d->loading = FALSE;
     feststyle_reset(d->fest);
     refresh_fest_preview(d);
+    if (d->changed_cb) d->changed_cb(d->cb_data);
+}
+
+/* ---------- 待办显示（页4） ---------- */
+
+/* 把页4控件状态写回 todoview.json */
+static void todo_commit(SettingsDlg *d) {
+    if (!d || d->loading || !d->tv) return;
+    TodoViewCfg cfg = *todoview_get(d->tv);
+    GdkRGBA rgba;
+    for (int i = 0; i < 3; i++) {
+        char *field = i == 0 ? cfg.color_daily :
+                      i == 1 ? cfg.color_longterm : cfg.color_recurring;
+        if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->ck_color[i])) &&
+            d->color_btn[i]) {
+            gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(d->color_btn[i]), &rgba);
+            /* #RRGGBB from GdkRGBA */
+            snprintf(field, 32, "#%02X%02X%02X",
+                     (int)(rgba.red * 255 + 0.5),
+                     (int)(rgba.green * 255 + 0.5),
+                     (int)(rgba.blue * 255 + 0.5));
+        } else {
+            field[0] = 0;
+        }
+    }
+    cfg.deadline_mode = gtk_combo_box_get_active(GTK_COMBO_BOX(d->cb_mode)) == 1 ? 1 : 0;
+    cfg.precision = gtk_combo_box_get_active(GTK_COMBO_BOX(d->cb_precision)) == 1 ? 1 : 0;
+    for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
+        cfg.show[i] = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->ck_show[i])) ? 1 : 0;
+    todoview_set(d->tv, &cfg);
+    if (d->changed_cb) d->changed_cb(d->cb_data);
+}
+
+static void on_todo_changed(GtkWidget *w, gpointer data) {
+    (void)w;
+    todo_commit((SettingsDlg *)data);
+}
+
+static void on_todo_reset(GtkButton *b, gpointer data) {
+    (void)b;
+    SettingsDlg *d = (SettingsDlg *)data;
+    todoview_reset(d->tv);
+    sync_controls(d);
     if (d->changed_cb) d->changed_cb(d->cb_data);
 }
 
@@ -311,6 +363,27 @@ static void sync_controls(SettingsDlg *d) {
     if (custom_color) gdk_rgba_parse(&rgba, st->color);
     gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(d->fest_color), &rgba);
     gtk_widget_set_sensitive(d->fest_color, custom_color);
+
+    /* 页4：待办显示配置 */
+    if (d->tv) {
+        const TodoViewCfg *tc = todoview_get(d->tv);
+        const char *cols[3] = { tc->color_daily, tc->color_longterm, tc->color_recurring };
+        const char *defs[3] = { "#37312a", "#2f5d84", "#7a4a86" };
+        GdkRGBA rgba;
+        gboolean custom;
+        for (int i = 0; i < 3; i++) {
+            custom = cols[i][0] ? TRUE : FALSE;
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_color[i]), custom);
+            gdk_rgba_parse(&rgba, custom ? cols[i] : defs[i]);
+            gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(d->color_btn[i]), &rgba);
+            gtk_widget_set_sensitive(d->color_btn[i], custom);
+        }
+        gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_mode), tc->deadline_mode);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_precision), tc->precision);
+        for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_show[i]),
+                                         tc->show[i] ? TRUE : FALSE);
+    }
     d->loading = FALSE;
     refresh_fest_preview(d);
 }
@@ -338,6 +411,7 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     SettingsDlg *d = g_new0(SettingsDlg, 1);
     d->mw = mw;
     d->fest = fest;
+    d->tv = todoview_new(NULL);
     d->changed_cb = changed_cb;
     d->cb_data = cb_data;
 
@@ -358,6 +432,7 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     gtk_container_add(GTK_CONTAINER(win), root);
 
     GtkWidget *nb = gtk_notebook_new();
+    gtk_widget_set_name(nb, "settingsnb");
     gtk_box_pack_start(GTK_BOX(root), nb, TRUE, TRUE, 0);
 
     /* ===== 页1：显示与历法 ===== */
@@ -523,6 +598,76 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     gtk_box_pack_start(GTK_BOX(b3), d->fest_preview, FALSE, FALSE, 0);
     gtk_notebook_append_page(GTK_NOTEBOOK(nb), p3, gtk_label_new("节日字体与颜色"));
 
+    /* ===== 页4：待办事项显示 ===== */
+    GtkWidget *p4 = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(p4),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    GtkWidget *b4 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_container_set_border_width(GTK_CONTAINER(b4), 16);
+    gtk_container_add(GTK_CONTAINER(p4), b4);
+
+    GtkWidget *h4 = gtk_label_new(
+        "设置浮窗里待办的类型颜色、期限样式，以及各信息块的显示/隐藏。\n"
+        "三类任务：当日（当天截止）、长期（起止日期）、循环（每年重复）。");
+    gtk_widget_set_name(h4, "festdesc");
+    gtk_label_set_xalign(GTK_LABEL(h4), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(h4), TRUE);
+    gtk_box_pack_start(GTK_BOX(b4), h4, FALSE, FALSE, 0);
+
+    section(b4, "任务类型颜色");
+    const char *tnames[3] = { "当日任务", "长期任务", "循环任务" };
+    GdkRGBA defc[3] = { {0.215,0.192,0.165,1}, {0.184,0.364,0.518,1}, {0.478,0.290,0.525,1} };
+    for (int i = 0; i < 3; i++) {
+        GtkWidget *r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        d->ck_color[i] = gtk_check_button_new_with_label(tnames[i]);
+        g_signal_connect(d->ck_color[i], "toggled", G_CALLBACK(on_todo_changed), d);
+        gtk_box_pack_start(GTK_BOX(r), d->ck_color[i], FALSE, FALSE, 0);
+        d->color_btn[i] = gtk_color_button_new_with_rgba(&defc[i]);
+        g_signal_connect(d->color_btn[i], "color-set", G_CALLBACK(on_todo_changed), d);
+        gtk_box_pack_start(GTK_BOX(r), d->color_btn[i], FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(b4), r, FALSE, FALSE, 0);
+    }
+
+    section(b4, "期限显示");
+    GtkWidget *mr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *ml = gtk_label_new("显示方式");
+    gtk_widget_set_name(ml, "qlabel");
+    gtk_box_pack_start(GTK_BOX(mr), ml, FALSE, FALSE, 0);
+    d->cb_mode = gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_mode), "0", "倒计时（剩余/逾期）");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_mode), "1", "终止日期");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_mode), 0);
+    g_signal_connect(d->cb_mode, "changed", G_CALLBACK(on_todo_changed), d);
+    gtk_box_pack_start(GTK_BOX(mr), d->cb_mode, FALSE, FALSE, 0);
+    GtkWidget *pl = gtk_label_new("精度");
+    gtk_widget_set_name(pl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(mr), pl, FALSE, FALSE, 4);
+    d->cb_precision = gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_precision), "0", "精确到天");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_precision), "1", "天 + 小时");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_precision), 0);
+    g_signal_connect(d->cb_precision, "changed", G_CALLBACK(on_todo_changed), d);
+    gtk_box_pack_start(GTK_BOX(mr), d->cb_precision, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b4), mr, FALSE, FALSE, 0);
+
+    section(b4, "浮窗信息显示 / 隐藏");
+    static const char *show_names[TODOVIEW_SHOW_COUNT] = {
+        "公历日期", "农历", "藏历", "节日行", "提示语",
+        "待办整块", "待办计数", "期限文字", "分隔线"
+    };
+    for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++) {
+        d->ck_show[i] = gtk_check_button_new_with_label(show_names[i]);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_show[i]), TRUE);
+        g_signal_connect(d->ck_show[i], "toggled", G_CALLBACK(on_todo_changed), d);
+        gtk_box_pack_start(GTK_BOX(b4), d->ck_show[i], FALSE, FALSE, 0);
+    }
+
+    GtkWidget *rst = gtk_button_new_with_label("恢复默认显示");
+    gtk_widget_set_name(rst, "mini");
+    g_signal_connect(rst, "clicked", G_CALLBACK(on_todo_reset), d);
+    gtk_box_pack_start(GTK_BOX(b4), rst, FALSE, FALSE, 8);
+    gtk_notebook_append_page(GTK_NOTEBOOK(nb), p4, gtk_label_new("待办事项显示"));
+
     /* 底部关闭按钮 */
     GtkWidget *cb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_margin_top(cb, 8);
@@ -564,5 +709,6 @@ void settingsdlg_destroy(SettingsDlg *d) {
         g_object_unref(d->css);
     }
     if (d->win) gtk_widget_destroy(d->win);
+    todoview_free(d->tv);
     g_free(d);
 }

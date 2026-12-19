@@ -14,6 +14,7 @@
 
 #include <gtk/gtk.h>
 #include "todo.h"
+#include "engine.h"
 
 typedef struct TodoDlg TodoDlg;
 
@@ -26,6 +27,10 @@ TodoDlg *tododlg_create(TodoStore *store,
 void tododlg_present(TodoDlg *d, const char *ymd, gboolean focus_new);
 
 GtkWidget *tododlg_window(TodoDlg *d);
+
+/* 注入历法引擎（可选）：循环任务按农历/藏历判断区间时需要。
+ * 须在 present 之前调用；engine 生命周期须长于对话框。 */
+void tododlg_set_engine(TodoDlg *d, Engine *e);
 
 /* 切换配色主题后调用：重新生成样式并替换旧 provider。 */
 void tododlg_refresh_theme(TodoDlg *d, const char *id);

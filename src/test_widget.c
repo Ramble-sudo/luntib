@@ -132,7 +132,7 @@ int main(int argc, char **argv) {
     gtk_widget_get_allocation(w, &alloc);
     printf("     尺寸: %dx%d\n", alloc.width, alloc.height);
     CHECK(alloc.width > 100 && alloc.width < 400, "宽度合理");
-    CHECK(alloc.height > 50 && alloc.height < 250, "高度合理");
+    CHECK(alloc.height > 50 && alloc.height < 350, "高度合理");
     CHECK(gtk_window_get_resizable(GTK_WINDOW(w)), "挂件窗口允许调整大小");
 
     /* 记住尺寸：写 4 字段配置后重新应用/摆放，窗口尺寸应恢复 */
@@ -140,9 +140,9 @@ int main(int argc, char **argv) {
         gchar *p = pos_file();
         gchar *dir = g_path_get_dirname(p);
         g_mkdir_with_parents(dir, 0700);
-        /* 记住的尺寸要高于内容最小高度（加了「今日待办」区块后约 200），
+        /* 记住的尺寸要高于内容最小高度（加了待办区块与期限行后约 270），
          * 否则 GTK 会按最小高度夹住，测的就不是"恢复"而是"夹取"了 */
-        gchar *d = g_strdup_printf("300,200,320,250\n");
+        gchar *d = g_strdup_printf("300,200,320,320\n");
         g_file_set_contents(p, d, -1, NULL);
         g_free(d);
         g_free(dir);
@@ -156,7 +156,7 @@ int main(int argc, char **argv) {
         gtk_window_get_size(GTK_WINDOW(w2), &ww, &hh);
         gtk_window_get_position(GTK_WINDOW(w2), &xx, &yy);
         printf("     恢复尺寸: %dx%d @ (%d,%d)\n", ww, hh, xx, yy);
-        CHECK(ww == 320 && hh == 250, "记住的尺寸 320x250 已恢复");
+        CHECK(ww == 320 && hh == 320, "记住的尺寸 320x320 已恢复");
         CHECK(xx == 300 || yy == 200, "记住的位置已应用");
         gtk_widget_destroy(w2);
     }

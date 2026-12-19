@@ -88,6 +88,11 @@ int engine_warm_slice(Engine *e, int year, int month, int day, int span);
  * 每日额外带 year/month 字段，方便跨月视图判断"是否本月"。供周/日视图使用。 */
 char *engine_range_json(Engine *e, int year, int month, int day, int span);
 
+/* 取指定公历日（YYYY-MM-DD，NULL/空=今天）在三种历法下的月日数字，
+ * JSON：{ solarMonth, solarDay, lunarMonth, lunarDay, tibetanMonth, tibetanDay }。
+ * 供循环待办判断"今天是否落在某历法区间内"。返回 malloc 字符串。 */
+char *engine_cal_json(Engine *e, const char *date_ymd);
+
 /* 取"今天到期需要提醒"的节日列表（提醒提前天数命中今天的那批），JSON 数组。
  * 元素：{ id, name, calendar, remindTime:"HH:MM", remindMsg, repeat:0|1,
  *         repeatMin:int, level }。托盘定时器据此决定何时弹通知。 */

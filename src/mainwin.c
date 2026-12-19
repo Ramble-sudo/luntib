@@ -1411,6 +1411,7 @@ void mainwin_open_todos(MainWin *mw, const char *ymd, gboolean focus_new) {
     if (!mw->todos) mw->todos = todo_new(NULL);
     if (!mw->todo_dlg) {
         mw->todo_dlg = tododlg_create(mw->todos, on_todo_dlg_changed, mw);
+        tododlg_set_engine((TodoDlg *)mw->todo_dlg, mw->engine);
         GtkWidget *tw = tododlg_window((TodoDlg *)mw->todo_dlg);
         if (mw->win && tw)
             gtk_window_set_transient_for(GTK_WINDOW(tw), GTK_WINDOW(mw->win));
@@ -1845,7 +1846,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.3.0　·　MIT 许可");
+        "版本 1.3.1　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

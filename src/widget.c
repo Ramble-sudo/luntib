@@ -11,13 +11,14 @@
 #include "quotes.h"
 #include "quotedlg.h"
 #include "feststyle.h"
-#include "todo.h"
+#include "todoview.h"
 #include "tododlg.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 #include <glib/gstdio.h>
 
 struct WidgetCtx {
@@ -62,13 +63,14 @@ struct WidgetCtx {
 
     /* ---- 每日待办 ---- */
     TodoStore *todos;         /* 待办数据（与主窗口对话框共享文件） */
+    TodoViewModel *tv;        /* 显示配置（类型颜色/期限样式/信息开关） */
     GtkWidget *todo_section;  /* 待办整块（标题行 + 列表） */
     GtkWidget *todo_sep;      /* 待办前的分隔线 */
     GtkWidget *todo_count;    /* "完成 1/2" 计数 */
     GtkWidget *todo_box;      /* 待办行容器 */
     void *todo_dlg;           /* 待办管理对话框 TodoDlg*（懒创建） */
     guint todo_idle;          /* 延迟刷新（避免在按钮回调里销毁自己） */
-    char todo_sig[80];        /* 上次渲染的今日待办签名，未变则不重建 */
+    char todo_sig[128];       /* 上次渲染的今日待办签名，未变则不重建 */
     char overdue_notified[16];/* 已发过「昨日未完成」桌面提醒的日期 */
     WidgetNotifyFn notify_cb; /* NULL = 未注册（测试/离屏渲染不弹通知） */
     void *notify_data;
@@ -700,6 +702,11 @@ void widget_refresh(GtkWidget *win) {
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
     if (!ctx || !ctx->engine) return;
 
+    /* 显示配置：设置对话框在别处修改了 todoview.json 就即时生效 */
+    if (ctx->tv) todoview_reload_if_changed(ctx->tv);
+    const TodoViewCfg *tvc = todoview_get(ctx->tv);
+#define SHOW(i) (tvc ? tvc->show[(i)] : 1)
+
     char *json = engine_panel_json(ctx->engine);
     char *v;
     char buf[256];
@@ -712,16 +719,19 @@ void widget_refresh(GtkWidget *win) {
     snprintf(buf, sizeof(buf), "%s  %s", solar, v);
     free(v);
     gtk_label_set_text(GTK_LABEL(ctx->lab_solar), buf);
+    if (ctx->lab_solar) gtk_widget_set_visible(ctx->lab_solar, SHOW(TODOVIEW_SHOW_SOLAR));
 
     v = json_get_str(json, "lunarDay");
     snprintf(buf, sizeof(buf), "农历 %s", v);
     free(v);
     gtk_label_set_text(GTK_LABEL(ctx->lab_lunar), buf);
+    if (ctx->lab_lunar) gtk_widget_set_visible(ctx->lab_lunar, SHOW(TODOVIEW_SHOW_LUNAR));
 
     v = json_get_str(json, "tibetanDay");
     snprintf(buf, sizeof(buf), "藏历 %s", v);
     free(v);
     gtk_label_set_text(GTK_LABEL(ctx->lab_tibetan), buf);
+    if (ctx->lab_tibetan) gtk_widget_set_visible(ctx->lab_tibetan, SHOW(TODOVIEW_SHOW_TIBETAN));
 
     char fest[512];
     collect_today_festivals(json, fest, sizeof(fest));
@@ -744,12 +754,14 @@ void widget_refresh(GtkWidget *win) {
             has_fest = TRUE;
         }
     }
-    if (has_fest) {
-        gtk_widget_show(ctx->sep);
+    /* 节日块：既要配置里开启，也要当天有内容 */
+    if (has_fest && SHOW(TODOVIEW_SHOW_FEST)) {
         gtk_widget_show(ctx->lab_fest);
+        if (ctx->sep && SHOW(TODOVIEW_SHOW_SEP)) gtk_widget_show(ctx->sep);
+        else if (ctx->sep) gtk_widget_hide(ctx->sep);
     } else {
-        gtk_widget_hide(ctx->sep);
         gtk_widget_hide(ctx->lab_fest);
+        gtk_widget_hide(ctx->sep);
     }
     free(json);
 
@@ -764,18 +776,20 @@ void widget_refresh(GtkWidget *win) {
     if (ctx->fest) feststyle_reload_if_changed(ctx->fest);
     apply_fest_style(ctx);
 
-    /* 提示语：同一时段内 quotes_pick 稳定，刷新不会乱跳。
-     * 先看文件是否被别处（提示语管理对话框）改过，改过就重新载入。 */
+    /* 提示语：同一时段内 quotes_pick 稳定，刷新不会乱跳。 */
     if (ctx->quotes) quotes_reload_if_changed(ctx->quotes);
     if (ctx->quotes && ctx->lab_quote) {
         apply_quote_style(ctx);
-        if (ctx->preview_text) {
-            /* 预览态：固定显示对话框点「预览」送来的那条 */
-            show_quote_text(ctx, ctx->preview_text);
+        if (SHOW(TODOVIEW_SHOW_QUOTE)) {
+            if (ctx->preview_text) show_quote_text(ctx, ctx->preview_text);
+            else {
+                char *q = quotes_pick(ctx->quotes);
+                show_quote_text(ctx, q ? q : "");
+                free(q);
+            }
         } else {
-            char *q = quotes_pick(ctx->quotes);
-            show_quote_text(ctx, q ? q : "");
-            free(q);
+            gtk_widget_hide(ctx->quote_sep);
+            gtk_widget_hide(ctx->lab_quote);
         }
         ctx->quote_slot = quote_slot(ctx->quotes);
         schedule_quote_timer(ctx);
@@ -783,6 +797,7 @@ void widget_refresh(GtkWidget *win) {
 
     /* 跨天/启动时提醒昨日未完成待办（有通知回调时才会真正弹） */
     maybe_notify_overdue(ctx);
+#undef SHOW
 }
 
 /* ---------- 开机自启 ---------- */
@@ -943,27 +958,43 @@ static void on_w_todo_add(GtkButton *b, gpointer data) {
     if (!ctx || !ctx->todos) return;
     if (!ctx->todo_dlg) {
         ctx->todo_dlg = tododlg_create(ctx->todos, on_w_todo_dlg_changed, ctx);
+        tododlg_set_engine((TodoDlg *)ctx->todo_dlg, ctx->engine);
     }
     tododlg_present((TodoDlg *)ctx->todo_dlg, NULL, TRUE);
 }
 
 /* 把当日待办渲染进浮窗：每行左边是完成勾，右边是标题（悬停看概要）。
- * 没完成的在前、已完成的在后并加删除线。 */
+ * 三类任务统一列出，按类型着色，第三行显示期限。 */
 static void render_todos(struct WidgetCtx *ctx) {
     if (!ctx || !ctx->todo_box) return;
 
+    const TodoViewCfg *tvc = todoview_get(ctx->tv);
     char today[16];
     todo_date_today(today, sizeof(today));
-    GPtrArray *arr = todo_list_for_date(ctx->todos, today, TRUE);
+    char *cj = ctx->engine ? engine_cal_json(ctx->engine, today) : NULL;
+    GPtrArray *arr = todo_list_for_date_full(ctx->todos, today, TRUE, cj);
+    g_free(cj);
 
-    /* 内容签名：列表没变就不重建控件（30 秒定时刷新时不闪） */
-    char sig[80];
+    /* 内容签名：列表/显示配置没变就不重建控件（30 秒定时刷新时不闪）。
+     * 倒计时文字随小时变化，签名里带上当前小时。 */
+    char hourkey[48];
+    {
+        time_t now = time(NULL);
+        struct tm tm;
+        localtime_r(&now, &tm);
+        snprintf(hourkey, sizeof(hourkey), "%04d%02d%02d%02d",
+                 tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour);
+    }
+    char sig[128];
     guint32 h = g_str_hash(today);
+    h = h * 31u + g_str_hash(hourkey);
+    h = h * 31u + (guint32)(tvc ? (tvc->deadline_mode * 2 + tvc->precision) : 0);
     for (guint i = 0; i < arr->len; i++) {
         const TodoItem *it = g_ptr_array_index(arr, i);
-        h = h * 31u + (guint32)it->done;
+        h = h * 31u + (guint32)it->done + (guint32)it->type;
         h = h * 31u + g_str_hash(it->title);
         h = h * 31u + g_str_hash(it->summary);
+        h = h * 31u + g_str_hash(todoview_color_for(tvc, (int)it->type));
     }
     snprintf(sig, sizeof(sig), "%04x:%u", h, arr->len);
     if (strcmp(sig, ctx->todo_sig) == 0) {
@@ -992,11 +1023,12 @@ static void render_todos(struct WidgetCtx *ctx) {
     char cnt[32];
     snprintf(cnt, sizeof(cnt), "完成 %d/%d", done, (int)arr->len);
     gtk_label_set_text(GTK_LABEL(ctx->todo_count), cnt);
-    /* 全部完成时计数用完成态绿色 */
     if (arr->len > 0 && done == (int)arr->len)
         gtk_style_context_add_class(gtk_widget_get_style_context(ctx->todo_count), "all");
     else
         gtk_style_context_remove_class(gtk_widget_get_style_context(ctx->todo_count), "all");
+    if (ctx->todo_count)
+        gtk_widget_set_visible(ctx->todo_count, tvc ? tvc->show[TODOVIEW_SHOW_TODO_COUNT] : 1);
 
     for (guint i = 0; i < arr->len; i++) {
         const TodoItem *it = g_ptr_array_index(arr, i);
@@ -1013,6 +1045,8 @@ static void render_todos(struct WidgetCtx *ctx) {
         g_signal_connect(chk, "clicked", G_CALLBACK(on_w_todo_check), ctx);
         gtk_box_pack_start(GTK_BOX(row), chk, FALSE, FALSE, 0);
 
+        /* 标题 + 期限（两行） */
+        GtkWidget *mid = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         GtkWidget *open = gtk_button_new_with_label(it->title);
         gtk_widget_set_name(open, "wtodotitle");
         GtkWidget *lab = gtk_bin_get_child(GTK_BIN(open));
@@ -1021,14 +1055,50 @@ static void render_todos(struct WidgetCtx *ctx) {
             gtk_label_set_ellipsize(GTK_LABEL(lab), PANGO_ELLIPSIZE_END);
             gtk_label_set_max_width_chars(GTK_LABEL(lab), 24);
         }
+        /* 类型颜色：用户自定义，按类型给按钮加静态 class + provider */
+        const char *color = todoview_color_for(tvc, (int)it->type);
+        if (color && color[0]) {
+            gchar *css = g_strdup_printf("* { color: %s; }", color);
+            GtkCssProvider *p = gtk_css_provider_new();
+            gtk_css_provider_load_from_data(p, css, -1, NULL);
+            gtk_style_context_add_provider(gtk_widget_get_style_context(open),
+                GTK_STYLE_PROVIDER(p), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 4);
+            g_object_unref(p);
+            g_free(css);
+        } else {
+            /* 未自定义时用类型语义色，通过 name 区分 */
+            gtk_widget_set_name(open,
+                it->type == TODO_LONGTERM ? "wtodotitle-long" :
+                it->type == TODO_RECURRING ? "wtodotitle-recur" : "wtodotitle");
+        }
         if (it->done)
             gtk_style_context_add_class(gtk_widget_get_style_context(open), "done");
         gtk_widget_set_halign(open, GTK_ALIGN_START);
-        gtk_widget_set_tooltip_text(open, it->summary[0] ? it->summary : "点击查看详情");
+        {
+            GString *tip = g_string_new(it->summary[0] ? it->summary : "点击查看详情");
+            char *dl = todo_deadline_text(it, tvc ? tvc->deadline_mode : 0,
+                                          tvc ? tvc->precision : 0);
+            if (dl && dl[0]) g_string_append_printf(tip, "\n%s", dl);
+            gtk_widget_set_tooltip_text(open, tip->str);
+            g_string_free(tip, TRUE);
+            g_free(dl);
+        }
         g_object_set_data_full(G_OBJECT(open), "tid", g_strdup(it->id), g_free);
         g_signal_connect(open, "clicked", G_CALLBACK(on_w_todo_click), ctx);
-        gtk_box_pack_start(GTK_BOX(row), open, TRUE, TRUE, 0);
+        gtk_box_pack_start(GTK_BOX(mid), open, FALSE, FALSE, 0);
 
+        if (tvc ? tvc->show[TODOVIEW_SHOW_DEADLINE] : 1) {
+            char *dl = todo_deadline_text(it, tvc ? tvc->deadline_mode : 0,
+                                          tvc ? tvc->precision : 0);
+            GtkWidget *dlab = gtk_label_new(dl ? dl : "");
+            gtk_widget_set_name(dlab, "wtododue");
+            gtk_label_set_xalign(GTK_LABEL(dlab), 0.0);
+            gtk_label_set_ellipsize(GTK_LABEL(dlab), PANGO_ELLIPSIZE_END);
+            gtk_label_set_max_width_chars(GTK_LABEL(dlab), 22);
+            gtk_box_pack_start(GTK_BOX(mid), dlab, FALSE, FALSE, 0);
+            g_free(dl);
+        }
+        gtk_box_pack_start(GTK_BOX(row), mid, TRUE, TRUE, 0);
         gtk_box_pack_start(GTK_BOX(ctx->todo_box), row, FALSE, FALSE, 0);
         gtk_widget_show_all(row);
     }
@@ -1040,8 +1110,11 @@ static void render_todos(struct WidgetCtx *ctx) {
  * 标题行始终显示，方便随时点「＋」添加。 */
 static void sync_todo_visibility(struct WidgetCtx *ctx) {
     if (!ctx) return;
-    if (ctx->todo_section) gtk_widget_show_all(ctx->todo_section);
-    if (ctx->todo_sep) gtk_widget_show(ctx->todo_sep);
+    const TodoViewCfg *tvc = todoview_get(ctx->tv);
+    gboolean show = tvc ? tvc->show[TODOVIEW_SHOW_TODO] : TRUE;
+    if (ctx->todo_section) gtk_widget_set_visible(ctx->todo_section, show);
+    if (ctx->todo_sep) gtk_widget_set_visible(ctx->todo_sep,
+        show && (!tvc || tvc->show[TODOVIEW_SHOW_SEP]));
 }
 
 /* ---------- 交互 ---------- */
@@ -1448,6 +1521,7 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
         ctx->todo_dlg = NULL;
     }
     if (ctx->todos) { todo_free(ctx->todos); ctx->todos = NULL; }
+    if (ctx->tv) { todoview_free(ctx->tv); ctx->tv = NULL; }
     if (ctx->quote_css) {
         GdkScreen *scr = ctx->window ? gtk_widget_get_screen(ctx->window) : NULL;
         if (scr && gdk_screen_get_default() == scr)
@@ -1501,6 +1575,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     ctx->quotes = quotes_new(quotes_default_path());
     ctx->fest = feststyle_new(NULL);
     ctx->todos = todo_new(NULL);
+    ctx->tv = todoview_new(NULL);
     todo_remind_load(ctx);
     g_object_set_data_full(G_OBJECT(win), "ctx", ctx, g_free);
 
@@ -1632,6 +1707,11 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
         "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: #37312a; }\n"
         "button#wtodotitle:hover { color: #a63a2b; }\n"
         "button#wtodotitle.done { color: #a39a8c; }\n"
+        "button#wtodotitle-long { background: transparent; border: none; box-shadow: none;"
+        "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: #2f5d84; }\n"
+        "button#wtodotitle-recur { background: transparent; border: none; box-shadow: none;"
+        "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: #7a4a86; }\n"
+        "#wtododue { color: #a63a2b; font-size: 9.5px; padding-left: 16px; }\n"
         "#wtodoempty { color: #b0a696; font-size: 10.5px; padding: 1px 0 0 2px; }\n",
         bg);
     GtkCssProvider *css = gtk_css_provider_new();

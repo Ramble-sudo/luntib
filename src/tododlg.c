@@ -22,6 +22,8 @@
  */
 #include "tododlg.h"
 #include "theme.h"
+#include "todoview.h"
+#include "engine.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +31,8 @@
 
 struct TodoDlg {
     TodoStore *store;
+    TodoViewModel *tv;       /* 显示配置（类型颜色等） */
+    Engine *engine;          /* 可选：循环任务农历/藏历判断 */
     void (*changed_cb)(void *);
     void *cb_data;
 
@@ -45,9 +49,21 @@ struct TodoDlg {
     GtkWidget *list;         /* 待办清单容器 */
     GtkWidget *form_title;
     GtkWidget *e_title, *e_summary, *e_detail, *e_date;
+    GtkWidget *cb_type;        /* 任务类型下拉 */
+    GtkWidget *e_due;          /* 截止时刻 HH:MM */
+    GtkWidget *lbl_due;        /* 截止时刻标签 */
+    GtkWidget *e_end;          /* 长期任务终止日 */
+    GtkWidget *lbl_end;
+    GtkWidget *cb_cal;         /* 循环任务历法 */
+    GtkWidget *e_from, *e_to;  /* 循环区间起止 MM-DD */
+    GtkWidget *box_due, *box_long, *box_recur;
     GtkWidget *btn_save, *btn_cancel;
     GtkWidget *status;
 };
+
+/* 前置声明（表单相关函数在清单回调里用到） */
+static char *dlg_cal_json(TodoDlg *d);
+static void sync_form_type(TodoDlg *d);
 
 /* ============================================================
  *  Markdown → Pango markup（详述渲染）
@@ -307,14 +323,24 @@ static void detail_render(DetailCtx *dc) {
         gtk_widget_hide(dc->w_sum);
     }
 
-    char meta[160];
-    if (it->done && it->done_at[0])
-        snprintf(meta, sizeof(meta), "日期 %s · 完成于 %s",
-                 it->date, it->done_at);
-    else if (it->created[0])
-        snprintf(meta, sizeof(meta), "日期 %s · 创建于 %s", it->date, it->created);
+    char meta[256];
+    char dateinfo[128];
+    if (it->type == TODO_LONGTERM)
+        snprintf(dateinfo, sizeof(dateinfo), "%s ～ %s",
+                 it->date, it->due_date[0] ? it->due_date : it->date);
+    else if (it->type == TODO_RECURRING)
+        snprintf(dateinfo, sizeof(dateinfo), "每年（%s）%s～%s",
+                 todo_cal_name(it->cal), it->from_md, it->to_md);
     else
-        snprintf(meta, sizeof(meta), "日期 %s", it->date);
+        snprintf(dateinfo, sizeof(dateinfo), "%s", it->date);
+    const char *when = it->done && it->done_at[0] ? it->done_at :
+                       it->created[0] ? it->created : "";
+    if (when[0])
+        snprintf(meta, sizeof(meta), "%s · %s · %s（%s）",
+                 todo_type_name(it->type), dateinfo,
+                 it->done ? "完成于" : "创建于", when);
+    else
+        snprintf(meta, sizeof(meta), "%s · %s", todo_type_name(it->type), dateinfo);
     gtk_label_set_text(GTK_LABEL(dc->w_meta), meta);
 
     char *mk = tododlg_markdown_to_markup(it->detail ? it->detail : "");
@@ -512,7 +538,9 @@ static void update_header(TodoDlg *d) {
         snprintf(buf, sizeof(buf), "%s %s", d->date, w);
     gtk_label_set_text(GTK_LABEL(d->date_label), buf);
 
-    GPtrArray *arr = todo_list_for_date(d->store, d->date, TRUE);
+    char *cj = dlg_cal_json(d);
+    GPtrArray *arr = todo_list_for_date_full(d->store, d->date, TRUE, cj);
+    g_free(cj);
     int total = (int)arr->len, done = 0;
     for (guint i = 0; i < arr->len; i++) {
         const TodoItem *it = g_ptr_array_index(arr, i);
@@ -553,6 +581,18 @@ static void on_row_edit(GtkButton *b, gpointer data) {
     gtk_entry_set_text(GTK_ENTRY(d->e_title), it->title);
     gtk_entry_set_text(GTK_ENTRY(d->e_summary), it->summary);
     gtk_entry_set_text(GTK_ENTRY(d->e_date), it->date);
+    if (d->cb_type)
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(d->cb_type), todo_type_key(it->type));
+    if (d->e_due) gtk_entry_set_text(GTK_ENTRY(d->e_due), it->due_hhmm);
+    if (d->e_end) gtk_entry_set_text(GTK_ENTRY(d->e_end),
+                                     it->type == TODO_LONGTERM ? it->due_date : "");
+    if (d->cb_cal)
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(d->cb_cal), todo_cal_key(it->cal));
+    if (d->e_from) gtk_entry_set_text(GTK_ENTRY(d->e_from),
+                                      it->from_md[0] ? it->from_md : "01-01");
+    if (d->e_to) gtk_entry_set_text(GTK_ENTRY(d->e_to),
+                                    it->to_md[0] ? it->to_md : "01-07");
+    sync_form_type(d);
     GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(d->e_detail));
     gtk_text_buffer_set_text(tb, it->detail ? it->detail : "", -1);
     gtk_button_set_label(GTK_BUTTON(d->btn_save), "保存修改");
@@ -581,7 +621,9 @@ static void rebuild_list(TodoDlg *d) {
     if (!d || !d->list) return;
     clear_box_children(d->list);
 
-    GPtrArray *arr = todo_list_for_date(d->store, d->date, TRUE);
+    char *cj = dlg_cal_json(d);
+    GPtrArray *arr = todo_list_for_date_full(d->store, d->date, TRUE, cj);
+    g_free(cj);
     if (arr->len == 0) {
         GtkWidget *e = gtk_label_new("这一天还没有待办。在右侧填标题和概要，点「保存」即可添加。");
         gtk_widget_set_name(e, "tdempty");
@@ -614,6 +656,19 @@ static void rebuild_list(TodoDlg *d) {
         gtk_widget_set_name(open, "tdopen");
         if (it->done)
             gtk_style_context_add_class(gtk_widget_get_style_context(open), "done");
+        /* 任务类型颜色（用户自定义；空则沿用主题） */
+        const TodoViewCfg *tvc = todoview_get(d->tv);
+        const char *color = todoview_color_for(tvc, (int)it->type);
+        if (color && color[0]) {
+            gchar *css = g_strdup_printf("* { color: %s; }", color);
+            GtkCssProvider *p = gtk_css_provider_new();
+            gtk_css_provider_load_from_data(p, css, -1, NULL);
+            GtkStyleContext *sc = gtk_widget_get_style_context(open);
+            gtk_style_context_add_provider(sc, GTK_STYLE_PROVIDER(p),
+                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 4);
+            g_object_unref(p);
+            g_free(css);
+        }
         {
             GtkWidget *lab = gtk_bin_get_child(GTK_BIN(open));
             if (lab && GTK_IS_LABEL(lab)) {
@@ -627,6 +682,19 @@ static void rebuild_list(TodoDlg *d) {
         g_object_set_data_full(G_OBJECT(open), "tid", g_strdup(it->id), g_free);
         g_signal_connect(open, "clicked", G_CALLBACK(on_row_open), d);
         gtk_box_pack_start(GTK_BOX(mid), open, FALSE, FALSE, 0);
+
+        /* 类型 + 期限（一行小字） */
+        char *dlt = todo_deadline_text(it, tvc ? tvc->deadline_mode : 0,
+                                       tvc ? tvc->precision : 0);
+        gchar *metainfo = g_strdup_printf("%s · %s", todo_type_name(it->type),
+                                          dlt ? dlt : "");
+        GtkWidget *meta = gtk_label_new(metainfo);
+        gtk_widget_set_name(meta, "tdmeta");
+        gtk_label_set_xalign(GTK_LABEL(meta), 0.0);
+        gtk_widget_set_margin_start(meta, 4);
+        gtk_box_pack_start(GTK_BOX(mid), meta, FALSE, FALSE, 0);
+        g_free(metainfo);
+        g_free(dlt);
 
         if (it->summary[0]) {
             GtkWidget *sm = gtk_label_new(it->summary);
@@ -663,6 +731,35 @@ static void rebuild_list(TodoDlg *d) {
 
 /* ---- 表单 ---- */
 
+/* 当前表单选中的类型/历法 */
+static TodoType form_type(TodoDlg *d) {
+    if (!d || !d->cb_type) return TODO_DAILY;
+    return todo_type_from_key(gtk_combo_box_get_active_id(
+        GTK_COMBO_BOX(d->cb_type)), TODO_DAILY);
+}
+
+static TodoCalendar form_cal(TodoDlg *d) {
+    if (!d || !d->cb_cal) return TODO_CAL_SOLAR;
+    return todo_cal_from_key(gtk_combo_box_get_active_id(
+        GTK_COMBO_BOX(d->cb_cal)), TODO_CAL_SOLAR);
+}
+
+/* 按类型显示/隐藏相关字段 */
+static void sync_form_type(TodoDlg *d) {
+    if (!d) return;
+    TodoType t = form_type(d);
+    if (d->box_due) gtk_widget_set_visible(d->box_due, t == TODO_DAILY || t == TODO_LONGTERM);
+    if (d->box_long) gtk_widget_set_visible(d->box_long, t == TODO_LONGTERM);
+    if (d->box_recur) gtk_widget_set_visible(d->box_recur, t == TODO_RECURRING);
+    /* 日期：循环任务不用绝对日期，隐藏整行由调用方处理（保留控件便于编辑回填） */
+    if (d->e_date) gtk_widget_set_sensitive(d->e_date, t != TODO_RECURRING);
+}
+
+static void on_type_changed(GtkComboBox *cb, gpointer data) {
+    (void)cb;
+    sync_form_type((TodoDlg *)data);
+}
+
 static void clear_form(TodoDlg *d) {
     if (!d) return;
     d->editing_id[0] = 0;
@@ -670,11 +767,18 @@ static void clear_form(TodoDlg *d) {
     gtk_entry_set_text(GTK_ENTRY(d->e_title), "");
     gtk_entry_set_text(GTK_ENTRY(d->e_summary), "");
     gtk_entry_set_text(GTK_ENTRY(d->e_date), d->date);
+    if (d->cb_type) gtk_combo_box_set_active_id(GTK_COMBO_BOX(d->cb_type), "daily");
+    if (d->e_due) gtk_entry_set_text(GTK_ENTRY(d->e_due), "17:30");
+    if (d->e_end) gtk_entry_set_text(GTK_ENTRY(d->e_end), "");
+    if (d->cb_cal) gtk_combo_box_set_active_id(GTK_COMBO_BOX(d->cb_cal), "solar");
+    if (d->e_from) gtk_entry_set_text(GTK_ENTRY(d->e_from), "01-01");
+    if (d->e_to) gtk_entry_set_text(GTK_ENTRY(d->e_to), "01-07");
     GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(d->e_detail));
     gtk_text_buffer_set_text(tb, "", -1);
     gtk_button_set_label(GTK_BUTTON(d->btn_save), "保存");
     gtk_widget_set_visible(d->btn_cancel, FALSE);
     gtk_label_set_text(GTK_LABEL(d->status), "所有修改即时保存");
+    sync_form_type(d);
 }
 
 static void set_date(TodoDlg *d, const char *ymd) {
@@ -737,12 +841,61 @@ static void on_save(GtkButton *b, gpointer data) {
         gtk_widget_grab_focus(d->e_title);
         return;
     }
-    const char *date = gtk_entry_get_text(GTK_ENTRY(d->e_date));
-    if (!todo_valid_date(date)) {
-        gtk_label_set_text(GTK_LABEL(d->status), "日期格式应为 YYYY-MM-DD");
-        gtk_widget_grab_focus(d->e_date);
-        return;
+    TodoExtra x;
+    todo_extra_default(&x);
+    x.type = form_type(d);
+
+    if (x.type == TODO_RECURRING) {
+        /* 循环任务：校验月日 "MM-DD" */
+        const char *from = d->e_from ? gtk_entry_get_text(GTK_ENTRY(d->e_from)) : "01-01";
+        const char *to = d->e_to ? gtk_entry_get_text(GTK_ENTRY(d->e_to)) : "01-07";
+        int fm = 0, fd = 0, tm = 0, td = 0;
+        if (sscanf(from, "%d-%d", &fm, &fd) != 2 ||
+            sscanf(to, "%d-%d", &tm, &td) != 2 ||
+            fm < 1 || fm > 12 || tm < 1 || tm > 12 ||
+            fd < 1 || fd > 31 || td < 1 || td > 31) {
+            gtk_label_set_text(GTK_LABEL(d->status), "循环区间格式应为 MM-DD（如 01-21）");
+            gtk_widget_grab_focus(d->e_from);
+            return;
+        }
+        g_snprintf(x.from_md, sizeof(x.from_md), "%s", from);
+        g_snprintf(x.to_md, sizeof(x.to_md), "%s", to);
+        x.cal = form_cal(d);
+        /* 循环任务不依赖绝对日期，用当前查看日作占位 */
+        g_snprintf(x.date, sizeof(x.date), "%s", d->date);
+    } else {
+        const char *date = gtk_entry_get_text(GTK_ENTRY(d->e_date));
+        if (!todo_valid_date(date)) {
+            gtk_label_set_text(GTK_LABEL(d->status), "日期格式应为 YYYY-MM-DD");
+            gtk_widget_grab_focus(d->e_date);
+            return;
+        }
+        g_snprintf(x.date, sizeof(x.date), "%s", date);
+        if (x.type == TODO_LONGTERM) {
+            const char *end = d->e_end ? gtk_entry_get_text(GTK_ENTRY(d->e_end)) : "";
+            if (end[0] && !todo_valid_date(end)) {
+                gtk_label_set_text(GTK_LABEL(d->status), "终止日格式应为 YYYY-MM-DD");
+                gtk_widget_grab_focus(d->e_end);
+                return;
+            }
+            if (end[0] && strcmp(end, date) < 0) {
+                gtk_label_set_text(GTK_LABEL(d->status), "终止日不能早于起始日");
+                gtk_widget_grab_focus(d->e_end);
+                return;
+            }
+            g_snprintf(x.due_date, sizeof(x.due_date), "%s", end[0] ? end : date);
+            g_snprintf(x.due_hhmm, sizeof(x.due_hhmm), "00:00");
+        }
+        const char *hhmm = d->e_due ? gtk_entry_get_text(GTK_ENTRY(d->e_due)) : "17:30";
+        int h = 0, mi = 0;
+        if (sscanf(hhmm, "%d:%d", &h, &mi) != 2 || h < 0 || h > 23 || mi < 0 || mi > 59) {
+            gtk_label_set_text(GTK_LABEL(d->status), "截止时刻格式应为 HH:MM（如 17:30）");
+            gtk_widget_grab_focus(d->e_due);
+            return;
+        }
+        g_snprintf(x.due_hhmm, sizeof(x.due_hhmm), "%s", hhmm);
     }
+
     const char *summary = gtk_entry_get_text(GTK_ENTRY(d->e_summary));
     GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(d->e_detail));
     GtkTextIter s, e;
@@ -751,17 +904,17 @@ static void on_save(GtkButton *b, gpointer data) {
 
     gboolean ok;
     if (d->editing_id[0]) {
-        ok = todo_update(d->store, d->editing_id, t, summary, detail, date);
+        ok = todo_update_full(d->store, d->editing_id, t, summary, detail, &x);
         gtk_label_set_text(GTK_LABEL(d->status), ok ? "修改已保存" : "保存失败：条目不存在");
     } else {
-        char *nid = todo_add(d->store, t, summary, detail, date);
+        char *nid = todo_add_full(d->store, t, summary, detail, &x);
         ok = nid != NULL;
         g_free(nid);
         gtk_label_set_text(GTK_LABEL(d->status), ok ? "已添加" : "添加失败");
     }
     g_free(detail);
 
-    snprintf(d->date, sizeof(d->date), "%s", date);
+    snprintf(d->date, sizeof(d->date), "%s", x.date);
     clear_form(d);
     if (ok) {
         rebuild_list(d);
@@ -784,12 +937,25 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer data) {
     return TRUE;
 }
 
+/* 当前查看日的历法 JSON（循环任务区间判断用；无引擎时只按公历） */
+static char *dlg_cal_json(TodoDlg *d) {
+    if (!d || !d->engine) return NULL;
+    return engine_cal_json(d->engine, d->date);
+}
+
+void tododlg_set_engine(TodoDlg *d, Engine *e) {
+    if (!d) return;
+    d->engine = e;
+    rebuild_list(d);
+}
+
 /* ---- 创建 ---- */
 
 TodoDlg *tododlg_create(TodoStore *store,
                         void (*changed_cb)(void *), void *cb_data) {
     TodoDlg *d = g_new0(TodoDlg, 1);
     d->store = store;
+    d->tv = todoview_new(NULL);
     d->changed_cb = changed_cb;
     d->cb_data = cb_data;
     todo_date_today(d->date, sizeof(d->date));
@@ -888,7 +1054,21 @@ TodoDlg *tododlg_create(TodoStore *store,
     gtk_entry_set_max_length(GTK_ENTRY(d->e_summary), 120);
     gtk_box_pack_start(GTK_BOX(right), d->e_summary, FALSE, FALSE, 0);
 
-    GtkWidget *l3 = gtk_label_new("日期");
+    /* 任务类型 */
+    GtkWidget *lt = gtk_label_new("任务类型");
+    gtk_widget_set_name(lt, "tdhint");
+    gtk_label_set_xalign(GTK_LABEL(lt), 0.0);
+    gtk_box_pack_start(GTK_BOX(right), lt, FALSE, FALSE, 0);
+    d->cb_type = gtk_combo_box_text_new();
+    gtk_widget_set_name(d->cb_type, "tdtype");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_type), "daily", "当日任务（当天截止）");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_type), "longterm", "长期任务（起止日期）");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_type), "recurring", "循环任务（每年重复）");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_type), 0);
+    g_signal_connect(d->cb_type, "changed", G_CALLBACK(on_type_changed), d);
+    gtk_box_pack_start(GTK_BOX(right), d->cb_type, FALSE, FALSE, 0);
+
+    GtkWidget *l3 = gtk_label_new("日期（起始日）；循环任务不用填");
     gtk_widget_set_name(l3, "tdhint");
     gtk_label_set_xalign(GTK_LABEL(l3), 0.0);
     gtk_box_pack_start(GTK_BOX(right), l3, FALSE, FALSE, 0);
@@ -907,6 +1087,66 @@ TodoDlg *tododlg_create(TodoStore *store,
     g_signal_connect(bm, "clicked", G_CALLBACK(on_fill_tomorrow), d);
     gtk_box_pack_start(GTK_BOX(drow), bm, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(right), drow, FALSE, FALSE, 0);
+
+    /* 当日/长期：截止时刻 */
+    d->box_due = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_name(d->box_due, "tdduerow");
+    d->lbl_due = gtk_label_new("截止时刻 HH:MM");
+    gtk_widget_set_name(d->lbl_due, "tdhint");
+    gtk_label_set_xalign(GTK_LABEL(d->lbl_due), 0.0);
+    gtk_box_pack_start(GTK_BOX(d->box_due), d->lbl_due, FALSE, FALSE, 0);
+    d->e_due = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(d->e_due), 6);
+    gtk_entry_set_max_length(GTK_ENTRY(d->e_due), 5);
+    gtk_entry_set_text(GTK_ENTRY(d->e_due), "17:30");
+    gtk_box_pack_start(GTK_BOX(d->box_due), d->e_due, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(right), d->box_due, FALSE, FALSE, 0);
+
+    /* 长期：终止日 */
+    d->box_long = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_set_name(d->box_long, "tdlongrow");
+    d->lbl_end = gtk_label_new("终止日 YYYY-MM-DD（截止时刻用上面的 HH:MM）");
+    gtk_widget_set_name(d->lbl_end, "tdhint");
+    gtk_label_set_xalign(GTK_LABEL(d->lbl_end), 0.0);
+    gtk_box_pack_start(GTK_BOX(d->box_long), d->lbl_end, FALSE, FALSE, 0);
+    d->e_end = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(d->e_end), 11);
+    gtk_entry_set_max_length(GTK_ENTRY(d->e_end), 10);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_end), "YYYY-MM-DD");
+    gtk_box_pack_start(GTK_BOX(d->box_long), d->e_end, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(right), d->box_long, FALSE, FALSE, 0);
+
+    /* 循环：历法 + 起止月日 */
+    d->box_recur = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    gtk_widget_set_name(d->box_recur, "tdrecurrow");
+    GtkWidget *lcal = gtk_label_new("历法（农历/藏历的日期每年不同）");
+    gtk_widget_set_name(lcal, "tdhint");
+    gtk_label_set_xalign(GTK_LABEL(lcal), 0.0);
+    gtk_box_pack_start(GTK_BOX(d->box_recur), lcal, FALSE, FALSE, 0);
+    d->cb_cal = gtk_combo_box_text_new();
+    gtk_widget_set_name(d->cb_cal, "tdcal");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_cal), "solar", "公历");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_cal), "lunar", "农历");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_cal), "tibetan", "藏历");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_cal), 0);
+    gtk_box_pack_start(GTK_BOX(d->box_recur), d->cb_cal, FALSE, FALSE, 0);
+    GtkWidget *mrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    d->e_from = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(d->e_from), 6);
+    gtk_entry_set_max_length(GTK_ENTRY(d->e_from), 5);
+    gtk_entry_set_text(GTK_ENTRY(d->e_from), "01-21");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_from), "起 MM-DD");
+    gtk_box_pack_start(GTK_BOX(mrow), d->e_from, FALSE, FALSE, 0);
+    GtkWidget *dash = gtk_label_new("～");
+    gtk_box_pack_start(GTK_BOX(mrow), dash, FALSE, FALSE, 0);
+    d->e_to = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(d->e_to), 6);
+    gtk_entry_set_max_length(GTK_ENTRY(d->e_to), 5);
+    gtk_entry_set_text(GTK_ENTRY(d->e_to), "01-27");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_to), "止 MM-DD");
+    gtk_box_pack_start(GTK_BOX(mrow), d->e_to, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(d->box_recur), mrow, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(right), d->box_recur, FALSE, FALSE, 0);
 
     GtkWidget *l4 = gtk_label_new("详述（支持 Markdown）");
     gtk_widget_set_name(l4, "tdhint");
@@ -962,6 +1202,7 @@ TodoDlg *tododlg_create(TodoStore *store,
     gtk_box_pack_start(GTK_BOX(root), foot, FALSE, FALSE, 0);
 
     clear_form(d);
+    sync_form_type(d);
     rebuild_list(d);
     return d;
 }
@@ -977,6 +1218,7 @@ void tododlg_present(TodoDlg *d, const char *ymd, gboolean focus_new) {
     if (focus_new) clear_form(d);
     else if (d->editing_id[0]) clear_form(d);
     gtk_widget_show_all(d->win);
+    sync_form_type(d);
     rebuild_list(d);
     update_header(d);
     gtk_window_present(GTK_WINDOW(d->win));
@@ -998,5 +1240,6 @@ void tododlg_destroy(TodoDlg *d) {
         d->css = NULL;
     }
     if (d->win) gtk_widget_destroy(d->win);
+    todoview_free(d->tv);
     g_free(d);
 }

@@ -611,6 +611,35 @@ char *engine_day_json(Engine *e, const char *date_ymd) {
     return take_string(ctx);
 }
 
+/* 指定日期的三历月日数字（循环待办用）。见 engine.h。 */
+char *engine_cal_json(Engine *e, const char *date_ymd) {
+    if (!e) return strdup("{}");
+    duk_context *ctx = e->ctx;
+    if (push_fn(ctx,
+        "(function(ymd){\n"
+        "  var dt;\n"
+        "  if (ymd) { var p = ymd.split('-').map(Number);\n"
+        "    dt = new Date(p[0], p[1]-1, p[2]); }\n"
+        "  else dt = new Date();\n"
+        "  var info = Cal.info(dt), L = info.lunar, T = info.tibetan;\n"
+        "  return JSON.stringify({\n"
+        "    solarMonth: dt.getMonth()+1, solarDay: dt.getDate(),\n"
+        "    lunarMonth: L ? Math.abs(L.month) : 0, lunarDay: L ? L.day : 0,\n"
+        "    tibetanMonth: T ? T.month : 0, tibetanDay: T ? T.day : 0\n"
+        "  });\n"
+        "})") != 0) {
+        duk_pop(ctx);
+        return strdup("{}");
+    }
+    if (date_ymd && date_ymd[0]) duk_push_string(ctx, date_ymd);
+    else duk_push_null(ctx);
+    if (duk_pcall(ctx, 1) != 0) {
+        duk_pop(ctx);
+        return strdup("{}");
+    }
+    return take_string(ctx);
+}
+
 /* 从 date_ymd 起 ahead 天内的节日（按 days 升序）。
  * 与 day_json 分开是因为它要逐日扫，跨度大时很贵。 */
 char *engine_upcoming_json(Engine *e, const char *date_ymd, int ahead) {

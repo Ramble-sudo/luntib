@@ -17,6 +17,7 @@
 #include "widget.h"
 #include "todo.h"
 #include "tododlg.h"
+#include "todoview.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <stdio.h>
@@ -273,7 +274,7 @@ int main(int argc, char **argv) {
             const char *lab = gtk_button_get_label(GTK_BUTTON(b));
             const char *tip = gtk_widget_get_tooltip_text(b);
             if (lab && strcmp(lab, "浮窗里的今日待办") == 0) found_title = TRUE;
-            if (tip && strcmp(tip, "悬停看到的概要") == 0) found_tip = TRUE;
+            if (tip && strstr(tip, "悬停看到的概要") != NULL) found_tip = TRUE;
         }
         g_list_free(titles);
         CHECK(found_title, "浮窗显示今日待办标题");
@@ -332,6 +333,124 @@ int main(int argc, char **argv) {
         todo_remove(ts, oid);
         todo_free(ts);
         g_free(oid);
+    }
+
+    printf("\n[8] 三类任务表单与类型选择\n");
+    {
+        GtkWidget *cb_type = find_named(win, "tdtype");
+        GtkWidget *e_due = find_named(win, "tdduerow");
+        GtkWidget *box_long = find_named(win, "tdlongrow");
+        GtkWidget *box_recur = find_named(win, "tdrecurrow");
+        CHECK(cb_type != NULL && e_due != NULL && box_long != NULL && box_recur != NULL,
+              "表单含任务类型与三类字段容器");
+        if (cb_type && e_due && box_long && box_recur) {
+            /* 切到长期：长期字段显示，循环隐藏 */
+            gtk_combo_box_set_active_id(GTK_COMBO_BOX(cb_type), "longterm");
+            pump(2);
+            CHECK(gtk_widget_get_visible(box_long) && !gtk_widget_get_visible(box_recur),
+                  "长期类型只显示起止字段");
+            /* 切到循环 */
+            gtk_combo_box_set_active_id(GTK_COMBO_BOX(cb_type), "recurring");
+            pump(2);
+            CHECK(gtk_widget_get_visible(box_recur) && !gtk_widget_get_visible(box_long),
+                  "循环类型只显示历法/区间字段");
+            gtk_combo_box_set_active_id(GTK_COMBO_BOX(cb_type), "daily");
+            pump(2);
+        }
+
+        /* 用完整 API 建三类任务并验证列表过滤 */
+        TodoStore *tx = todo_new(NULL);
+        TodoExtra x;
+        todo_extra_default(&x);
+        char *a = todo_add_full(tx, "当日计划", "", "", &x);
+        todo_extra_default(&x);
+        x.type = TODO_LONGTERM;
+        g_snprintf(x.date, sizeof(x.date), "2026-12-10");
+        g_snprintf(x.due_date, sizeof(x.due_date), "2026-12-31");
+        char *b = todo_add_full(tx, "长期计划", "", "", &x);
+        todo_extra_default(&x);
+        x.type = TODO_RECURRING;
+        g_snprintf(x.from_md, sizeof(x.from_md), "12-01");
+        g_snprintf(x.to_md, sizeof(x.to_md), "12-31");
+        char *c = todo_add_full(tx, "每年计划", "", "", &x);
+        const char *cal = "{\"solarMonth\":12,\"solarDay\":18,"
+                          "\"lunarMonth\":11,\"lunarDay\":1,"
+                          "\"tibetanMonth\":10,\"tibetanDay\":10}";
+        GPtrArray *l = todo_list_for_date_full(tx, "2026-12-18", TRUE, cal);
+        int na = 0, nb = 0, nc = 0;
+        for (guint i = 0; i < l->len; i++) {
+            const TodoItem *it = g_ptr_array_index(l, i);
+            if (it->type == TODO_DAILY) na++;
+            if (it->type == TODO_LONGTERM) nb++;
+            if (it->type == TODO_RECURRING) nc++;
+        }
+        CHECK(na == 1 && nb == 1 && nc == 1, "三类任务同日都进入浮窗列表");
+        g_ptr_array_free(l, TRUE);
+
+        /* 期限文字三种模式 */
+        const TodoItem *itb = todo_find_ptr(tx, b);
+        char *d1 = todo_deadline_text(itb, 0, 0);
+        char *d2 = todo_deadline_text(itb, 1, 1);
+        CHECK(d1 && d2 && strstr(d2, "截止") != NULL, "期限文字倒计时/终止日期均生成");
+        g_free(d1); g_free(d2);
+
+        todo_remove(tx, a); todo_remove(tx, b); todo_remove(tx, c);
+        g_free(a); g_free(b); g_free(c);
+        todo_free(tx);
+    }
+
+    printf("\n[8b] 待办显示配置（颜色/期限样式/信息开关）\n");
+    {
+        char *vp = g_build_filename(cfg, "luntib", "todoview.json", NULL);
+        g_unlink(vp);
+        TodoViewModel *tv = todoview_new(vp);
+        const TodoViewCfg *c0 = todoview_get(tv);
+        CHECK(c0 && c0->deadline_mode == 0 && c0->precision == 0 &&
+              c0->show[TODOVIEW_SHOW_SOLAR] == 1, "默认配置：倒计时/天/全显示");
+        TodoViewCfg c = *c0;
+        g_snprintf(c.color_daily, sizeof(c.color_daily), "#112233");
+        g_snprintf(c.color_longterm, sizeof(c.color_longterm), "#445566");
+        c.deadline_mode = 1;
+        c.precision = 1;
+        c.show[TODOVIEW_SHOW_LUNAR] = 0;
+        c.show[TODOVIEW_SHOW_QUOTE] = 0;
+        todoview_set(tv, &c);
+        TodoViewModel *tv2 = todoview_new(vp);
+        const TodoViewCfg *c2 = todoview_get(tv2);
+        CHECK(strcmp(c2->color_daily, "#112233") == 0 &&
+              strcmp(c2->color_longterm, "#445566") == 0 &&
+              c2->deadline_mode == 1 && c2->precision == 1,
+              "颜色与期限样式落盘并可读回");
+        CHECK(c2->show[TODOVIEW_SHOW_LUNAR] == 0 &&
+              c2->show[TODOVIEW_SHOW_QUOTE] == 0 &&
+              c2->show[TODOVIEW_SHOW_SOLAR] == 1,
+              "信息开关分别保存");
+        CHECK(todoview_valid_color("#AABBCC") && !todoview_valid_color("red"),
+              "颜色合法性校验");
+        todoview_reset(tv);
+        CHECK(todoview_get(tv)->show[TODOVIEW_SHOW_LUNAR] == 1, "恢复默认");
+        todoview_free(tv);
+        todoview_free(tv2);
+        g_unlink(vp);
+        g_free(vp);
+    }
+
+    printf("\n[9] 系统设置「待办事项显示」TAB\n");
+    {
+        mainwin_open_settings(mw);
+        pump(6);
+        GtkWidget *sd = find_window("系统设置");
+        CHECK(sd != NULL, "系统设置对话框已创建");
+        if (sd) {
+            GtkWidget *nb = find_named(sd, "settingsnb");
+            CHECK(nb != NULL, "设置对话框有 Notebook");
+            if (nb) {
+                gint pages = gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb));
+                CHECK(pages == 4, "系统设置共 4 个 TAB（含待办事项显示）");
+            }
+            gtk_widget_hide(sd);   /* 由主窗口持有，交给 mainwin_destroy 释放 */
+            pump(3);
+        }
     }
 
     g_free(jp);

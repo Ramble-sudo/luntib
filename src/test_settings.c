@@ -2,11 +2,12 @@
  *
  * 覆盖：
  *   1. 主窗口菜单入口能懒创建设置对话框
- *   2. 对话框是 GtkNotebook，含三页（显示与历法 / 主题与背景 / 节日字体与颜色）
- *   3. 三个分页的关键控件存在、可切换
+ *   2. 对话框是 GtkNotebook，含四页（显示与历法 / 主题与背景 / 节日字体与颜色 / 待办事项显示）
+ *   3. 四个分页的关键控件存在、可切换
  *   4. 节日字体/颜色改动写入 feststyle.json，关闭重开后仍保持
  *   5. 显示开关/主题改动写回 view.json
- *   6. 反复开关对话框不崩溃（隐藏复用）
+ *   6. 背景纹样组/组内翻张/自定义纹样写回 view.json 并可回读
+ *   7. 反复开关对话框不崩溃（隐藏复用）
  *
  * 用法：./test_settings   （无头环境需 Xvfb）
  */
@@ -122,8 +123,8 @@ int main(int argc, char **argv) {
     if (nb) {
         int np = gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb));
         printf("     页数: %d\n", np);
-        CHECK(np == 3, "共 3 个分页");
-        if (np >= 3) {
+        CHECK(np == 4, "共 4 个分页");
+        if (np >= 4) {
             GtkWidget *l0 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
                                gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 0));
             GtkWidget *l1 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
@@ -136,13 +137,17 @@ int main(int argc, char **argv) {
             CHECK(strcmp(t0, "显示与历法") == 0, "第 1 页标题为『显示与历法』");
             CHECK(strcmp(t1, "主题与背景") == 0, "第 2 页标题为『主题与背景』");
             CHECK(strcmp(t2, "节日字体与颜色") == 0, "第 3 页标题为『节日字体与颜色』");
+            GtkWidget *l3 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
+                               gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 3));
+            const char *t3 = gtk_label_get_text(GTK_LABEL(l3));
+            CHECK(strcmp(t3, "待办事项显示") == 0, "第 4 页标题为『待办事项显示』");
 
             /* 逐页切换不崩溃 */
             for (int i = 0; i < np; i++) {
                 gtk_notebook_set_current_page(GTK_NOTEBOOK(nb), i);
                 pump(2);
             }
-            CHECK(TRUE, "三个分页依次切换正常");
+            CHECK(TRUE, "四个分页依次切换正常");
         }
     }
 
@@ -219,7 +224,101 @@ int main(int argc, char **argv) {
         mainwin_set_view(mw, &v);
     }
 
-    printf("\n[6] 反复开关不崩溃\n");
+    printf("\n[6] 背景纹样组写入配置与回读\n");
+    {
+        char *vp = g_build_filename(cfg, "luntib", "view.json", NULL);
+
+        /* 默认：自动轮换（组 0、组内 -1、无自定义） */
+        MainWinView v;
+        mainwin_get_view(mw, &v);
+        CHECK(v.bg_group == 0 && v.bg_pick == -1 && v.bg_custom[0] == 0,
+              "默认背景为自动轮换、无自定义");
+
+        /* 指定图形组：写盘并回读 */
+        mainwin_set_bg_group(mw, 2);
+        mainwin_get_view(mw, &v);
+        CHECK(v.bg_group == 2 && v.bg_pick == -1 && v.bg_custom[0] == 0,
+              "set_bg_group(2) 后组=2、组内轮换、清空自定义");
+        char *txt = NULL;
+        if (g_file_get_contents(vp, &txt, NULL, NULL) && txt) {
+            Json *j = json_parse(txt, NULL, 0);
+            if (j) {
+                CHECK(json_get_int(j, "bggroup") == 2, "view.json 写入 bggroup=2");
+                CHECK(json_get_int(j, "bgpick") == -1, "view.json 写入 bgpick=-1");
+                CHECK(strcmp(json_get_str(j, "bgcustom"), "") == 0,
+                      "view.json 写入 bgcustom 为空");
+                json_free(j);
+            }
+            g_free(txt);
+        }
+
+        /* 组内翻张：固定到具体一张 */
+        mainwin_bg_step(mw, 1);
+        mainwin_get_view(mw, &v);
+        CHECK(v.bg_pick >= 0 && v.bg_pick < 8 && v.bg_group >= 1,
+              "bg_step(+1) 后固定到组内某一张");
+        int picked = v.bg_pick;
+        mainwin_bg_step(mw, -1);
+        mainwin_get_view(mw, &v);
+        CHECK(v.bg_pick == (picked - 1 + 8) % 8, "bg_step(-1) 回到上一张");
+
+        /* 换组：回到自动轮换、退出自定义 */
+        mainwin_set_bg_group(mw, 3);
+        mainwin_get_view(mw, &v);
+        CHECK(v.bg_group == 3 && v.bg_pick == -1, "换组后组内恢复轮换");
+
+        /* 非法组号夹回 0（自动轮换） */
+        mainwin_set_bg_group(mw, 99);
+        mainwin_get_view(mw, &v);
+        CHECK(v.bg_group == 0, "非法组号夹回 0（自动轮换）");
+
+        /* 自定义纹样：不存在的路径/非图片被拒；有效图片写入并可清除 */
+        CHECK(!mainwin_set_bg_custom(mw, "/nonexistent/x.png"),
+              "不存在的路径被拒");
+        CHECK(!mainwin_set_bg_custom(mw, vp), "非图片文件被拒");
+        const char *src = "docs/bg-custom.png";
+        CHECK(g_file_test(src, G_FILE_TEST_IS_REGULAR),
+              "测试素材 docs/bg-custom.png 存在（从仓库根目录运行）");
+        gboolean ok = mainwin_set_bg_custom(mw, src);
+        CHECK(ok == TRUE, "合法图片被接受");
+        CHECK(strcmp(mainwin_bg_custom(mw), src) == 0,
+              "mainwin_bg_custom 返回所选路径");
+        mainwin_get_view(mw, &v);
+        CHECK(strcmp(v.bg_custom, src) == 0, "MainWinView.bg_custom 同步");
+        char *txt2 = NULL;
+        if (g_file_get_contents(vp, &txt2, NULL, NULL) && txt2) {
+            Json *j = json_parse(txt2, NULL, 0);
+            if (j) {
+                CHECK(strcmp(json_get_str(j, "bgcustom"), src) == 0,
+                      "view.json 写入 bgcustom 路径");
+                json_free(j);
+            }
+            g_free(txt2);
+        }
+        /* 选内置组即退出自定义 */
+        mainwin_set_bg_group(mw, 1);
+        mainwin_get_view(mw, &v);
+        CHECK(v.bg_custom[0] == 0 && strcmp(mainwin_bg_custom(mw), "") == 0,
+              "选内置组后退出自定义纹样");
+        /* 传入空路径清除自定义 */
+        CHECK(mainwin_set_bg_custom(mw, src) == TRUE, "再次设置自定义成功");
+        CHECK(mainwin_set_bg_custom(mw, "") == TRUE &&
+              strcmp(mainwin_bg_custom(mw), "") == 0,
+              "空路径清除自定义纹样");
+
+        /* 恢复自动轮换（对话框「恢复自动轮换」按钮走同一个写盘路径） */
+        MainWinView r;
+        mainwin_get_view(mw, &r);
+        r.bg_group = 0; r.bg_pick = -1; r.bg_custom[0] = 0; r.show_bg = 1;
+        mainwin_set_view(mw, &r);
+        mainwin_get_view(mw, &v);
+        CHECK(v.bg_group == 0 && v.bg_pick == -1 && v.bg_custom[0] == 0 &&
+              v.show_bg == 1, "恢复默认背景显示设置");
+
+        g_free(vp);
+    }
+
+    printf("\n[7] 反复开关不崩溃\n");
     for (int i = 0; i < 5; i++) {
         mainwin_open_settings(mw);
         pump(2);
