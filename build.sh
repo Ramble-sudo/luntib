@@ -208,6 +208,8 @@ install)
     install -m644 assets/icon.png   "$PREFIX/share/icons/hicolor/48x48/apps/luntib.png"
     install -m644 assets/logo.svg   "$PREFIX/share/luntib/logo.svg"
     install -m644 assets/today.png  "$PREFIX/share/luntib/today.png"
+    install -m644 assets/view-month.png assets/view-day.png \
+                 assets/jump.png assets/display.png "$PREFIX/share/luntib/"
     install -m644 pack/luntib.desktop "$PREFIX/share/applications/luntib.desktop"
     sed -i "s|@BIN@|$PREFIX/bin/luntib|g" "$PREFIX/share/applications/luntib.desktop"
     command -v update-desktop-database >/dev/null && \

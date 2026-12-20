@@ -232,6 +232,12 @@ static void on_quit(GtkMenuItem *item, gpointer data) {
     g_application_quit(app);
 }
 
+/* 浮窗右键「关闭（退出程序）」走同一条退出路径 —— 之前浮窗用
+ * gtk_main_quit()，但 GtkApplication 持有 hold，主循环不会结束。 */
+static void widget_quit_cb(gpointer data) {
+    g_application_quit((GApplication *)data);
+}
+
 static GtkWidget *build_menu(GApplication *app) {
     GtkWidget *menu = gtk_menu_new();
 
@@ -569,6 +575,8 @@ static void on_startup(GApplication *app, gpointer data) {
 
     /* 挂件与主窗口共享同一个引擎 */
     g_widget = widget_create(g_engine, widget_open_cb, NULL);
+    /* 浮窗右键退出 → 退出整个 GtkApplication */
+    widget_set_quit_cb(widget_quit_cb, app);
     /* 待办提醒走与节日提醒相同的桌面通知通道 */
     widget_set_notify_cb(g_widget, on_widget_notify, NULL);
 

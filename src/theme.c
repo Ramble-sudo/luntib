@@ -70,11 +70,12 @@ char *theme_make_css(const Theme *t) {
         "  color: %s; font-size: 15px; padding: 0 6px; min-height: 24px;"
         "  min-width: 20px; font-family: sans-serif; }\n"
         "button#navday:hover { color: %s; }\n"
-        /* 回到今天：最左的圆形图标按钮 */
-        "button#todaybtn { background: %s; border: 1px solid %s;"
-        "  border-radius: 50%%; box-shadow: none; color: %s;"
+        /* 顶栏图标按钮统一为圆角方形（形状一致）：回到今天 / 视图切换 /
+         * 跳转 / 显隐共用 #topicon，回到今天另保留 #todaybtn 名字供识别。 */
+        "button#todaybtn, button#topicon { background: %s; border: 1px solid %s;"
+        "  border-radius: 7px; box-shadow: none; color: %s;"
         "  padding: 4px; min-height: 26px; min-width: 26px; }\n"
-        "button#todaybtn:hover { background: %s; border-color: %s; }\n"
+        "button#todaybtn:hover, button#topicon:hover { background: %s; border-color: %s; }\n"
         "button#pill { background: %s; border: 1px solid %s;"
         "  border-radius: 13px; box-shadow: none; color: %s;"
         "  padding: 4px 14px; font-size: 12px; min-height: 20px; }\n"
@@ -83,9 +84,9 @@ char *theme_make_css(const Theme *t) {
         "  border-radius: 13px; box-shadow: none; color: %s;"
         "  padding: 4px 12px; font-size: 12px; min-height: 20px; }\n"
         "menubutton#pill > button:hover { border-color: %s; color: %s; }\n"
-        /* 右上角汉堡菜单：圆形浅底，与整体纸色协调 */
+        /* 右上角汉堡菜单：与其余顶栏图标同为圆角方形，形状统一 */
         "menubutton#hamburger > button { background: %s; border: 1px solid %s;"
-        "  border-radius: 50%%; box-shadow: none; color: %s;"
+        "  border-radius: 7px; box-shadow: none; color: %s;"
         "  padding: 4px; min-height: 26px; min-width: 26px; }\n"
         "menubutton#hamburger > button:hover { background: %s; border-color: %s; }\n"
         /* 星期表头：周日在旧版里是红色，这里靠 class 区分 */
@@ -114,6 +115,18 @@ char *theme_make_css(const Theme *t) {
         "#cellfest { font-size: 9.5px; color: %s; }\n"
         "#cellfest.tib { color: %s; }\n"
         "#cellfest.cus { color: %s; }\n"
+        /* 三视图待办：月历仅图标、周历图标+标题、日视图图标+标题+概要 */
+        "#celltodos { margin-top: 2px; }\n"
+        "#celltodo, #celltodo-full { background: transparent; border: none;"
+        "  box-shadow: none; padding: 0 1px; margin: 0; font-size: 11px;"
+        "  font-weight: bold; min-height: 0; font-family: sans-serif; }\n"
+        "#celltodo-full { font-size: 9.5px; font-weight: normal; }\n"
+        "#celltodo.done, #celltodo-full.done { opacity: 0.45; }\n"
+        "#dtodorow { background: transparent; border: none; box-shadow: none;"
+        "  padding: 3px 0; }\n"
+        "#dtodorow:hover { background: rgba(0,0,0,0.04); }\n"
+        "#dtodosummary { font-size: 10px; color: #8b8275; }\n"
+        "#dtodotitle.done { text-decoration: line-through; opacity: 0.55; }\n"
         "button#cell.today #cellday { color: %s; }\n"
         "button#cell.selected #cellday { color: %s; }\n"
         /* 今日角标：与旧版「今」字徽标一致 */

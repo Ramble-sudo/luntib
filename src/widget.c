@@ -416,6 +416,12 @@ static GSList *g_live_widgets = NULL;
 static GtkWidget *last_live_widget(void) {
     return g_live_widgets ? (GtkWidget *)g_slist_last(g_live_widgets)->data : NULL;
 }
+
+/* 退出回调：程序基于 GtkApplication 且持有 hold，单靠 gtk_main_quit()
+ * 无法退出（主循环会继续跑）。由 tray.c 注册 g_application_quit(app)；
+ * 测试/离屏渲染未注册时回退到 gtk_main_quit()。 */
+static WidgetQuitFn g_quit_cb = NULL;
+static gpointer g_quit_data = NULL;
 static void apply_quote_style(struct WidgetCtx *ctx);
 static void show_quote_text(struct WidgetCtx *ctx, const char *q);
 
@@ -1171,7 +1177,13 @@ static void on_menu_reset(GtkMenuItem *i, gpointer data) {
 
 static void on_menu_quit(GtkMenuItem *i, gpointer data) {
     (void)i; (void)data;
-    gtk_main_quit();
+    if (g_quit_cb) g_quit_cb(g_quit_data);
+    else gtk_main_quit();
+}
+
+void widget_set_quit_cb(WidgetQuitFn fn, gpointer data) {
+    g_quit_cb = fn;
+    g_quit_data = data;
 }
 
 /* 隐藏挂件：托盘菜单的「显示桌面挂件」可恢复（见 tray.c） */

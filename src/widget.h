@@ -8,6 +8,11 @@
 /* 双击/菜单“查看详情”时的回调 */
 typedef void (*WidgetOpenPanelFn)(gpointer user_data);
 
+/* 右键菜单「关闭（退出程序）」的回调。程序基于 GtkApplication，
+ * 需由此退出整个应用；未注册时回退 gtk_main_quit()。 */
+typedef void (*WidgetQuitFn)(gpointer user_data);
+void widget_set_quit_cb(WidgetQuitFn fn, gpointer data);
+
 /* 创建挂件窗口（未显示）。open_panel 可为 NULL。 */
 GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer userdata);
 
