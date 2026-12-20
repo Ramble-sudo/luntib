@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # build-package.sh —— CI 中构建单个原生包的统一入口
 #
-# 用法: ./pack/ci/build-package.sh <arch|deb|rpm> <desktop|web> <版本号>
+# 用法: ./pack/ci/build-package.sh <arch|deb|rpm|appimage> <desktop|web> <版本号>
 # 例:   ./pack/ci/build-package.sh arch desktop 1.3.1
 #       ./pack/ci/build-package.sh deb  web     1.3.1
+#       ./pack/ci/build-package.sh appimage desktop 1.3.1
 #
 # 产物统一放到 dist/ci/，文件名带版本，供上传步骤收集。
 # 在各发行版官方容器里运行（见 .github/workflows/build-packages.yml）。
@@ -137,6 +138,19 @@ case "$PLATFORM" in
       rpmbuild --define "_topdir $RPMTOP" -ba "$RPMTOP/SPECS/luntib-web.spec"
     fi
     find "$RPMTOP/RPMS" -name '*.rpm' -exec cp {} "$OUT/" \;
+    ;;
+
+  appimage)
+    [ "$COMPONENT" = desktop ] || die "AppImage 仅支持 desktop 组件"
+    for t in patchelf mksquashfs curl strip; do
+      command -v "$t" >/dev/null || die "缺少 $t"
+    done
+    say "编译桌面版 ……"
+    ./build.sh build
+    say "打包 AppImage 与 .run ……"
+    # pack.sh 读 VER 环境变量决定产物名，输出到 dist/ 根目录
+    VER="$VER" ./pack.sh
+    cp "dist/luntib-$VER-x86_64.AppImage" "dist/luntib-$VER-x86_64.run" "$OUT/"
     ;;
 
   *) die "未知平台: $PLATFORM" ;;

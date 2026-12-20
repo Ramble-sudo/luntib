@@ -52,7 +52,11 @@ runtime_ok() {
 if ! runtime_ok "$RUNTIME_CACHE"; then
     say "下载 AppImage runtime ……"
     rm -f "$RUNTIME_CACHE" "$RUNTIME_CACHE.tmp"
-    curl -fsSL --retry 3 --retry-delay 2 -o "$RUNTIME_CACHE.tmp" "$RUNTIME_URL" \
+    # --http1.1：部分代理/网络对 HTTP/2 的 TLS 收尾处理异常，会报
+    # "Unexpected TLS EOF"；回退 HTTP/1.1 并让 --retry-all-errors 连
+    # 这类 TLS 错误也重试。
+    curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors \
+        -o "$RUNTIME_CACHE.tmp" "$RUNTIME_URL" \
         || die "runtime 下载失败（可手动下载后放到 $RUNTIME_CACHE）"
     chmod +x "$RUNTIME_CACHE.tmp"
     runtime_ok "$RUNTIME_CACHE.tmp" \
@@ -176,11 +180,14 @@ if [ "$BUNDLE_DEPS" = 1 ]; then
     done
 
     # GIO / GDK-Pixbuf 的模块也常被 GTK 运行时加载，缺了会报插件错误
+    # （Debian/Ubuntu 把它们放在 /usr/lib/x86_64-linux-gnu 下，一并探测）
     for mod in gio/modules libgdk-pixbuf-2.0; do
-        src="/usr/lib/$mod"
-        [ -d "$src" ] || continue
-        mkdir -p "$APPDIR/usr/lib/$mod"
-        find "$src" -maxdepth 1 -name '*.so' -exec cp -L {} "$APPDIR/usr/lib/$mod/" \; 2>/dev/null || true
+        for prefix in /usr/lib /usr/lib/x86_64-linux-gnu; do
+            src="$prefix/$mod"
+            [ -d "$src" ] || continue
+            mkdir -p "$APPDIR/usr/lib/$mod"
+            find "$src" -maxdepth 1 -name '*.so' -exec cp -L {} "$APPDIR/usr/lib/$mod/" \; 2>/dev/null || true
+        done
     done
 fi
 

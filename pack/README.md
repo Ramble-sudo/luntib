@@ -107,10 +107,11 @@ sudo dnf install ~/rpmbuild/RPMS/x86_64/luntib-1.3.1-1.fc*.x86_64.rpm   # 依赖
 ## 六、GitHub Actions 自动构建与发布
 
 工作流：`.github/workflows/build-packages.yml`。构建入口：
-`pack/ci/build-package.sh <arch|deb|rpm> <desktop|web> <版本>`。
+`pack/ci/build-package.sh <arch|deb|rpm|appimage> <desktop|web> <版本>`。
 
 **触发方式**
-- 推送 `v*` tag（如 `v1.3.1`）：构建 6 个包并自动上传到该 tag 的 Release。
+- 推送 `v*` tag（如 `v1.3.1`）：构建 8 个包（6 个原生包 + AppImage + `.run`）
+  并自动上传到该 tag 的 Release。
 - 手动 `workflow_dispatch`：只构建、上传为 Actions artifacts（保留 7 天），**不发布**，
   可填 `version`；留空则从 PKGBUILD 读取。用于发版前验证。
 
@@ -123,7 +124,7 @@ sudo dnf install ~/rpmbuild/RPMS/x86_64/luntib-1.3.1-1.fc*.x86_64.rpm   # 依赖
 - 触发仅限 tag push / 手动，**不使用 `pull_request`**：fork 的 PR 无法触发发布，
   也拿不到任何 secret。
 - 权限最小化：全局 `contents: read`，只有 `release` job 提升到 `contents: write`。
-- 13 处第三方 action **全部固定到完整 commit SHA**，不用可变 tag，防供应链投毒。
+- 15 处第三方 action **全部固定到完整 commit SHA**，不用可变 tag，防供应链投毒。
 - `actions/checkout` 一律 `persist-credentials: false`：token 不写入 `.git/config`，
   不会被 `git archive` 带进产物。
 - 只用 GitHub 自动签发的**短期 `GITHUB_TOKEN`**，经 `env` 传给 `gh`；脚本里不
@@ -134,9 +135,12 @@ sudo dnf install ~/rpmbuild/RPMS/x86_64/luntib-1.3.1-1.fc*.x86_64.rpm   # 依赖
   本地未跟踪的凭据文件与 CI 脚本本身。
 - 同一 ref 串行构建（`concurrency`），避免并发发布互相覆盖。
 
-**产物清单**（6 个，上传到同一 Release）
+**产物清单**（8 个，上传到同一 Release）
 
 | 组件 | Arch | Debian/Ubuntu | Fedora/RHEL |
 | --- | --- | --- | --- |
 | luntib | `luntib-1.3.1-1-x86_64.pkg.tar.zst` | `luntib_1.3.1-1_amd64.deb` | `luntib-1.3.1-1.fc*.x86_64.rpm` |
 | luntib-web | `luntib-web-1.3.1-1-any.pkg.tar.zst` | `luntib-web_1.3.1-1_all.deb` | `luntib-web-1.3.1-1.fc*.noarch.rpm` |
+
+另加免安装的桌面版两种格式（由 `pack.sh` 在 Arch 容器中构建）：
+`luntib-1.3.1-x86_64.AppImage`、`luntib-1.3.1-x86_64.run`。

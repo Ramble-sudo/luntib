@@ -1,4 +1,4 @@
-# 构建并发布 luntib / luntib-web 的 Linux 原生包
+# 构建并发布 luntib / luntib-web 的 Linux 原生包与 AppImage / .run
 #
 # 安全设计（重点，改动前请务必理解每一条）:
 #  1. 触发仅限 push tag(v*) 与手动 workflow_dispatch，绝不使用 pull_request /
@@ -317,6 +317,56 @@ jobs:
           retention-days: 7
 
   # -------------------------------------------------------------------------
+  # 桌面版免安装包：AppImage 与自解包 .run（pack.sh，在 Arch 容器里构建以
+  # 与本地发布时的动态库集合一致；pack.sh 自身负责收集 76 个库与素材）
+  # -------------------------------------------------------------------------
+  build-desktop-appimage:
+    name: 桌面版 · AppImage / .run
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: 推导版本
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # 优先级：手动输入 > tag 名 > PKGBUILD 的 pkgver
+          if [ -n "$INPUT_VERSION" ]; then
+            VER="$INPUT_VERSION"
+          elif [[ "$REF_NAME" == v* ]]; then
+            VER="${REF_NAME#v}"
+          else
+            VER="$(grep -m1 '^pkgver=' pack/arch/PKGBUILD | cut -d= -f2)"
+          fi
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "无效版本号: $VER"; exit 1; }
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+      - name: 安装编译与打包依赖
+        run: |
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm --needed \
+            gtk3 libayatana-appindicator libnotify duktape librsvg hicolor-icon-theme \
+            patchelf squashfs-tools curl binutils
+      - name: 构建 AppImage 与 .run
+        run: bash pack/ci/build-package.sh appimage desktop "${{ steps.ver.outputs.ver }}"
+      - name: 上传产物
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pkg-desktop-appimage
+          path: |
+            dist/ci/*.AppImage
+            dist/ci/*.run
+          if-no-files-found: error
+          retention-days: 7
+
+  # -------------------------------------------------------------------------
   # 发布：下载全部产物，上传到本次 tag 对应的 Release
   # 只有这里需要写权限，且严格限定本仓库 + push tag 触发
   # -------------------------------------------------------------------------
@@ -326,6 +376,7 @@ jobs:
       - build-desktop-arch
       - build-desktop-deb
       - build-desktop-rpm
+      - build-desktop-appimage
       - build-web-arch
       - build-web-deb
       - build-web-rpm

@@ -61,5 +61,13 @@
 ## 发布
 - 版本号统一升至 1.3.1（三套桌面与网页版配方 / README / 关于对话框 / 各 changelog / pack.sh）。
 - 以 `Ramble-sudo <Ramble-sudo@users.noreply.github.com>` 署名提交并打 annotated tag `v1.3.1`，
-  推送 tag 触发 GitHub Actions 自动构建 6 个原生包并发布 Release。
+  推送 tag 触发 GitHub Actions 自动构建原生包并发布 Release。
+- 补回 AppImage 与 `.run` 两种免安装格式：
+  - 工作流新增 `build-desktop-appimage` job（Arch 容器中 `build.sh build` + `pack.sh`），
+    `release` job 的 `needs` 加入它，确认后上传到同一 Release；
+  - `pack/ci/build-package.sh` 新增 `appimage` 平台分支；
+  - `pack.sh` 收集 GIO/gdk-pixbuf 模块时同时探测 `/usr/lib/x86_64-linux-gnu`（兼容 Debian 系）；
+  - README 安装章节的 AppImage / `.run` 文件名与直链从 1.1.3 更新到 1.3.1。
+- 本地验证：`VER=1.3.1 ./pack.sh` 产出 `dist/luntib-1.3.1-x86_64.AppImage`（28M）与
+  `dist/luntib-1.3.1-x86_64.run`（31M，76 个共享库），`.run --install` 解包正常。
 - 提交前已做安全审计：无凭据/密钥/本机路径/内网地址混入，新增文件仅源码与变更文档。
