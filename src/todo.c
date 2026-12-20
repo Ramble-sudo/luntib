@@ -5,6 +5,7 @@
  */
 #include "todo.h"
 #include "json.h"
+#include "filemtime.h"
 #include <gio/gio.h>
 #include <glib.h>
 #include <glib/gstdio.h>
@@ -18,6 +19,8 @@ struct TodoStore {
     GPtrArray *items;   /* TodoItem*，拥有所有权 */
     long next_id;
     gint64 mtime;
+    char *raw_text;     /* 最近一次载入的文件原文（TodoItem.detail_raw 指向其中） */
+    gboolean loaded;    /* 是否已按需完成首次载入 */
 };
 
 /* 类型/历法的字符串键（序列化用，定义在后面，此处先声明） */
@@ -97,21 +100,7 @@ void todo_oneline(const char *in, char *out, size_t n) {
 /* ---------- 序列化 ---------- */
 
 static gint64 file_mtime(const char *path) {
-    GFile *f = g_file_new_for_path(path);
-    GFileInfo *info = g_file_query_info(f, G_FILE_ATTRIBUTE_TIME_MODIFIED ","
-                                           G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC,
-                                        G_FILE_QUERY_INFO_NONE, NULL, NULL);
-    gint64 m = 0;
-    if (info) {
-        guint64 sec = g_file_info_get_attribute_uint64(
-            info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
-        guint32 usec = g_file_info_get_attribute_uint32(
-            info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
-        m = (gint64)sec * G_USEC_PER_SEC + (gint64)usec;
-        g_object_unref(info);
-    }
-    g_object_unref(f);
-    return m;
+    return luntib_file_mtime(path);
 }
 
 char *todo_default_path(void) {
@@ -129,6 +118,20 @@ static void item_clear(void *p) {
     g_free(it);
 }
 
+/* detail 是惰性解码的：载入时只记下它在原文里的切片（detail_raw），
+ * 首次真正读到该条目（todo_get / todo_find_ptr）时才解码并缓存到 detail。
+ * TodoItem.detail 对外始终非 NULL —— 取过指针的条目一定已解码。 */
+static const char *item_detail(TodoItem *it) {
+    if (!it) return "";
+    if (!it->detail) {
+        if (it->detail_raw)
+            it->detail = json_unescape(it->detail_raw, it->detail_rawlen);
+        else
+            it->detail = g_strdup("");
+    }
+    return it->detail;
+}
+
 static void store_save(TodoStore *ts) {
     if (!ts) return;
     GString *b = g_string_new(NULL);
@@ -137,7 +140,14 @@ static void store_save(TodoStore *ts) {
         TodoItem *it = g_ptr_array_index(ts->items, i);
         char *ti = json_escape(it->title);
         char *su = json_escape(it->summary);
-        char *de = json_escape(it->detail ? it->detail : "");
+        /* detail 未改动过时直接复用原文切片（已是合法 JSON 字符串内容），
+         * 省掉「解码 → 再转义」的往返；被修改过才重新转义。 */
+        char *de = NULL;
+        if (it->detail_raw) {
+            de = g_strndup(it->detail_raw, it->detail_rawlen);
+        } else {
+            de = json_escape(it->detail ? it->detail : "");
+        }
         g_string_append_printf(b,
             "%s\n    {\"id\":\"%s\",\"type\":\"%s\",\"date\":\"%s\","
             "\"due_date\":\"%s\",\"due\":\"%s\",\"cal\":\"%s\","
@@ -158,15 +168,20 @@ static void store_save(TodoStore *ts) {
     g_free(dir);
     g_file_set_contents(ts->path, b->str, (gssize)b->len, NULL);
     g_string_free(b, TRUE);
+    /* 写完后不重新读盘：未改动的条目 detail_raw 仍指向内存里那份原文，
+     * 内容语义与刚写出去的文件一致，等下次 mtime 变化再整体重载。 */
     ts->mtime = file_mtime(ts->path);
 }
 
 static void store_load(TodoStore *ts) {
     g_ptr_array_set_size(ts->items, 0);
     ts->next_id = 1;
-    char *txt = NULL;
-    if (g_file_get_contents(ts->path, &txt, NULL, NULL) && txt) {
-        Json *root = json_parse(txt, NULL, 0);
+    g_free(ts->raw_text);
+    ts->raw_text = NULL;
+    if (g_file_get_contents(ts->path, &ts->raw_text, NULL, NULL) && ts->raw_text) {
+        /* ref 模式：JSON 节点里的字符串不复制，只切片引用 raw_text，
+         * 大幅减少载入时的分配（detail 等长文本几乎不碰） */
+        Json *root = json_parse_ref(ts->raw_text, NULL, 0);
         if (root) {
             int nx = json_get_int(root, "next");
             if (nx > 0 && nx < 100000000) ts->next_id = nx;
@@ -183,7 +198,17 @@ static void store_load(TodoStore *ts) {
                 g_snprintf(it->title, sizeof(it->title), "%.*s",
                            (int)sizeof(it->title) - 1, title);
                 todo_oneline(json_get_str(o, "summary"), it->summary, sizeof(it->summary));
-                it->detail = g_strdup(json_get_str(o, "detail"));
+                {
+                    const Json *jd = json_get(o, "detail");
+                    const char *raw = NULL;
+                    size_t rawlen = 0;
+                    if (json_str_raw(jd, &raw, &rawlen)) {
+                        it->detail_raw = raw;          /* 指向 ts->raw_text */
+                        it->detail_rawlen = rawlen;
+                    } else {
+                        it->detail = g_strdup("");
+                    }
+                }
                 const char *date = json_get_str(o, "date");
                 if (todo_valid_date(date))
                     g_snprintf(it->date, sizeof(it->date), "%s", date);
@@ -217,9 +242,14 @@ static void store_load(TodoStore *ts) {
             }
             json_free(root);
         }
-        g_free(txt);
     }
+    ts->loaded = TRUE;
     ts->mtime = file_mtime(ts->path);
+}
+
+/* 按需载入：todo_new 只建对象，第一次真正访问数据时才读文件 */
+static void ensure_loaded(TodoStore *ts) {
+    if (ts && !ts->loaded) store_load(ts);
 }
 
 TodoStore *todo_new(const char *path) {
@@ -231,7 +261,6 @@ TodoStore *todo_new(const char *path) {
     g_free(dir);
     if (!g_file_test(ts->path, G_FILE_TEST_EXISTS))
         g_file_set_contents(ts->path, "{\n  \"next\": 1,\n  \"items\": []\n}\n", -1, NULL);
-    store_load(ts);
     return ts;
 }
 
@@ -242,12 +271,15 @@ const char *todo_path(TodoStore *ts) {
 void todo_free(TodoStore *ts) {
     if (!ts) return;
     g_ptr_array_free(ts->items, TRUE);
+    g_free(ts->raw_text);
     g_free(ts->path);
     g_free(ts);
 }
 
 gboolean todo_reload_if_changed(TodoStore *ts) {
     if (!ts) return FALSE;
+    /* 还没载入过：不在这里整份读，等真正访问数据时 ensure_loaded 再读 */
+    if (!ts->loaded) return FALSE;
     gint64 m = file_mtime(ts->path);
     if (m == ts->mtime) return FALSE;
     store_load(ts);
@@ -259,15 +291,20 @@ void todo_reload(TodoStore *ts) {
 }
 
 int todo_count(TodoStore *ts) {
+    ensure_loaded(ts);
     return ts ? (int)ts->items->len : 0;
 }
 
 const TodoItem *todo_get(TodoStore *ts, int i) {
+    ensure_loaded(ts);
     if (!ts || i < 0 || (guint)i >= ts->items->len) return NULL;
-    return (const TodoItem *)g_ptr_array_index(ts->items, (guint)i);
+    TodoItem *it = g_ptr_array_index(ts->items, (guint)i);
+    item_detail(it);   /* 保证 detail 非 NULL（首次读取才解码） */
+    return (const TodoItem *)it;
 }
 
 int todo_find(TodoStore *ts, const char *id) {
+    ensure_loaded(ts);
     if (!ts || !id) return -1;
     for (guint i = 0; i < ts->items->len; i++) {
         TodoItem *it = g_ptr_array_index(ts->items, i);
@@ -302,6 +339,7 @@ void todo_extra_default(TodoExtra *x) {
 
 char *todo_add_full(TodoStore *ts, const char *title, const char *summary,
                     const char *detail, const TodoExtra *x) {
+    ensure_loaded(ts);
     if (!ts) return NULL;
     char t[256], s[512];
     todo_oneline(title, t, sizeof(t));
@@ -316,6 +354,7 @@ char *todo_add_full(TodoStore *ts, const char *title, const char *summary,
     g_snprintf(it->title, sizeof(it->title), "%s", t);
     g_snprintf(it->summary, sizeof(it->summary), "%s", s);
     it->detail = g_strdup(detail ? detail : "");
+    it->detail_raw = NULL;   /* 新内容必须走重新转义 */
     it->type = ex.type;
     if (ex.date[0] && todo_valid_date(ex.date))
         g_snprintf(it->date, sizeof(it->date), "%s", ex.date);
@@ -358,6 +397,7 @@ gboolean todo_update_full(TodoStore *ts, const char *id, const char *title,
     g_snprintf(it->summary, sizeof(it->summary), "%s", s);
     g_free(it->detail);
     it->detail = g_strdup(detail ? detail : "");
+    it->detail_raw = NULL;   /* 新内容必须走重新转义 */
     it->type = ex.type;
     if (ex.date[0] && todo_valid_date(ex.date))
         g_snprintf(it->date, sizeof(it->date), "%s", ex.date);
@@ -391,6 +431,7 @@ gboolean todo_update(TodoStore *ts, const char *id, const char *title,
 }
 
 gboolean todo_set_done(TodoStore *ts, const char *id, gboolean done) {
+    ensure_loaded(ts);
     int idx = todo_find(ts, id);
     if (idx < 0) return FALSE;
     TodoItem *it = g_ptr_array_index(ts->items, (guint)idx);
@@ -404,6 +445,7 @@ gboolean todo_set_done(TodoStore *ts, const char *id, gboolean done) {
 }
 
 gboolean todo_remove(TodoStore *ts, const char *id) {
+    ensure_loaded(ts);
     int idx = todo_find(ts, id);
     if (idx < 0) return FALSE;
     g_ptr_array_remove_index(ts->items, (guint)idx);
@@ -491,6 +533,7 @@ gboolean todo_recurring_active(const TodoItem *it, const char *cal_json) {
 GPtrArray *todo_list_for_date_full(TodoStore *ts, const char *ymd,
                                    gboolean include_done, const char *cal_json) {
     GPtrArray *out = g_ptr_array_new();
+    ensure_loaded(ts);
     if (!ts || !ymd) return out;
     for (int pass = 0; pass < 2; pass++) {
         for (guint i = 0; i < ts->items->len; i++) {
@@ -575,6 +618,7 @@ char *todo_deadline_text(const TodoItem *it, int mode, int precision) {
 
 GPtrArray *todo_list_unfinished_before(TodoStore *ts, const char *ymd) {
     GPtrArray *out = g_ptr_array_new();
+    ensure_loaded(ts);
     if (!ts || !ymd) return out;
     /* 先按日期升序排（日期字符串可直接字典序比较） */
     for (guint i = 0; i < ts->items->len; i++) {

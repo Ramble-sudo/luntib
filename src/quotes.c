@@ -13,6 +13,7 @@
  */
 #include "quotes.h"
 #include "json.h"
+#include "filemtime.h"
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <gio/gio.h>
@@ -21,10 +22,20 @@
 #include <string.h>
 #include <time.h>
 
+/* 单条提示语：懒解码。
+ *   raw/rawlen  指向 Quotes.raw_text 里的原始 JSON 字符串片段（不含引号）
+ *   text        解码后的字符串；NULL 表示尚未解码，首次需要时再解
+ * 调用方拿到的一律是 text 指针（惰性缓存后长期有效，直到该条被改/删或重载）。 */
+typedef struct {
+    const char *raw;
+    size_t rawlen;
+    char *text;
+} QItem;
+
 typedef struct {
     char *name;
     gboolean enabled;
-    GPtrArray *items;   /* char* */
+    GPtrArray *items;   /* QItem* */
 } QGroup;
 
 struct Quotes {
@@ -36,6 +47,8 @@ struct Quotes {
     GPtrArray *groups;   /* QGroup* */
     int rotate;          /* 「换一条」的偏移量 */
     gint64 mtime;        /* 上次载入时文件的 mtime（usec），用于检测外部修改 */
+    char *raw_text;      /* 最近一次载入的文件原始文本（QItem.raw 指向其中） */
+    gboolean loaded;     /* 是否已按需完成首次载入 */
 };
 
 /* 内置默认语料：五组，覆盖中文、英文、藏文 */
@@ -92,6 +105,29 @@ const char *quotes_path(Quotes *q) {
 
 /* ---------- 模型操作 ---------- */
 
+static void qitem_free(gpointer p) {
+    QItem *it = p;
+    if (!it) return;
+    g_free(it->text);
+    g_free(it);
+}
+
+static QItem *qitem_new_text(const char *text) {
+    QItem *it = g_new0(QItem, 1);
+    it->text = g_strdup(text ? text : "");
+    return it;
+}
+
+/* 取条目文本，首次访问时才把 raw 片段解码并缓存 */
+static const char *qitem_text(QItem *it) {
+    if (!it) return "";
+    if (!it->text) {
+        if (it->raw) it->text = json_unescape(it->raw, it->rawlen);
+        else it->text = g_strdup("");
+    }
+    return it->text;
+}
+
 static void qgroup_free(gpointer p) {
     QGroup *g = p;
     if (!g) return;
@@ -104,7 +140,7 @@ static QGroup *qgroup_new(const char *name, gboolean enabled) {
     QGroup *g = g_new0(QGroup, 1);
     g->name = g_strdup(name);
     g->enabled = enabled;
-    g->items = g_ptr_array_new_with_free_func(g_free);
+    g->items = g_ptr_array_new_with_free_func(qitem_free);
     return g;
 }
 
@@ -112,6 +148,13 @@ static void model_clear(Quotes *q) {
     if (q->groups) g_ptr_array_free(q->groups, TRUE);
     q->groups = g_ptr_array_new_with_free_func(qgroup_free);
     q->rotate = 0;
+    g_free(q->raw_text);
+    q->raw_text = NULL;
+}
+
+/* 按需载入：quotes_new 只建对象，第一次真正访问数据时才读文件 */
+static void ensure_loaded(Quotes *q) {
+    if (q && !q->loaded) quotes_reload(q);
 }
 
 /* 按名字找组，找不到返回 -1 */
@@ -125,26 +168,31 @@ static int group_index(Quotes *q, const char *name) {
 }
 
 int quotes_group_count(Quotes *q) {
+    ensure_loaded(q);
     return (q && q->groups) ? (int)q->groups->len : 0;
 }
 
 const char *quotes_group_name(Quotes *q, int gi) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return "";
     return ((QGroup *)g_ptr_array_index(q->groups, gi))->name;
 }
 
 gboolean quotes_group_enabled(Quotes *q, int gi) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return FALSE;
     return ((QGroup *)g_ptr_array_index(q->groups, gi))->enabled;
 }
 
 void quotes_group_set_enabled(Quotes *q, int gi, gboolean en) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return;
     ((QGroup *)g_ptr_array_index(q->groups, gi))->enabled = !!en;
     q->rotate = 0;
 }
 
 int quotes_group_add(Quotes *q, const char *name) {
+    ensure_loaded(q);
     if (!q || !q->groups || !name) return -1;
     const char *p = name;
     while (*p == ' ' || *p == '\t' || *p == '\n') p++;
@@ -156,6 +204,7 @@ int quotes_group_add(Quotes *q, const char *name) {
 }
 
 gboolean quotes_group_rename(Quotes *q, int gi, const char *name) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len || !name) return FALSE;
     const char *p = name;
     while (*p == ' ' || *p == '\t' || *p == '\n') p++;
@@ -169,6 +218,7 @@ gboolean quotes_group_rename(Quotes *q, int gi, const char *name) {
 }
 
 gboolean quotes_group_remove(Quotes *q, int gi) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return FALSE;
     if (q->groups->len <= 1) return FALSE;   /* 至少保留一组 */
     g_ptr_array_remove_index(q->groups, (guint)gi);
@@ -177,42 +227,47 @@ gboolean quotes_group_remove(Quotes *q, int gi) {
 }
 
 int quotes_item_count(Quotes *q, int gi) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return 0;
     return (int)((QGroup *)g_ptr_array_index(q->groups, gi))->items->len;
 }
 
 const char *quotes_item_get(Quotes *q, int gi, int ii) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return "";
     QGroup *g = g_ptr_array_index(q->groups, gi);
     if (ii < 0 || (guint)ii >= g->items->len) return "";
-    return (const char *)g_ptr_array_index(g->items, ii);
+    return qitem_text((QItem *)g_ptr_array_index(g->items, ii));
 }
 
 int quotes_item_add(Quotes *q, int gi, const char *text) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len || !text) return -1;
     const char *p = text;
     while (*p == ' ' || *p == '\t' || *p == '\n') p++;
     if (!*p) return -1;
     QGroup *g = g_ptr_array_index(q->groups, gi);
-    g_ptr_array_add(g->items, g_strdup(text));
+    g_ptr_array_add(g->items, qitem_new_text(text));
     q->rotate = 0;
     return (int)g->items->len - 1;
 }
 
 gboolean quotes_item_set(Quotes *q, int gi, int ii, const char *text) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len || !text) return FALSE;
     QGroup *g = g_ptr_array_index(q->groups, gi);
     if (ii < 0 || (guint)ii >= g->items->len) return FALSE;
     const char *p = text;
     while (*p == ' ' || *p == '\t' || *p == '\n') p++;
     if (!*p) return FALSE;
-    g_free(g_ptr_array_index(g->items, ii));
-    g_ptr_array_index(g->items, ii) = g_strdup(text);
+    qitem_free(g_ptr_array_index(g->items, ii));
+    g_ptr_array_index(g->items, ii) = qitem_new_text(text);
     q->rotate = 0;
     return TRUE;
 }
 
 gboolean quotes_item_remove(Quotes *q, int gi, int ii) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return FALSE;
     QGroup *g = g_ptr_array_index(q->groups, gi);
     if (ii < 0 || (guint)ii >= g->items->len) return FALSE;
@@ -226,7 +281,9 @@ static void import_flush(QGroup *g, GString *cur, int *added) {
     if (cur->len == 0) return;
     char *s = g_strstrip(g_strdup(cur->str));
     if (s && *s) {
-        g_ptr_array_add(g->items, s);
+        QItem *it = g_new0(QItem, 1);
+        it->text = s;
+        g_ptr_array_add(g->items, it);
         (*added)++;
     } else {
         g_free(s);
@@ -235,6 +292,7 @@ static void import_flush(QGroup *g, GString *cur, int *added) {
 }
 
 int quotes_import_text(Quotes *q, int gi, const char *text) {
+    ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len || !text) return -1;
     QGroup *g = g_ptr_array_index(q->groups, gi);
     GString *cur = g_string_new(NULL);
@@ -315,7 +373,10 @@ static void sync_legacy_freq(Quotes *q) {
                   ? QUOTES_DAILY : QUOTES_HOURLY;
 }
 
-/* 把 JSON 文本解析进模型 */
+/* 把 JSON 文本解析进模型。
+ * 思路：只有频率/样式/组名/启用状态这些小字段立即解析；
+ * 条目文本只记下它在 txt 里的原始切片（QItem.raw），真正显示/编辑时才解码。
+ * 这样文件里占体积 95% 以上的语料正文在载入时完全不碰。 */
 static void model_from_json(Quotes *q, const char *txt) {
     model_clear(q);
     q->freq = QUOTES_HOURLY;
@@ -323,8 +384,10 @@ static void model_from_json(Quotes *q, const char *txt) {
     q->value = 1;
     memset(&q->style, 0, sizeof(q->style));
     if (!txt) return;
+    q->raw_text = g_strdup(txt);
 
-    Json *root = json_parse(txt, NULL, 0);
+    /* json_parse_ref：字符串不复制，QItem.raw 直接切片引用 q->raw_text 内存 */
+    Json *root = json_parse_ref(q->raw_text, NULL, 0);
     if (!root) return;
 
     /* 频率：新格式优先读 unit/value；只有旧字段 freq 时映射成对应单位。
@@ -373,34 +436,26 @@ static void model_from_json(Quotes *q, const char *txt) {
         }
         QGroup *g = qgroup_new(name, enabled);
         const Json *its = json_get(jg, "items");
-        for (int ii = 0; ii < json_len(its); ii++) {
-            const char *v = json_get_str(json_at(its, ii), "");
-            if (v[0]) g_ptr_array_add(g->items, g_strdup(v));
+        int nitems = json_len(its);
+        if (nitems > 0) g_ptr_array_set_size(g->items, 0);
+        for (int ii = 0; ii < nitems; ii++) {
+            const Json *jit = json_at(its, ii);
+            const char *raw = NULL;
+            size_t rawlen = 0;
+            if (!json_str_raw(jit, &raw, &rawlen) || rawlen == 0) continue;
+            QItem *it = g_new0(QItem, 1);
+            it->raw = raw;
+            it->rawlen = rawlen;
+            g_ptr_array_add(g->items, it);
         }
         g_ptr_array_add(q->groups, g);
     }
     json_free(root);
 }
 
-/* 文件修改时间（微秒）。用 Gio 的属性查询，避免直接碰 struct stat
- * 在不同 libc / 平台上的字段名差异（st_mtim.tv_nsec 与 st_mtime_nsec
- * 新老 glibc 不一样）。 */
+/* 文件修改时间（微秒）。实现见 filemtime.h（g_stat，避免 GFile 对象开销） */
 static gint64 file_mtime(const char *path) {
-    GFile *f = g_file_new_for_path(path);
-    GFileInfo *info = g_file_query_info(f, G_FILE_ATTRIBUTE_TIME_MODIFIED ","
-                                           G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC,
-                                        G_FILE_QUERY_INFO_NONE, NULL, NULL);
-    gint64 m = 0;
-    if (info) {
-        guint64 sec = g_file_info_get_attribute_uint64(
-            info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
-        guint32 usec = g_file_info_get_attribute_uint32(
-            info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
-        m = (gint64)sec * G_USEC_PER_SEC + (gint64)usec;
-        g_object_unref(info);
-    }
-    g_object_unref(f);
-    return m;
+    return luntib_file_mtime(path);
 }
 
 void quotes_reload(Quotes *q) {
@@ -412,11 +467,14 @@ void quotes_reload(Quotes *q) {
     } else {
         model_clear(q);
     }
+    q->loaded = TRUE;
     q->mtime = file_mtime(q->path);
 }
 
 gboolean quotes_reload_if_changed(Quotes *q) {
     if (!q) return FALSE;
+    /* 还没载入过：不在这里整份读，等真正访问数据时 ensure_loaded 再读 */
+    if (!q->loaded) return FALSE;
     gint64 m = file_mtime(q->path);
     if (m == q->mtime) return FALSE;
     quotes_reload(q);
@@ -427,21 +485,23 @@ Quotes *quotes_new(const char *path) {
     Quotes *q = g_new0(Quotes, 1);
     q->path = g_strdup(path ? path : quotes_default_path());
     q->groups = g_ptr_array_new_with_free_func(qgroup_free);
+    q->mtime = 0;
+    q->loaded = FALSE;
 
-    /* 首次运行写默认配置 */
+    /* 首次运行写默认配置；实际读取推迟到首次访问（按需加载） */
     if (!g_file_test(q->path, G_FILE_TEST_EXISTS)) {
         char *dir = g_path_get_dirname(q->path);
         g_mkdir_with_parents(dir, 0700);
         g_free(dir);
         g_file_set_contents(q->path, DEFAULT_JSON, -1, NULL);
     }
-    quotes_reload(q);
     return q;
 }
 
 void quotes_free(Quotes *q) {
     if (!q) return;
     if (q->groups) g_ptr_array_free(q->groups, TRUE);
+    g_free(q->raw_text);
     g_free(q->path);
     g_free(q);
 }
@@ -450,6 +510,7 @@ void quotes_free(Quotes *q) {
 
 gboolean quotes_save(Quotes *q) {
     if (!q) return FALSE;
+    ensure_loaded(q);
     GString *s = g_string_new(NULL);
     g_string_append(s, "{\n");
     /* freq 为兼容旧版（只认 hourly/daily）；真正生效的是 unit + value */
@@ -484,7 +545,8 @@ gboolean quotes_save(Quotes *q) {
         g_string_append_printf(s, "    {\"name\": \"%s\", \"items\": [\n", esc);
         g_free(esc);
         for (guint j = 0; j < g->items->len; j++) {
-            const char *it = g_ptr_array_index(g->items, j);
+            /* 保存才需要把条目全部解码出来（要转义/统计长度） */
+            const char *it = qitem_text((QItem *)g_ptr_array_index(g->items, j));
             char *e = json_escape(it);
             g_string_append_printf(s, "      \"%s\"%s\n", e,
                                    (j + 1 < g->items->len) ? "," : "");
@@ -506,9 +568,10 @@ gboolean quotes_save(Quotes *q) {
 
 /* ---------- 取值 ---------- */
 
-QuotesFreq quotes_get_freq(Quotes *q) { return q ? q->freq : QUOTES_HOURLY; }
+QuotesFreq quotes_get_freq(Quotes *q) { ensure_loaded(q); return q ? q->freq : QUOTES_HOURLY; }
 
 void quotes_set_freq(Quotes *q, QuotesFreq freq) {
+    ensure_loaded(q);
     if (!q) return;
     q->freq = freq;
     /* 旧接口只有两档：hourly → 每 1 小时，daily → 每 1 天 */
@@ -517,9 +580,10 @@ void quotes_set_freq(Quotes *q, QuotesFreq freq) {
     q->rotate = 0;
 }
 
-QuotesUnit quotes_get_unit(Quotes *q) { return q ? q->unit : QUOTES_UNIT_HOUR; }
+QuotesUnit quotes_get_unit(Quotes *q) { ensure_loaded(q); return q ? q->unit : QUOTES_UNIT_HOUR; }
 
 void quotes_set_unit(Quotes *q, QuotesUnit unit) {
+    ensure_loaded(q);
     if (!q) return;
     if (unit < QUOTES_UNIT_SEC || unit > QUOTES_UNIT_DAY) unit = QUOTES_UNIT_HOUR;
     q->unit = unit;
@@ -528,9 +592,10 @@ void quotes_set_unit(Quotes *q, QuotesUnit unit) {
     q->rotate = 0;
 }
 
-int quotes_get_value(Quotes *q) { return q ? (q->value < 1 ? 1 : q->value) : 1; }
+int quotes_get_value(Quotes *q) { ensure_loaded(q); return q ? (q->value < 1 ? 1 : q->value) : 1; }
 
 void quotes_set_value(Quotes *q, int value) {
+    ensure_loaded(q);
     if (!q) return;
     if (value < 1) value = 1;
     if (value > 1000000) value = 1000000;
@@ -541,10 +606,12 @@ void quotes_set_value(Quotes *q, int value) {
 
 const QuotesStyle *quotes_get_style(Quotes *q) {
     static const QuotesStyle empty = { "", 0, 0 };
+    ensure_loaded(q);
     return q ? &q->style : &empty;
 }
 
 void quotes_set_style(Quotes *q, const QuotesStyle *st) {
+    ensure_loaded(q);
     if (!q) return;
     if (!st) {
         memset(&q->style, 0, sizeof(q->style));
@@ -566,6 +633,7 @@ static gint64 current_slot(Quotes *q) {
 
 /* 距离下一次换条还有多少秒（至少 1 秒），供定时刷新安排下一次唤醒 */
 int quotes_seconds_to_next(Quotes *q) {
+    ensure_loaded(q);
     gint64 now = (gint64)time(NULL);
     gint64 p = q ? (gint64)period_seconds(q) : 3600;
     if (p < 1) p = 1;
@@ -577,10 +645,12 @@ int quotes_seconds_to_next(Quotes *q) {
 
 void quotes_rotate(Quotes *q) {
     if (!q) return;
+    ensure_loaded(q);   /* 未载入先载入，否则首次载入会把 rotate 清零 */
     q->rotate++;
 }
 
 char *quotes_active_names(Quotes *q) {
+    ensure_loaded(q);
     if (!q) return g_strdup("");
     GString *s = g_string_new(NULL);
     gboolean first = TRUE;
@@ -594,26 +664,33 @@ char *quotes_active_names(Quotes *q) {
     return g_string_free(s, FALSE);
 }
 
-/* 把启用组的条目摊平成数组，返回条目数 */
-static int collect_items(Quotes *q, GPtrArray *out) {
-    if (!q || !q->groups) return 0;
+/* 在启用组的条目里按全局下标定位：把启用组依次拼接后的第 idx 条。
+ * 不需要真的把所有条目摊平成数组 —— 省掉一次遍历与分配。 */
+static QItem *active_item_at(Quotes *q, int idx) {
     for (guint gi = 0; gi < q->groups->len; gi++) {
         QGroup *g = g_ptr_array_index(q->groups, gi);
         if (!g->enabled) continue;
-        for (guint ii = 0; ii < g->items->len; ii++)
-            g_ptr_array_add(out, g_ptr_array_index(g->items, ii));
+        int cnt = (int)g->items->len;
+        if (idx < cnt) return (QItem *)g_ptr_array_index(g->items, (guint)idx);
+        idx -= cnt;
     }
-    return (int)out->len;
+    return NULL;
+}
+
+static int count_active_items(Quotes *q) {
+    int n = 0;
+    for (guint gi = 0; gi < q->groups->len; gi++) {
+        QGroup *g = g_ptr_array_index(q->groups, gi);
+        if (g->enabled) n += (int)g->items->len;
+    }
+    return n;
 }
 
 char *quotes_pick(Quotes *q) {
+    ensure_loaded(q);
     if (!q) return g_strdup("");
-    GPtrArray *all = g_ptr_array_new();
-    int n = collect_items(q, all);
-    if (n == 0) {
-        g_ptr_array_free(all, TRUE);
-        return g_strdup("");
-    }
+    int n = count_active_items(q);
+    if (n == 0) return g_strdup("");
 
     /* 时段种子：按「每 value 个 unit（秒/分/时/天）」切槽，槽位号做种子。
      * 同一槽内稳定；rotate 偏移把结果拨到同槽里的另一条，不改槽位本身。 */
@@ -621,7 +698,7 @@ char *quotes_pick(Quotes *q) {
     srand((unsigned int)(slot < 0 ? -slot : slot));
     int base = rand() % n;
     int idx = ((base + q->rotate) % n + n) % n;
-    char *out = g_strdup(g_ptr_array_index(all, idx));
-    g_ptr_array_free(all, TRUE);
-    return out;
+    QItem *it = active_item_at(q, idx);
+    /* 只解码被选中的这一条，其余条目保持原始切片 */
+    return g_strdup(it ? qitem_text(it) : "");
 }

@@ -35,9 +35,13 @@ struct WidgetCtx {
     void *quote_dlg;          /* 提示语管理对话框 QuoteDlg*（懒创建） */
     GtkCssProvider *quote_css;/* 动态提示语样式（字体/字号/斜体） */
     char *quote_css_text;     /* 上次生成的 CSS，变化时才换 provider */
+    QuotesStyle quote_style;  /* 上次应用过的提示语样式，未变则跳过重建 */
+    gboolean quote_style_set;
     FestStyleModel *fest;     /* 节日字体/颜色配置（与设置对话框共享文件） */
     GtkCssProvider *fest_css; /* 动态节日样式（字体/字号/颜色） */
     char *fest_css_text;      /* 上次生成的节日 CSS，变化时才换 provider */
+    FestStyle fest_style;     /* 上次应用过的节日样式，未变则跳过重建 */
+    gboolean fest_style_set;
     guint quote_timer;        /* 按提示语周期安排刷新的定时器 */
     long quote_period;        /* 上次安排定时器时的周期（秒） */
     gint64 quote_slot;        /* 上次刷新时所在的时段槽位号 */
@@ -525,9 +529,28 @@ static long quote_period_secs(Quotes *q) {
 
 /* 把 quotes.json 里的 display 样式应用到 #wquote。
  * 字体名先过滤掉可能破坏 CSS 的字符（引号、分号、花括号、逗号）。 */
+/* 两个样式是否完全一致（字段逐个比，避免结构体 padding 干扰） */
+static gboolean quote_style_same(const QuotesStyle *a, const QuotesStyle *b) {
+    return a->size == b->size && a->italic == b->italic &&
+           strcmp(a->font, b->font) == 0;
+}
+
+static gboolean fest_style_same(const FestStyle *a, const FestStyle *b) {
+    return a->size == b->size && strcmp(a->font, b->font) == 0 &&
+           strcmp(a->color, b->color) == 0;
+}
+
 static void apply_quote_style(struct WidgetCtx *ctx) {
     if (!ctx || !ctx->lab_quote) return;
     const QuotesStyle *st = ctx->quotes ? quotes_get_style(ctx->quotes) : NULL;
+
+    /* 样式没变就什么都不做：浮窗 30 秒一刷新，避免反复拼 CSS 字符串 */
+    static const QuotesStyle empty_style = { "", 0, 0 };
+    const QuotesStyle *cur = st ? st : &empty_style;
+    if (ctx->quote_style_set && ctx->quote_css &&
+        quote_style_same(&ctx->quote_style, cur)) return;
+    ctx->quote_style = *cur;
+    ctx->quote_style_set = TRUE;
 
     char fam[96] = "";
     if (st && st->font[0]) {
@@ -586,6 +609,14 @@ static void apply_quote_style(struct WidgetCtx *ctx) {
 static void apply_fest_style(struct WidgetCtx *ctx) {
     if (!ctx || !ctx->window) return;
     const FestStyle *st = ctx->fest ? feststyle_get(ctx->fest) : NULL;
+
+    /* 样式没变就跳过（feststyle_get 已内含 mtime 重载检测） */
+    static const FestStyle empty_style = { "", 0, "" };
+    const FestStyle *cur = st ? st : &empty_style;
+    if (ctx->fest_style_set && ctx->fest_css &&
+        fest_style_same(&ctx->fest_style, cur)) return;
+    ctx->fest_style = *cur;
+    ctx->fest_style_set = TRUE;
 
     char fam[96] = "";
     if (st && st->font[0]) feststyle_sanitize_font(st->font, fam, sizeof(fam));
@@ -669,8 +700,8 @@ static gboolean quote_tick(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-static void render_todos(struct WidgetCtx *ctx);
-static void sync_todo_visibility(struct WidgetCtx *ctx);
+static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc);
+static void sync_todo_visibility(struct WidgetCtx *ctx, const TodoViewCfg *tvc);
 static void maybe_notify_overdue(struct WidgetCtx *ctx);
 
 /* ---------- 刷新 ---------- */
@@ -702,8 +733,8 @@ void widget_refresh(GtkWidget *win) {
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
     if (!ctx || !ctx->engine) return;
 
-    /* 显示配置：设置对话框在别处修改了 todoview.json 就即时生效 */
-    if (ctx->tv) todoview_reload_if_changed(ctx->tv);
+    /* 显示配置：设置对话框在别处修改了 todoview.json 就即时生效
+     * （todoview_get 内部已做 mtime 检测，不必再单独调 reload_if_changed） */
     const TodoViewCfg *tvc = todoview_get(ctx->tv);
 #define SHOW(i) (tvc ? tvc->show[(i)] : 1)
 
@@ -768,12 +799,12 @@ void widget_refresh(GtkWidget *win) {
     /* 每日待办：检测外部改动并渲染今日清单 */
     if (ctx->todos) {
         todo_reload_if_changed(ctx->todos);
-        render_todos(ctx);
-        sync_todo_visibility(ctx);
+        render_todos(ctx, tvc);
+        sync_todo_visibility(ctx, tvc);
     }
 
-    /* 节日样式：设置对话框在别处改了 feststyle.json 就重载并换 CSS */
-    if (ctx->fest) feststyle_reload_if_changed(ctx->fest);
+    /* 节日样式：设置对话框在别处改了 feststyle.json 就重载并换 CSS
+     * （apply_fest_style 内的 feststyle_get 已做 mtime 检测与样式缓存比对） */
     apply_fest_style(ctx);
 
     /* 提示语：同一时段内 quotes_pick 稳定，刷新不会乱跳。 */
@@ -894,7 +925,7 @@ static void todo_remind_load(struct WidgetCtx *ctx) {
  * 只在有通知回调时记录标记，避免无托盘环境（测试/离屏渲染）写状态文件。 */
 static void maybe_notify_overdue(struct WidgetCtx *ctx) {
     if (!ctx || !ctx->todos || !ctx->notify_cb) return;
-    todo_reload_if_changed(ctx->todos);
+    /* 悬窗外层 widget_refresh 已做过 todo_reload_if_changed，这里不再重复查 mtime */
     char today[16];
     todo_date_today(today, sizeof(today));
     if (strcmp(ctx->overdue_notified, today) == 0) return;
@@ -965,10 +996,9 @@ static void on_w_todo_add(GtkButton *b, gpointer data) {
 
 /* 把当日待办渲染进浮窗：每行左边是完成勾，右边是标题（悬停看概要）。
  * 三类任务统一列出，按类型着色，第三行显示期限。 */
-static void render_todos(struct WidgetCtx *ctx) {
+static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc) {
     if (!ctx || !ctx->todo_box) return;
 
-    const TodoViewCfg *tvc = todoview_get(ctx->tv);
     char today[16];
     todo_date_today(today, sizeof(today));
     char *cj = ctx->engine ? engine_cal_json(ctx->engine, today) : NULL;
@@ -1108,9 +1138,8 @@ static void render_todos(struct WidgetCtx *ctx) {
 /* 待办区域是否需要显示：今天有待办，或用户在设置里常显。
  * 这里按「今天有待办就显示，没有就只留最小的一行入口」处理 ——
  * 标题行始终显示，方便随时点「＋」添加。 */
-static void sync_todo_visibility(struct WidgetCtx *ctx) {
+static void sync_todo_visibility(struct WidgetCtx *ctx, const TodoViewCfg *tvc) {
     if (!ctx) return;
-    const TodoViewCfg *tvc = todoview_get(ctx->tv);
     gboolean show = tvc ? tvc->show[TODOVIEW_SHOW_TODO] : TRUE;
     if (ctx->todo_section) gtk_widget_set_visible(ctx->todo_section, show);
     if (ctx->todo_sep) gtk_widget_set_visible(ctx->todo_sep,

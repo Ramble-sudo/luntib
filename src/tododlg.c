@@ -636,6 +636,8 @@ static void rebuild_list(TodoDlg *d) {
         return;
     }
 
+    /* 列表里每行都用同一份显示配置，循环外取一次即可 */
+    const TodoViewCfg *tvc_cached = todoview_get(d->tv);
     for (guint i = 0; i < arr->len; i++) {
         const TodoItem *it = g_ptr_array_index(arr, i);
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -657,8 +659,7 @@ static void rebuild_list(TodoDlg *d) {
         if (it->done)
             gtk_style_context_add_class(gtk_widget_get_style_context(open), "done");
         /* 任务类型颜色（用户自定义；空则沿用主题） */
-        const TodoViewCfg *tvc = todoview_get(d->tv);
-        const char *color = todoview_color_for(tvc, (int)it->type);
+        const char *color = todoview_color_for(tvc_cached, (int)it->type);
         if (color && color[0]) {
             gchar *css = g_strdup_printf("* { color: %s; }", color);
             GtkCssProvider *p = gtk_css_provider_new();
@@ -684,8 +685,8 @@ static void rebuild_list(TodoDlg *d) {
         gtk_box_pack_start(GTK_BOX(mid), open, FALSE, FALSE, 0);
 
         /* 类型 + 期限（一行小字） */
-        char *dlt = todo_deadline_text(it, tvc ? tvc->deadline_mode : 0,
-                                       tvc ? tvc->precision : 0);
+        char *dlt = todo_deadline_text(it, tvc_cached ? tvc_cached->deadline_mode : 0,
+                                       tvc_cached ? tvc_cached->precision : 0);
         gchar *metainfo = g_strdup_printf("%s · %s", todo_type_name(it->type),
                                           dlt ? dlt : "");
         GtkWidget *meta = gtk_label_new(metainfo);

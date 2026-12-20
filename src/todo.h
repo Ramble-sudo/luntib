@@ -25,6 +25,7 @@
 #define LUNTIB_TODO_H
 
 #include <glib.h>
+#include <stddef.h>
 
 /* 任务类型 */
 typedef enum {
@@ -44,7 +45,12 @@ typedef struct {
     char id[24];
     char title[256];
     char summary[512];
-    char *detail;       /* 多行 Markdown，始终非 NULL（空串也分配） */
+    /* 多行 Markdown。为省内存/时间，载入时 detail 可能是 NULL —— 原始内容
+     * 留在 detail_raw（指向 TodoStore 的原始文件文本），通过 todo_get /
+     * todo_find_ptr 取得条目时会自动解码填回 detail（之后始终非 NULL）。 */
+    char *detail;
+    const char *detail_raw;   /* 载入时原始 JSON 字符串内容（内部用，勿依赖） */
+    size_t detail_rawlen;
     TodoType type;      /* 任务类型 */
     char date[16];      /* 当日/长期：起始归属日 YYYY-MM-DD */
     char due_date[16];  /* 长期任务终止日（当日任务与 date 相同，可空） */

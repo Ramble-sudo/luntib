@@ -3,6 +3,7 @@
  */
 #include "todoview.h"
 #include "json.h"
+#include "filemtime.h"
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <stdio.h>
@@ -21,21 +22,7 @@ static const char *show_keys[TODOVIEW_SHOW_COUNT] = {
 };
 
 static gint64 file_mtime(const char *path) {
-    GFile *f = g_file_new_for_path(path);
-    GFileInfo *info = g_file_query_info(f, G_FILE_ATTRIBUTE_TIME_MODIFIED ","
-                                           G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC,
-                                        G_FILE_QUERY_INFO_NONE, NULL, NULL);
-    gint64 m = 0;
-    if (info) {
-        guint64 sec = g_file_info_get_attribute_uint64(
-            info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
-        guint32 usec = g_file_info_get_attribute_uint32(
-            info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
-        m = (gint64)sec * G_USEC_PER_SEC + (gint64)usec;
-        g_object_unref(info);
-    }
-    g_object_unref(f);
-    return m;
+    return luntib_file_mtime(path);
 }
 
 char *todoview_default_path(void) {

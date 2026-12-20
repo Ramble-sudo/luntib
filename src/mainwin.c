@@ -246,6 +246,10 @@ static void render_detail_into(MainWin *mw, GtkWidget *box, const char *ymd,
      *   农历红、藏历蓝、自定义绿 —— 一眼能看出是哪种历法的节日 */
     const Json *fs = json_get(j, "festivals");
     if (json_len(fs) > 0) {
+        /* 自定义节日字体/颜色只需读一次，别在每个节日循环里反复查 mtime */
+        const FestStyle *fst = mw->fest ? feststyle_get(mw->fest) : NULL;
+        char fam[96] = "";
+        if (fst && fst->font[0]) feststyle_sanitize_font(fst->font, fam, sizeof(fam));
         add_sep(box);
         for (int i = 0; i < json_len(fs); i++) {
             const Json *f = json_at(fs, i);
@@ -260,9 +264,6 @@ static void render_detail_into(MainWin *mw, GtkWidget *box, const char *ymd,
                             : (strcmp(cal, "tibetan") == 0 ? "藏历" : "农历");
 
             /* 自定义节日字体/颜色：覆盖语义色，并按需加 font-family/size */
-            const FestStyle *fst = mw->fest ? feststyle_get(mw->fest) : NULL;
-            char fam[96] = "";
-            if (fst && fst->font[0]) feststyle_sanitize_font(fst->font, fam, sizeof(fam));
             if (fst && fst->color[0]) color = fst->color;
             GString *open = g_string_new(NULL);
             g_string_append_printf(open, "<span foreground='%s' weight='bold'", color);
@@ -689,7 +690,7 @@ static void apply_fest_style(MainWin *mw) {
 static void on_settings_changed(void *data) {
     MainWin *mw = (MainWin *)data;
     if (!mw) return;
-    if (mw->fest) feststyle_reload_if_changed(mw->fest);
+    /* apply_fest_style 内的 feststyle_get 会按 mtime 自行重载 */
     apply_fest_style(mw);
     /* 详情栏节日文字用 markup 画的，需重建才能带上新颜色/字体 */
     render_detail(mw, mw->selected);

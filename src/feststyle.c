@@ -1,6 +1,7 @@
 /* feststyle.c —— 节日文字自定义样式实现（见 feststyle.h） */
 #include "feststyle.h"
 #include "json.h"
+#include "filemtime.h"
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <gio/gio.h>
@@ -29,23 +30,9 @@ const char *feststyle_path(FestStyleModel *fs) {
     return fs ? fs->path : "";
 }
 
-/* 与 quotes.c 同款 mtime 查询：用 Gio 避免 struct stat 的 libc 差异 */
+/* 与 quotes.c 同款 mtime 查询（g_stat，见 filemtime.h） */
 static gint64 file_mtime(const char *path) {
-    GFile *f = g_file_new_for_path(path);
-    GFileInfo *info = g_file_query_info(f, G_FILE_ATTRIBUTE_TIME_MODIFIED ","
-                                           G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC,
-                                        G_FILE_QUERY_INFO_NONE, NULL, NULL);
-    gint64 m = 0;
-    if (info) {
-        guint64 sec = g_file_info_get_attribute_uint64(
-            info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
-        guint32 usec = g_file_info_get_attribute_uint32(
-            info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
-        m = (gint64)sec * G_USEC_PER_SEC + (gint64)usec;
-        g_object_unref(info);
-    }
-    g_object_unref(f);
-    return m;
+    return luntib_file_mtime(path);
 }
 
 gboolean feststyle_valid_color(const char *color) {

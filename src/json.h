@@ -30,7 +30,21 @@ typedef struct Json Json;
 /* 解析。成功返回根节点；失败返回 NULL 并把错误描述写入 err（可为 NULL）。 */
 Json *json_parse(const char *text, char *err, size_t errlen);
 
+/* 零拷贝解析：内部不复制 text，字符串切片直接引用 text。
+ * 调用方必须保证 text 在 Json 存活期间保持有效且不被修改。
+ * 配合 json_str_raw() 使用，可让大配置里的长字符串按需解码。 */
+Json *json_parse_ref(const char *text, char *err, size_t errlen);
+
 void json_free(Json *j);
+
+/* 取字符串节点在源文本里的原始片段（含转义、不含两侧引号）。
+ * 节点不是字符串时返回 0（假）。返回的指针生命周期同所属 Json
+ * （json_parse_ref 时即调用方传入的 text）。 */
+int json_str_raw(const Json *j, const char **raw, size_t *len);
+
+/* 把一段 JSON 字符串内容（不含引号，可含转义）反转义成普通 UTF-8 字符串。
+ * 返回 malloc 字符串，调用方 free；不会返回 NULL（失败时返回空串）。 */
+char *json_unescape(const char *raw, size_t len);
 
 JsonType json_type(const Json *j);
 
