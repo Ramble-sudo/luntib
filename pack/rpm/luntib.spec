@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.3.1
+Version:        1.4.0
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -60,6 +60,13 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sun Dec 20 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.4.0-1
+- 性能：配置按需加载与懒解析（JSON 切片、提示语/详述惰性解码、统一
+  g_stat 的 mtime 检测、刷新链路去重与样式缓存），读取显著加快。
+- 顶栏改版：「回到今天」改为最左侧日历图标按钮；移除正中莲花徽标，
+  年月标题居中，新增「上一日 / 下一日」按钮（◂ ▸）。
+- 月历双击日期打开周历，周历双击日期打开日历。
+
 * Sun Dec 20 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.3.1-1
 - 待办事项升级：三类任务（当日 / 长期 / 循环（公历·农历·藏历区间））、
   浮窗期限显示（倒计时或终止日期，精确到天或天+小时）、

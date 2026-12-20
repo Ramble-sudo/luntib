@@ -65,6 +65,16 @@ char *theme_make_css(const Theme *t) {
         "  font-size: 12px; font-family: sans-serif; padding: 0 7px;"
         "  min-height: 20px; min-width: 20px; margin: 0 2px; }\n"
         "button#navyear:hover { background: %s; border-color: %s; color: %s; }\n"
+        /* 日跳转按钮：裸箭头，比翻月的 ‹ › 小一号，构成 年«» / 月‹› / 日◂▸ 三级 */
+        "button#navday { background: transparent; border: none; box-shadow: none;"
+        "  color: %s; font-size: 15px; padding: 0 6px; min-height: 24px;"
+        "  min-width: 20px; font-family: sans-serif; }\n"
+        "button#navday:hover { color: %s; }\n"
+        /* 回到今天：最左的圆形图标按钮 */
+        "button#todaybtn { background: %s; border: 1px solid %s;"
+        "  border-radius: 50%%; box-shadow: none; color: %s;"
+        "  padding: 4px; min-height: 26px; min-width: 26px; }\n"
+        "button#todaybtn:hover { background: %s; border-color: %s; }\n"
         "button#pill { background: %s; border: 1px solid %s;"
         "  border-radius: 13px; box-shadow: none; color: %s;"
         "  padding: 4px 14px; font-size: 12px; min-height: 20px; }\n"
@@ -152,6 +162,13 @@ char *theme_make_css(const Theme *t) {
         t->card,               /* #navyear hover 底 */
         C_RED,                 /* #navyear hover 边框 */
         C_RED,                 /* #navyear hover 文字 */
+        t->ink3,               /* #navday 文字 */
+        C_RED,                 /* #navday hover 文字 */
+        t->card,               /* #todaybtn 底 */
+        t->line,               /* #todaybtn 边框 */
+        t->ink2,               /* #todaybtn 图标（图标自带色，此项兜底） */
+        t->card2,              /* #todaybtn hover 底 */
+        C_RED,                 /* #todaybtn hover 边框 */
         t->card,               /* #pill */
         t->line,
         t->ink2,

@@ -2,7 +2,7 @@
  *
  * 布局：
  *   ┌──────────────────────────────────────────────┐
- *   │  ‹  2026 年 12 月  ›      [今天]  [节日管理] │  顶栏
+ *   │ [日历]  « ‹ ◂ 2026年12月 ▸ › »      [☰]      │  顶栏
  *   ├───────────────────────────┬──────────────────┤
  *   │  日 一 二 三 四 五 六      │  2026年12月15日  │
  *   │  ┌──┬──┬──┬──┬──┬──┬──┐   │  周二 · 今天     │
@@ -18,7 +18,9 @@
  *
  * 交互：
  *   点击格子   切换选中日，只改样式类，不重建网格（重建会销毁信号源）
- *   ←/→        上/下月      T   回到今天
+ *   双击格子   月历→周历→日历逐级下钻
+ *   ‹/›        按视图单位翻（月/周/日）   ◂/▸  按天翻   «/»  翻年
+ *   ←/→        按当前视图单位翻动          T   回到今天
  *   关闭窗口   只隐藏，程序继续在托盘/挂件驻留
  */
 #include "mainwin.h"
@@ -427,6 +429,32 @@ static void on_day_clicked(GtkButton *btn, gpointer data) {
     sync_selected_cell(mw);
 }
 
+/* 双击日期：月视图 → 周视图 → 日视图（日视图下只刷新详情）。
+ * 单击仍由 on_day_clicked 负责选中；这里在第二次按下时先把选中日同步到
+ * 被双击的格子，再切模式，保证新视图以该日为中心。返回 TRUE 吃掉本次
+ * press，避免同一手势被重复处理。 */
+static gboolean on_day_double_press(GtkWidget *btn, GdkEventButton *ev, gpointer data) {
+    (void)data;
+    if (!ev || ev->type != GDK_2BUTTON_PRESS || ev->button != 1) return FALSE;
+    MainWin *mw = (MainWin *)g_object_get_data(G_OBJECT(btn), "mw");
+    const char *ymd = (const char *)g_object_get_data(G_OBJECT(btn), "ymd");
+    if (!mw || !ymd) return FALSE;
+
+    snprintf(mw->selected, sizeof(mw->selected), "%s", ymd);
+    int y = 0, m = 0;
+    sscanf(ymd, "%d-%d-", &y, &m);
+    mw->view_year = y;
+    mw->view_month = m;
+
+    if (mw->mode == MAINVIEW_MONTH)
+        mainwin_set_mode(mw, MAINVIEW_WEEK);
+    else if (mw->mode == MAINVIEW_WEEK)
+        mainwin_set_mode(mw, MAINVIEW_DAY);
+    else
+        render_detail(mw, mw->selected);
+    return TRUE;
+}
+
 /* 把某天填进一个格子里
  *
  * 行结构与旧 Web 版一致（这是本次补齐的重点）：
@@ -735,6 +763,8 @@ static void rebuild_grid(MainWin *mw) {
         gtk_widget_set_vexpand(btn, TRUE);
         fill_cell(mw, btn, day);
         g_signal_connect(btn, "clicked", G_CALLBACK(on_day_clicked), NULL);
+        g_signal_connect(btn, "button-press-event",
+                         G_CALLBACK(on_day_double_press), NULL);
         gtk_grid_attach(GTK_GRID(mw->grid), btn, cell % 7, cell / 7, 1, 1);
     }
 
@@ -786,6 +816,8 @@ static GtkWidget *build_week_card(MainWin *mw, const Json *day) {
     gtk_widget_set_vexpand(btn, TRUE);
     fill_cell(mw, btn, day);
     g_signal_connect(btn, "clicked", G_CALLBACK(on_day_clicked), NULL);
+    g_signal_connect(btn, "button-press-event",
+                     G_CALLBACK(on_day_double_press), NULL);
     return btn;
 }
 
@@ -1103,6 +1135,41 @@ static void on_prev_year(GtkButton *b, gpointer data) {
 static void on_next_year(GtkButton *b, gpointer data) {
     (void)b;
     navigate_year((MainWin *)data, 1);
+}
+
+/* 按「天」移动选中日：与 ‹ › 按当前视图单位翻动不同，◂ ▸ 始终移动一天。
+ * 月视图跨月时重新预热目标月；其余情况原地更新选中态、视图与详情。 */
+static void navigate_day(MainWin *mw, int delta) {
+    if (!mw) return;
+    char next[16];
+    ymd_shift(mw->selected, delta, next, sizeof(next));
+    int ny = 0, nm = 0;
+    sscanf(next, "%d-%d-", &ny, &nm);
+
+    snprintf(mw->selected, sizeof(mw->selected), "%s", next);
+    mw->view_year = ny;
+    mw->view_month = nm;
+
+    if (mw->mode == MAINVIEW_MONTH && mw->month_data &&
+        (json_get_int(mw->month_data, "year") != ny ||
+         json_get_int(mw->month_data, "month") != nm)) {
+        switch_month(mw, ny, nm);   /* 跨月：重渲染网格，内部会取数与渲染详情 */
+        return;
+    }
+    if (mw->mode == MAINVIEW_WEEK) rebuild_week(mw);
+    else if (mw->mode == MAINVIEW_DAY) rebuild_day(mw);
+    else sync_selected_cell(mw);    /* 月视图同月内：只挪动高亮格 */
+    render_detail(mw, mw->selected);
+}
+
+static void on_prev_day(GtkButton *b, gpointer data) {
+    (void)b;
+    navigate_day((MainWin *)data, -1);
+}
+
+static void on_next_day(GtkButton *b, gpointer data) {
+    (void)b;
+    navigate_day((MainWin *)data, 1);
 }
 
 static void go_today(MainWin *mw) {
@@ -1527,11 +1594,10 @@ MainWin *mainwin_create(Engine *engine) {
     gtk_widget_set_name(root, "mwroot");
     gtk_container_add(GTK_CONTAINER(win), root);
 
-    /* ---- 顶栏：« ‹ 年月 › » …… [今天] [☰]，正中间放金色莲花徽标 ----
-     * 功能项全部收进右上角 ☰，顶栏只留导航，避免拥挤。
-     * 外层用 GtkOverlay 才能让徽标严格居中：三栏盒子左右宽度不等，
-     * 单靠盒模型居中会偏。徽标是 GtkImage（无独立 GdkWindow），
-     * 离屏渲染时也能正常画出来。 */
+    /* ---- 顶栏：最左 [回到今天] 图标，正中 « ‹ ◂ 年月 ▸ › »，最右 [☰] ----
+     * 功能项收进右上角 ☰。导航组用 GtkOverlay 严格居中（盒模型两端控件
+     * 宽度不等，单靠弹簧会偏）；图标是 GtkImage，无独立 GdkWindow，
+     * 离屏渲染也能正常画出。 */
     GtkWidget *topov = gtk_overlay_new();
     gtk_widget_set_name(topov, "topbar");
     gtk_box_pack_start(GTK_BOX(root), topov, FALSE, FALSE, 0);
@@ -1540,41 +1606,78 @@ MainWin *mainwin_create(Engine *engine) {
     gtk_widget_set_name(top, "topbarrow");
     gtk_container_add(GTK_CONTAINER(topov), top);
 
+    /* 最左：回到今天，用日历图标代替原文字标签 */
+    mw->today_btn = gtk_button_new();
+    gtk_widget_set_name(mw->today_btn, "todaybtn");
+    gtk_widget_set_tooltip_text(mw->today_btn, "回到今天（T）");
+    {
+        GdkPixbuf *pb = NULL;
+        if (mw->asset_dir) {
+            char *tp = g_build_filename(mw->asset_dir, "today.png", NULL);
+            pb = gdk_pixbuf_new_from_file_at_size(tp, 18, 18, NULL);
+            g_free(tp);
+        }
+        if (pb) {
+            gtk_button_set_image(GTK_BUTTON(mw->today_btn),
+                                 gtk_image_new_from_pixbuf(pb));
+            g_object_unref(pb);
+        } else {
+            gtk_button_set_label(GTK_BUTTON(mw->today_btn), "今");
+        }
+    }
+    g_signal_connect(mw->today_btn, "clicked", G_CALLBACK(on_today), mw);
+    gtk_box_pack_start(GTK_BOX(top), mw->today_btn, FALSE, FALSE, 0);
+
+    /* 居中的导航组：年 «» / 月 ‹› / 日 ◂▸，标题夹在日的中间 */
+    GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_name(nav, "navgroup");
+    gtk_widget_set_halign(nav, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(nav, GTK_ALIGN_CENTER);
+
     /* 上一年：双角号 «，小一号、带淡边框，与翻月的 ‹ › 明显区分 */
     GtkWidget *yprev = gtk_button_new_with_label("«");
     gtk_widget_set_name(yprev, "navyear");
     gtk_widget_set_tooltip_text(yprev, "上一年");
     g_signal_connect(yprev, "clicked", G_CALLBACK(on_prev_year), mw);
-    gtk_box_pack_start(GTK_BOX(top), yprev, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(nav), yprev, FALSE, FALSE, 0);
 
     GtkWidget *prev = gtk_button_new_with_label("‹");
     gtk_widget_set_name(prev, "nav");
-    gtk_widget_set_tooltip_text(prev, "上一月 / 上一周 / 上一日（←）");
+    gtk_widget_set_tooltip_text(prev, "上一月 / 上一周（←）");
     g_signal_connect(prev, "clicked", G_CALLBACK(on_prev), mw);
-    gtk_box_pack_start(GTK_BOX(top), prev, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(nav), prev, FALSE, FALSE, 0);
+
+    /* 上一日：始终按天移动，与按视图单位翻动的 ‹ › 不同 */
+    GtkWidget *dprev = gtk_button_new_with_label("◂");
+    gtk_widget_set_name(dprev, "navday");
+    gtk_widget_set_tooltip_text(dprev, "上一日");
+    g_signal_connect(dprev, "clicked", G_CALLBACK(on_prev_day), mw);
+    gtk_box_pack_start(GTK_BOX(nav), dprev, FALSE, FALSE, 0);
 
     mw->ym_label = gtk_label_new("");
     gtk_widget_set_name(mw->ym_label, "ymlabel");
-    gtk_box_pack_start(GTK_BOX(top), mw->ym_label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(nav), mw->ym_label, FALSE, FALSE, 0);
+
+    GtkWidget *dnext = gtk_button_new_with_label("▸");
+    gtk_widget_set_name(dnext, "navday");
+    gtk_widget_set_tooltip_text(dnext, "下一日");
+    g_signal_connect(dnext, "clicked", G_CALLBACK(on_next_day), mw);
+    gtk_box_pack_start(GTK_BOX(nav), dnext, FALSE, FALSE, 0);
 
     GtkWidget *next = gtk_button_new_with_label("›");
     gtk_widget_set_name(next, "nav");
-    gtk_widget_set_tooltip_text(next, "下一月 / 下一周 / 下一日（→）");
+    gtk_widget_set_tooltip_text(next, "下一月 / 下一周（→）");
     g_signal_connect(next, "clicked", G_CALLBACK(on_next), mw);
-    gtk_box_pack_start(GTK_BOX(top), next, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(nav), next, FALSE, FALSE, 0);
 
     GtkWidget *ynext = gtk_button_new_with_label("»");
     gtk_widget_set_name(ynext, "navyear");
     gtk_widget_set_tooltip_text(ynext, "下一年");
     g_signal_connect(ynext, "clicked", G_CALLBACK(on_next_year), mw);
-    gtk_box_pack_start(GTK_BOX(top), ynext, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(nav), ynext, FALSE, FALSE, 0);
 
+    /* 主 child 中间留弹簧撑开两端，导航组由 overlay 覆盖居中 */
     gtk_box_pack_start(GTK_BOX(top), gtk_label_new(""), TRUE, TRUE, 0);
-
-    mw->today_btn = gtk_button_new_with_label("回到今天");
-    gtk_widget_set_name(mw->today_btn, "pill");
-    g_signal_connect(mw->today_btn, "clicked", G_CALLBACK(on_today), mw);
-    gtk_box_pack_start(GTK_BOX(top), mw->today_btn, FALSE, FALSE, 0);
 
     /* 右上角汉堡菜单：三条横线图标，所有功能收进这里。
      * 用「☰」字形而非 open-menu-symbolic —— 后者在部分图标主题里是竖三点，
@@ -1587,24 +1690,8 @@ MainWin *mainwin_create(Engine *engine) {
     gtk_box_pack_end(GTK_BOX(top), hb, FALSE, FALSE, 0);
     mw->hamburger = hb;
 
-    /* 顶栏正中的金色莲花徽标（SVG 经 gdk-pixbuf 读入，按比例缩到 28px 高） */
-    if (mw->asset_dir) {
-        char *lp = g_build_filename(mw->asset_dir, "logo.svg", NULL);
-        GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_size(lp, 28, 28, NULL);
-        g_free(lp);
-        if (pb) {
-            /* 徽标直接用 pixbuf 自带的 RGBA（金色 #ffee00 不透明，背景透明），
-             * 不随主题变；外面垫一层透明 GtkImage 由 overlay 居中。 */
-            GtkWidget *logo = gtk_image_new_from_pixbuf(pb);
-            g_object_unref(pb);
-            gtk_widget_set_name(logo, "toplogo");
-            gtk_widget_set_halign(logo, GTK_ALIGN_CENTER);
-            gtk_widget_set_valign(logo, GTK_ALIGN_CENTER);
-            gtk_widget_set_tooltip_text(logo, "luntib · 藏汉双历");
-            gtk_overlay_add_overlay(GTK_OVERLAY(topov), logo);
-            gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(topov), logo, TRUE);
-        }
-    }
+    /* 导航组作为 overlay 覆盖层：相对窗口严格居中，且保持可点击 */
+    gtk_overlay_add_overlay(GTK_OVERLAY(topov), nav);
 
     /* ---- 主体：视图区（月/周/日三选一）+ 右详情 ---- */
     GtkWidget *body = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -1847,7 +1934,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.3.1　·　MIT 许可");
+        "版本 1.4.0　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));
