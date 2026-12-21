@@ -530,11 +530,26 @@ gboolean todo_recurring_active(const TodoItem *it, const char *cal_json) {
     return cur >= from || cur <= to;
 }
 
+/* 把 "YYYY-M-D" 之类的日期归一成补零的 "YYYY-MM-DD"，再做字典序比较。
+ * 历史调用方（月历 key 等）可能传入未补零日期，按字符串比较时
+ * "2026-12-3" 会落在 "2026-12-21"～"2026-12-30" 之间，误命中长期任务。 */
+static void ymd_norm(const char *in, char *out, size_t n) {
+    int y = 0, m = 0, d = 0;
+    if (in && sscanf(in, "%d-%d-%d", &y, &m, &d) == 3 &&
+        y >= 1900 && y <= 2200 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        g_snprintf(out, n, "%04d-%02d-%02d", y, m, d);
+    } else {
+        g_snprintf(out, n, "%s", in ? in : "");
+    }
+}
+
 GPtrArray *todo_list_for_date_full(TodoStore *ts, const char *ymd,
                                    gboolean include_done, const char *cal_json) {
     GPtrArray *out = g_ptr_array_new();
     ensure_loaded(ts);
     if (!ts || !ymd) return out;
+    char key[16];
+    ymd_norm(ymd, key, sizeof(key));
     for (int pass = 0; pass < 2; pass++) {
         for (guint i = 0; i < ts->items->len; i++) {
             TodoItem *it = g_ptr_array_index(ts->items, i);
@@ -544,14 +559,14 @@ GPtrArray *todo_list_for_date_full(TodoStore *ts, const char *ymd,
             switch (it->type) {
             case TODO_LONGTERM: {
                 const char *end = it->due_date[0] ? it->due_date : it->date;
-                active = strcmp(it->date, ymd) <= 0 && strcmp(end, ymd) >= 0;
+                active = strcmp(it->date, key) <= 0 && strcmp(end, key) >= 0;
                 break;
             }
             case TODO_RECURRING:
                 active = todo_recurring_active(it, cal_json);
                 break;
             default:
-                active = strcmp(it->date, ymd) == 0;
+                active = strcmp(it->date, key) == 0;
                 break;
             }
             if (active) g_ptr_array_add(out, it);

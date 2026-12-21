@@ -1,3 +1,12 @@
+luntib (1.5.1-1) unstable; urgency=medium
+
+  * 修复长期待办误显示：月历/周历日期 key 未补零（2026-12-3）导致按字符串
+    比较时落在 2026-12-21～2026-12-30 区间内，提前（如 12 月 3 日）出现待办。
+  * 待办按日期查询入口统一归一化日期为 YYYY-MM-DD 再比较。
+  * 待办增删改后同时刷新主窗口月历 / 周历 / 日视图与右侧详情栏。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Mon, 21 Dec 2026 15:45:00 +0800
+
 luntib (1.5.0-1) unstable; urgency=medium
 
   * 修复浮窗右键「关闭（退出程序）」在 GtkApplication hold 下无法退出的问题。

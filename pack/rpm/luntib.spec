@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.5.0
+Version:        1.5.1
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -60,6 +60,12 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Mon Dec 21 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.5.1-1
+- 修复长期待办误显示：月历/周历日期 key 未补零导致按字符串比较时落在
+  2026-12-21～2026-12-30 区间内，提前（如 12 月 3 日）出现待办。
+- 待办按日期查询入口统一归一化日期为 YYYY-MM-DD 再比较。
+- 待办增删改后同时刷新主窗口月历 / 周历 / 日视图与右侧详情栏。
+
 * Sun Dec 20 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.5.0-1
 - 修复浮窗右键「关闭（退出程序）」在 GtkApplication hold 下无法退出的问题。
 - 顶栏图标按钮统一为圆角方形，新增月历 / 日历视图切换、跳转日期、显示项显隐图标。

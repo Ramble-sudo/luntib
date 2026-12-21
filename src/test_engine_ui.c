@@ -62,6 +62,43 @@ static void t_month(Engine *e) {
     free(js);
 }
 
+/* 月历/周历的日期 key 必须是补零的 YYYY-MM-DD：
+ * 未补零时 3 日会生成 "2026-12-3"，长期任务区间比较时
+ * 会落在 "2026-12-21"～"2026-12-30" 之间而误命中（12月3日显示待办）。 */
+static void t_keys(Engine *e) {
+    printf("\n[1b] 月份/区间日期 key 补零\n");
+    char *js = engine_month_json(e, 2026, 12);
+    Json *j = json_parse(js, NULL, 0);
+    CHECK(j != NULL, "整月 JSON 解析成功");
+    if (j) {
+        const char *k3 = json_get_str(j, "days.2.key");
+        const char *k1 = json_get_str(j, "days.0.key");
+        const char *k21 = json_get_str(j, "days.20.key");
+        printf("     1日=%s 3日=%s 21日=%s\n", k1, k3, k21);
+        CHECK(strcmp(k3, "2026-12-03") == 0, "月历 3 日 key 补零为 2026-12-03");
+        CHECK(strcmp(k1, "2026-12-01") == 0, "月历 1 日 key 补零为 2026-12-01");
+        CHECK(strcmp(k21, "2026-12-21") == 0, "月历 21 日 key 为 2026-12-21");
+        json_free(j);
+    }
+    free(js);
+
+    /* 跨月区间（12-29 起 7 天）同样补零 */
+    js = engine_range_json(e, 2026, 12, 29, 7);
+    j = json_parse(js, NULL, 0);
+    CHECK(j != NULL, "区间 JSON 解析成功");
+    if (j) {
+        const char *k1 = json_get_str(j, "days.0.key");
+        const char *k7 = json_get_str(j, "days.6.key");
+        const char *k10 = json_get_str(j, "days.2.key");
+        printf("     区间首日=%s 第3日=%s 末日=%s\n", k1, k10, k7);
+        CHECK(strcmp(k1, "2026-12-29") == 0, "区间首日 key 为 2026-12-29");
+        CHECK(strcmp(k10, "2026-12-31") == 0, "区间跨月 31 日 key 补零");
+        CHECK(strcmp(k7, "2027-01-04") == 0, "区间跨年 1 月 4 日 key 补零");
+        json_free(j);
+    }
+    free(js);
+}
+
 static void t_day(Engine *e) {
     /* isToday 断言必须用真实的"今天"。早期这里硬编码 2026-12-15，
      * 写测试那天恰好是 15 号才通过，隔天就失败。改成动态取当天。 */
@@ -568,6 +605,7 @@ int main(void) {
     if (!e) { fprintf(stderr, "引擎初始化失败\n"); return 1; }
 
     t_month(e);
+    t_keys(e);
     t_day(e);
     t_upcoming(e);
     t_builtin(e);

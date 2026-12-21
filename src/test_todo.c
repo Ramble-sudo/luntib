@@ -203,6 +203,37 @@ int main(void) {
         CHECK(!arr_has(l01, il), "长期任务在区间外不出现");
         g_ptr_array_free(l01, TRUE);
 
+        /* 未补零日期先归一成 2026-12-03 再比较：应命中 12-01~12-31 的长期任务，
+         * 而不是因为字符串比较落到 12-21~12-30 的区间里误命中。 */
+        GPtrArray *l3 = todo_list_for_date_full(ts, "2026-12-3", TRUE, cal);
+        CHECK(arr_has(l3, il), "未补零的 2026-12-3 归一为 12-03，命中 12-01~12-31 的长期任务");
+        g_ptr_array_free(l3, TRUE);
+
+        /* 精确复现用户场景：长期 12-21 ～ 12-30，月初/月末边界不误命中 */
+        {
+            TodoExtra rx2; todo_extra_default(&rx2);
+            rx2.type = TODO_LONGTERM;
+            g_snprintf(rx2.date, sizeof(rx2.date), "2026-12-21");
+            g_snprintf(rx2.due_date, sizeof(rx2.due_date), "2026-12-30");
+            char *lgr = todo_add_full(ts, "技术考试", "2026年绩效考核", "", &rx2);
+            const TodoItem *ilr = todo_find_ptr(ts, lgr);
+            struct { const char *d; int hit; } cases[] = {
+                {"2026-12-01", 0}, {"2026-12-03", 0}, {"2026-12-04", 0},
+                {"2026-12-20", 0}, {"2026-12-21", 1}, {"2026-12-30", 1},
+                {"2026-12-31", 0}, {"2026-1-3", 0}, {"2026-12-3", 0},
+            };
+            for (size_t ci = 0; ci < sizeof(cases)/sizeof(cases[0]); ci++) {
+                GPtrArray *la = todo_list_for_date_full(ts, cases[ci].d, TRUE, cal);
+                char msg[128];
+                snprintf(msg, sizeof(msg), "长期 12-21~12-30 在 %s %s", cases[ci].d,
+                         cases[ci].hit ? "应命中" : "不应命中");
+                CHECK(arr_has(la, ilr) == (cases[ci].hit != 0), msg);
+                g_ptr_array_free(la, TRUE);
+            }
+            todo_remove(ts, lgr);
+            g_free(lgr);
+        }
+
         int m = 0, d = 0;
         CHECK(todo_cal_md(cal, TODO_CAL_LUNAR, &m, &d) && m == 11 && d == 1,
               "历法月日解析正确");

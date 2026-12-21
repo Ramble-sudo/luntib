@@ -1664,7 +1664,15 @@ static void on_menu_quotes(GtkMenuItem *it, gpointer data) {
 }
 
 static void on_todo_dlg_changed(void *data) {
-    (void)data;
+    MainWin *mw = (MainWin *)data;
+    /* 待办增删改后主界面的月历图标/周历卡片/详情栏都要跟着刷新，
+     * 不能只刷浮窗，否则主窗仍显示旧待办（或已删除的待办）。 */
+    if (mw) {
+        if (mw->mode == MAINVIEW_MONTH) rebuild_grid(mw);
+        else if (mw->mode == MAINVIEW_WEEK) rebuild_week(mw);
+        else rebuild_day(mw);
+        render_detail(mw, mw->selected);
+    }
     widget_refresh_last();
 }
 
@@ -2279,7 +2287,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.5.0　·　MIT 许可");
+        "版本 1.5.1　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));
