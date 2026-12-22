@@ -23,6 +23,14 @@ static void test_preview_cb(const char *text, const QuotesStyle *style, void *da
     g_preview_captured = g_strdup(text ? text : "");
 }
 
+static int g_vis_calls = 0;
+static gboolean g_last_visible = TRUE;
+static void test_visibility_cb(gboolean visible, gpointer data) {
+    (void)data;
+    g_vis_calls++;
+    g_last_visible = visible;
+}
+
 static int g_fail = 0;
 #define CHECK(cond, msg) do { \
     if (cond) printf("  ✓ %s\n", msg); \
@@ -784,6 +792,74 @@ int main(int argc, char **argv) {
         feststyle_free(fs);
         g_unlink(fp);
         g_free(fp);
+    }
+
+    printf("\n[N] 浮窗高度：手动尺寸保留 / 自动贴合收缩 / 刷新稳定\n");
+    {
+        gchar *p = pos_file();
+        g_file_set_contents(p, "300,200,208,372\n", -1, NULL);
+        g_free(p);
+        GtkWidget *wm = widget_create(e, NULL, NULL);
+        widget_show(wm);
+        pump();
+        gint ww = 0, hh = 0;
+        gtk_window_get_size(GTK_WINDOW(wm), &ww, &hh);
+        printf("     手动高度: %dx%d\n", ww, hh);
+        CHECK(hh >= 360, "4 字段手动高度 372 被保留");
+        gtk_widget_destroy(wm);
+    }
+    {
+        gchar *p = pos_file();
+        g_file_set_contents(p, "300,200,208,372,1\n", -1, NULL);
+        g_free(p);
+        GtkWidget *wa = widget_create(e, NULL, NULL);
+        widget_show(wa);
+        pump();
+        gint ww = 0, hh = 0;
+        gtk_window_get_size(GTK_WINDOW(wa), &ww, &hh);
+        printf("     自动贴合高度: %dx%d\n", ww, hh);
+        CHECK(hh < 340 && hh >= 60, "5 字段自动贴合收掉提示语下方的多余空白");
+        gint hh0 = hh;
+        widget_refresh(wa);
+        pump();
+        gtk_window_get_size(GTK_WINDOW(wa), &ww, &hh);
+        CHECK(ABS(hh - hh0) <= 2, "自动贴合下连续刷新高度稳定");
+        gtk_widget_destroy(wa);
+    }
+
+    printf("\n[O] 节气专属行与显隐回调同步\n");
+    {
+        GtkWidget *jl = find_by_name(w, "wjieqi");
+        CHECK(jl != NULL, "浮窗含二十四节气专属行(#wjieqi)");
+        widget_set_visibility_cb(test_visibility_cb, NULL);
+        g_vis_calls = 0;
+        widget_hide(w);
+        CHECK(!gtk_widget_get_visible(w) && g_vis_calls == 1 && !g_last_visible,
+              "右键隐藏挂件后通知托盘同步（可见性回调 FALSE）");
+        widget_show(w);
+        pump();
+        CHECK(gtk_widget_get_visible(w) && g_last_visible,
+              "托盘恢复挂件后通知同步（可见性回调 TRUE）");
+        widget_set_visibility_cb(NULL, NULL);
+    }
+
+    printf("\n[P] 所有工作区标志持久化（widget.pos 第 6 字段）\n");
+    {
+        gchar *p = pos_file();
+        g_file_set_contents(p, "300,200,208,280,0,1\n", -1, NULL);
+        g_free(p);
+        GtkWidget *ws = widget_create(e, NULL, NULL);
+        widget_show(ws);
+        pump();
+        CHECK(gtk_widget_get_visible(ws), "带 sticky 标志的配置正常启动");
+        /* 用户隐藏后 widget.pos 仍保留 sticky 标志 */
+        widget_hide(ws);
+        gchar *txt = NULL;
+        if (g_file_get_contents(pos_file(), &txt, NULL, NULL)) {
+            CHECK(strstr(txt, ",0,1") != NULL, "sticky 标志与高度标志可持久化");
+            g_free(txt);
+        }
+        gtk_widget_destroy(ws);
     }
 
     g_unlink(pos_file());

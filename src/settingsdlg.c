@@ -8,6 +8,7 @@
 #include "theme.h"
 #include "bg.h"
 #include "todoview.h"
+#include "jieqi.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,12 @@ struct SettingsDlg {
     GtkWidget *ck_lunar, *ck_tibetan, *ck_fest;
     GtkWidget *rb_mode[3];
     GtkWidget *ck_detail;
+    /* 页1：24 节气独立配置 */
+    JieqiModel *jieqi;
+    GtkWidget *ck_jieqi_show, *ck_jieqi_remind;
+    GtkWidget *jieqi_time;
+    GtkWidget *ck_jieqi_color;
+    GtkWidget *jieqi_color;
 
     /* 页2：主题与背景 */
     GtkWidget *rb_theme[8];
@@ -226,6 +233,44 @@ static void on_view_toggle(GtkWidget *w, gpointer data) {
     view_changed((SettingsDlg *)data);
 }
 
+/* ---------- 24 节气（显示 / 提醒 / 颜色，见 jieqi.json） ---------- */
+
+static void on_jieqi_changed(GtkWidget *w, gpointer data) {
+    (void)w;
+    SettingsDlg *d = (SettingsDlg *)data;
+    if (!d || d->loading || !d->jieqi) return;
+
+    JieqiCfg cfg = *jieqi_get(d->jieqi);
+    cfg.show = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->ck_jieqi_show));
+    cfg.remind = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->ck_jieqi_remind));
+    const char *tm = gtk_entry_get_text(GTK_ENTRY(d->jieqi_time));
+    if (jieqi_valid_time(tm))
+        snprintf(cfg.remind_time, sizeof(cfg.remind_time), "%s", tm);
+    gboolean custom = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->ck_jieqi_color));
+    if (custom) {
+        GdkRGBA rgba;
+        gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(d->jieqi_color), &rgba);
+        char hex[16];
+        rgba_hex(&rgba, hex, sizeof(hex));
+        snprintf(cfg.color, sizeof(cfg.color), "%s", hex);
+    } else {
+        cfg.color[0] = 0;
+    }
+    jieqi_set(d->jieqi, &cfg);
+    gtk_widget_set_sensitive(d->jieqi_color, custom);
+    gtk_widget_set_sensitive(d->jieqi_time, cfg.remind);
+    if (d->changed_cb) d->changed_cb(d->cb_data);
+}
+
+static void on_jieqi_reset(GtkButton *b, gpointer data) {
+    (void)b;
+    SettingsDlg *d = (SettingsDlg *)data;
+    if (!d || !d->jieqi) return;
+    jieqi_reset(d->jieqi);
+    sync_controls(d);
+    if (d->changed_cb) d->changed_cb(d->cb_data);
+}
+
 /* ---------- 主题与背景（页2） ---------- */
 
 static void on_theme_toggled(GtkToggleButton *b, gpointer data) {
@@ -330,6 +375,20 @@ static void sync_controls(SettingsDlg *d) {
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_detail),
         mainwin_get_detail_visible(d->mw));
 
+    const JieqiCfg *jc = d->jieqi ? jieqi_get(d->jieqi) : NULL;
+    if (jc) {
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_jieqi_show), jc->show);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_jieqi_remind), jc->remind);
+        gtk_entry_set_text(GTK_ENTRY(d->jieqi_time), jc->remind_time);
+        gtk_widget_set_sensitive(d->jieqi_time, jc->remind);
+        gboolean custom = jc->color[0] ? TRUE : FALSE;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_jieqi_color), custom);
+        GdkRGBA jrgba;
+        gdk_rgba_parse(&jrgba, custom ? jc->color : JIEQI_DEFAULT_COLOR);
+        gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(d->jieqi_color), &jrgba);
+        gtk_widget_set_sensitive(d->jieqi_color, custom);
+    }
+
     for (int i = 0; i < 8 && d->rb_theme[i]; i++) {
         const char *id = (const char *)g_object_get_data(G_OBJECT(d->rb_theme[i]), "tid");
         if (id && strcmp(id, v.theme) == 0)
@@ -411,6 +470,7 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     SettingsDlg *d = g_new0(SettingsDlg, 1);
     d->mw = mw;
     d->fest = fest;
+    d->jieqi = jieqi_new(NULL);
     d->tv = todoview_new(NULL);
     d->changed_cb = changed_cb;
     d->cb_data = cb_data;
@@ -468,6 +528,53 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     d->ck_detail = gtk_check_button_new_with_label("显示右侧详情栏");
     g_signal_connect(d->ck_detail, "toggled", G_CALLBACK(on_view_toggle), d);
     gtk_box_pack_start(GTK_BOX(b1), d->ck_detail, FALSE, FALSE, 0);
+
+    section(b1, "24 节气（已并入节日管理）");
+    GtkWidget *jtip = gtk_label_new(
+        "节气与农历节日、藏历节日并列，可在「节日管理 → 内置节日 → 二十四节气」"
+        "里逐项停用或单独配置提醒（提前天数 / 时刻 / 语句 / 重复）。"
+        "这里的总开关与旧版兼容。");
+    gtk_label_set_xalign(GTK_LABEL(jtip), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(jtip), TRUE);
+    gtk_widget_set_name(jtip, "qlabel");
+    gtk_box_pack_start(GTK_BOX(b1), jtip, FALSE, FALSE, 0);
+    GtkWidget *jrow1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
+    d->ck_jieqi_show = gtk_check_button_new_with_label("显示节气（专属小图标）");
+    gtk_widget_set_name(d->ck_jieqi_show, "jieqishow");
+    d->ck_jieqi_remind = gtk_check_button_new_with_label("旧版节气总提醒（兼容）");
+    gtk_widget_set_tooltip_text(d->ck_jieqi_remind,
+        "旧版统一开关：开启后当天节气仍会按下方时刻提醒一次；"
+        "新配置建议到「节日管理 → 内置节日」逐项设置");
+    g_signal_connect(d->ck_jieqi_show, "toggled", G_CALLBACK(on_jieqi_changed), d);
+    g_signal_connect(d->ck_jieqi_remind, "toggled", G_CALLBACK(on_jieqi_changed), d);
+    gtk_box_pack_start(GTK_BOX(jrow1), d->ck_jieqi_show, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(jrow1), d->ck_jieqi_remind, FALSE, FALSE, 0);
+
+    GtkWidget *tlabel = gtk_label_new("提醒时刻");
+    gtk_widget_set_name(tlabel, "qlabel");
+    gtk_box_pack_start(GTK_BOX(jrow1), tlabel, FALSE, FALSE, 0);
+    d->jieqi_time = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(d->jieqi_time), 5);
+    gtk_widget_set_tooltip_text(d->jieqi_time, "格式 HH:MM，默认 08:00");
+    g_signal_connect(d->jieqi_time, "changed", G_CALLBACK(on_jieqi_changed), d);
+    gtk_box_pack_start(GTK_BOX(jrow1), d->jieqi_time, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b1), jrow1, FALSE, FALSE, 0);
+
+    GtkWidget *jrow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    d->ck_jieqi_color = gtk_check_button_new_with_label("自定义节气字体颜色");
+    g_signal_connect(d->ck_jieqi_color, "toggled", G_CALLBACK(on_jieqi_changed), d);
+    gtk_box_pack_start(GTK_BOX(jrow2), d->ck_jieqi_color, FALSE, FALSE, 0);
+    d->jieqi_color = gtk_color_button_new();
+    gtk_color_button_set_title(GTK_COLOR_BUTTON(d->jieqi_color), "选择节气文字颜色");
+    g_signal_connect(d->jieqi_color, "color-set", G_CALLBACK(on_jieqi_changed), d);
+    gtk_box_pack_start(GTK_BOX(jrow2), d->jieqi_color, FALSE, FALSE, 0);
+
+    GtkWidget *jrst = gtk_button_new_with_label("恢复节气默认");
+    gtk_widget_set_name(jrst, "mini");
+    g_signal_connect(jrst, "clicked", G_CALLBACK(on_jieqi_reset), d);
+    gtk_box_pack_start(GTK_BOX(jrow2), jrst, FALSE, FALSE, 6);
+    gtk_box_pack_start(GTK_BOX(b1), jrow2, FALSE, FALSE, 0);
+
     gtk_notebook_append_page(GTK_NOTEBOOK(nb), p1, gtk_label_new("显示与历法"));
 
     /* ===== 页2：主题与背景 ===== */
@@ -557,6 +664,7 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     gtk_widget_set_name(fl, "qlabel");
     gtk_box_pack_start(GTK_BOX(frow), fl, FALSE, FALSE, 0);
     d->fest_font = gtk_entry_new();
+    gtk_widget_set_name(d->fest_font, "festfont");
     gtk_entry_set_placeholder_text(GTK_ENTRY(d->fest_font), "留空 = 默认字体");
     gtk_entry_set_width_chars(GTK_ENTRY(d->fest_font), 22);
     gtk_widget_set_tooltip_text(d->fest_font,
@@ -709,6 +817,7 @@ void settingsdlg_destroy(SettingsDlg *d) {
         g_object_unref(d->css);
     }
     if (d->win) gtk_widget_destroy(d->win);
+    if (d->jieqi) { jieqi_free(d->jieqi); d->jieqi = NULL; }
     todoview_free(d->tv);
     g_free(d);
 }

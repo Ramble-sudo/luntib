@@ -11,6 +11,7 @@
 #include "quotes.h"
 #include "quotedlg.h"
 #include "feststyle.h"
+#include "jieqi.h"
 #include "todoview.h"
 #include "tododlg.h"
 #include <gtk/gtk.h>
@@ -31,6 +32,8 @@ struct WidgetCtx {
     GtkWidget *sep;
     GtkWidget *lab_quote;     /* 每日/每小时随机提示语 */
     GtkWidget *quote_sep;
+    GtkWidget *inner_box;     /* 内容容器，用于计算贴合内容的自然高度 */
+    gboolean auto_height;     /* 内容变化时自动贴合高度，避免下方空白累积 */
     Quotes *quotes;           /* 提示语系统 */
     void *quote_dlg;          /* 提示语管理对话框 QuoteDlg*（懒创建） */
     GtkCssProvider *quote_css;/* 动态提示语样式（字体/字号/斜体） */
@@ -38,6 +41,10 @@ struct WidgetCtx {
     QuotesStyle quote_style;  /* 上次应用过的提示语样式，未变则跳过重建 */
     gboolean quote_style_set;
     FestStyleModel *fest;     /* 节日字体/颜色配置（与设置对话框共享文件） */
+    JieqiModel *jieqi;        /* 二十四节气显示/提醒/颜色配置 */
+    GdkPixbuf *jieqi_icon;    /* 节气专属小图标（11x11） */
+    GtkWidget *jieqi_row;     /* 节气行（图标 + 名称） */
+    GtkWidget *lab_jieqi;     /* 节气名称标签 */
     GtkCssProvider *fest_css; /* 动态节日样式（字体/字号/颜色） */
     char *fest_css_text;      /* 上次生成的节日 CSS，变化时才换 provider */
     FestStyle fest_style;     /* 上次应用过的节日样式，未变则跳过重建 */
@@ -60,6 +67,9 @@ struct WidgetCtx {
     gint resize_root_x, resize_root_y;
     gboolean keep_above;      /* 始终置顶状态（GTK3 无 getter，自己记） */
     gboolean sticky;          /* 所有工作区显示状态 */
+    gint home_desktop;        /* 启动时所在桌面；-1 = 不支持多桌面 */
+    gboolean user_hidden;     /* 用户主动隐藏（右键菜单 / 托盘取消勾选） */
+    gboolean desktop_hidden;  /* 因切离 home_desktop 而自动隐藏 */
     guint above_timer;        /* 置顶守护定时器（见 above_guard_tick） */
     gint64 above_raise_us;    /* 上一次守护 raise 的单调时间，防抖用 */
     char *preview_text;       /* 非 NULL 时用它在浮窗临时预览提示语 */
@@ -144,18 +154,41 @@ static gboolean load_position(gint *x, gint *y, gint *w, gint *h) {
     return ok;
 }
 
-static void save_state(gint x, gint y, gint w, gint h) {
+/* 第 5 字段为可选「自动贴合高度」，第 6 字段为可选「所有工作区显示」；
+ * 两个标志都关时仍写旧版 4 字段，老配置文件与位置/尺寸解析完全兼容。 */
+static void save_state(gint x, gint y, gint w, gint h,
+                       gboolean auto_height, gboolean sticky) {
     gchar *path = state_path();
     gchar *dir = g_path_get_dirname(path);
     g_mkdir_with_parents(dir, 0700);
     gchar *data;
-    if (w > 0 && h > 0)
-        data = g_strdup_printf("%d,%d,%d,%d\n", x, y, w, h);
-    else
+    if (w > 0 && h > 0) {
+        if (auto_height || sticky)
+            data = g_strdup_printf("%d,%d,%d,%d,%d,%d\n",
+                                   x, y, w, h, auto_height ? 1 : 0, sticky ? 1 : 0);
+        else
+            data = g_strdup_printf("%d,%d,%d,%d\n", x, y, w, h);
+    } else {
         data = g_strdup_printf("%d,%d\n", x, y);
+    }
     g_file_set_contents(path, data, -1, NULL);
     g_free(data);
     g_free(dir);
+    g_free(path);
+}
+
+static void load_flags(gboolean *auto_height, gboolean *sticky) {
+    if (auto_height) *auto_height = FALSE;
+    if (sticky) *sticky = FALSE;
+    gchar *path = state_path();
+    gchar *data = NULL;
+    if (g_file_get_contents(path, &data, NULL, NULL)) {
+        gint x = 0, y = 0, w = 0, h = 0, a = 0, s = 0;
+        int n = sscanf(data, "%d,%d,%d,%d,%d,%d", &x, &y, &w, &h, &a, &s);
+        if (n >= 5 && auto_height) *auto_height = (a == 1);
+        if (n >= 6 && sticky) *sticky = (s == 1);
+        g_free(data);
+    }
     g_free(path);
 }
 
@@ -235,6 +268,36 @@ static void apply_saved_size(GtkWidget *win) {
     gtk_window_resize(GTK_WINDOW(win), w, h);
 }
 
+/* 按当前内容求浮窗自然高度：宽度沿用当前窗口宽度，外加边框与阴影余量。
+ * 内容（提示语行数、待办条数、节日提醒）变少时用它收缩窗口，避免下方空白累积。 */
+static gint natural_height(GtkWidget *win) {
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    gint w = 0, h = 0;
+    gtk_window_get_size(GTK_WINDOW(win), &w, &h);
+    if (w <= 1) w = 208;
+    gint content_w = w - 6;   /* 左右边框 2px + 左侧藏红条 3px + 1px 余量 */
+    if (content_w < 100) content_w = 100;
+    gint min_h = 0, nat_h = 0;
+    if (ctx && ctx->inner_box)
+        gtk_widget_get_preferred_height_for_width(ctx->inner_box, content_w,
+                                                  &min_h, &nat_h);
+    gint target = MAX(min_h, nat_h) + 6;
+    if (target < WIDGET_MIN_H) target = WIDGET_MIN_H;
+    if (target > WIDGET_MAX_H) target = WIDGET_MAX_H;
+    return target;
+}
+
+static void fit_window_height(GtkWidget *win, gboolean save) {
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    if (!ctx) return;
+    gint w = 0, h = 0, x = 0, y = 0;
+    gtk_window_get_size(GTK_WINDOW(win), &w, &h);
+    gtk_window_get_position(GTK_WINDOW(win), &x, &y);
+    gint target = natural_height(win);
+    if (target != h) gtk_window_resize(GTK_WINDOW(win), w, target);
+    if (save) save_state(x, y, w, target, ctx->auto_height, ctx->sticky);
+}
+
 void widget_place(GtkWidget *win) {
     gint x = 0, y = 0;
     if (load_position(&x, &y, NULL, NULL)) {
@@ -258,6 +321,50 @@ void widget_place(GtkWidget *win) {
     if (ww <= 1 || wh <= 1) { ww = 210; wh = 100; }
     if (ww > geo.width - 40) ww = geo.width - 40;
     gtk_window_move(GTK_WINDOW(win), geo.x + geo.width - ww - 28, geo.y + 52);
+}
+
+/* ---------- 多工作区（sticky）实际生效控制 ----------
+ * 浮窗用 override-redirect 防止被其他窗口盖住闪烁，但 override-redirect
+ * 窗口游离于 WM 管理之外，天然出现在所有工作区，gtk_window_stick/unstick
+ * 对它不起实际作用。这里按 EWMH 的 _NET_CURRENT_DESKTOP 跟踪当前桌面：
+ * 未勾选「所有工作区显示」时，切离 home_desktop 就自动隐藏，切回来再恢复；
+ * 勾选后则始终显示。 */
+/* 用 GDK 读 root 窗口上的 EWMH CARDINAL 属性；无 WM / Wayland 下返回 -1 */
+static gint x11_root_cardinal(const char *name) {
+    GdkDisplay *disp = gdk_display_get_default();
+    if (!disp) return -1;
+    GdkScreen *scr = gdk_display_get_default_screen(disp);
+    if (!scr) return -1;
+    GdkWindow *root = gdk_screen_get_root_window(scr);
+    GdkAtom atom = gdk_atom_intern(name, FALSE);
+    GdkAtom type = GDK_NONE;
+    gint fmt = 0;
+    gint n = 0;
+    guchar *data = NULL;
+    if (!gdk_property_get(root, atom, gdk_atom_intern("CARDINAL", FALSE),
+                          0, 1, FALSE, &type, &fmt, &n, &data) || !data)
+        return -1;
+    gint val = (fmt == 32 && n >= 1) ? (gint)((guint32 *)data)[0] : -1;
+    g_free(data);
+    return val;
+}
+
+static void apply_desktop_visibility(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->window || ctx->user_hidden) return;
+    gint cur = x11_root_cardinal("_NET_CURRENT_DESKTOP");
+    gint ndesk = x11_root_cardinal("_NET_NUMBER_OF_DESKTOPS");
+    gboolean should_show = TRUE;
+    if (!ctx->sticky && cur >= 0 && ctx->home_desktop >= 0 &&
+        ndesk > 1 && cur != ctx->home_desktop)
+        should_show = FALSE;
+    if (should_show && ctx->desktop_hidden) {
+        ctx->desktop_hidden = FALSE;
+        gtk_widget_show(ctx->window);
+        gtk_window_set_keep_above(GTK_WINDOW(ctx->window), ctx->keep_above);
+    } else if (!should_show && !ctx->desktop_hidden) {
+        ctx->desktop_hidden = TRUE;
+        gtk_widget_hide(ctx->window);
+    }
 }
 
 /* ---------- 置顶守护 ----------
@@ -332,6 +439,7 @@ static gint count_windows_above(GdkWindow *top, GdkWindow *self_gw) {
 static gboolean above_guard_tick(gpointer data) {
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     if (!ctx || !ctx->window) return G_SOURCE_REMOVE;
+    apply_desktop_visibility(ctx);
     if (!ctx->keep_above || !gtk_widget_get_visible(ctx->window)) return G_SOURCE_CONTINUE;
     GdkWindow *gw = gtk_widget_get_window(ctx->window);
     if (!gw) return G_SOURCE_CONTINUE;
@@ -396,18 +504,44 @@ static gboolean on_configure(GtkWidget *w, GdkEventConfigure *e, gpointer data) 
     return FALSE;
 }
 
+/* 显隐变化回调（tray.c 用它同步「显示桌面挂件」勾选状态） */
+static WidgetVisibilityFn g_vis_cb = NULL;
+static gpointer g_vis_data = NULL;
+
+void widget_set_visibility_cb(WidgetVisibilityFn fn, gpointer data) {
+    g_vis_cb = fn;
+    g_vis_data = data;
+}
+
+void widget_hide(GtkWidget *win) {
+    struct WidgetCtx *ctx = win ? g_object_get_data(G_OBJECT(win), "ctx") : NULL;
+    if (!ctx) return;
+    ctx->user_hidden = TRUE;
+    ctx->desktop_hidden = FALSE;
+    gtk_widget_hide(ctx->window);
+    if (g_vis_cb) g_vis_cb(FALSE, g_vis_data);
+}
+
 void widget_show(GtkWidget *win) {
     if (!win) return;
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    if (ctx) {
+        ctx->user_hidden = FALSE;
+        ctx->desktop_hidden = FALSE;
+    }
     gtk_widget_show_all(win);
     apply_saved_size(win);
+    if (ctx && ctx->auto_height) fit_window_height(win, FALSE);
     widget_place(win);
     if (ctx) {
         gtk_window_set_keep_above(GTK_WINDOW(win), ctx->keep_above);
         if (ctx->sticky) gtk_window_stick(GTK_WINDOW(win));
+        else gtk_window_unstick(GTK_WINDOW(win));
+        apply_desktop_visibility(ctx);
     }
     /* show_all 会把 refresh 隐藏掉的分隔线/提示语重新显示出来，刷一次纠正 */
     widget_refresh(win);
+    if (g_vis_cb) g_vis_cb(TRUE, g_vis_data);
 }
 
 /* 记录所有存活浮窗（通常只有一个，测试/多实例场景可能多个），
@@ -791,9 +925,24 @@ void widget_refresh(GtkWidget *win) {
             has_fest = TRUE;
         }
     }
-    /* 节日块：既要配置里开启，也要当天有内容 */
-    if (has_fest && SHOW(TODOVIEW_SHOW_FEST)) {
-        gtk_widget_show(ctx->lab_fest);
+    /* 二十四节气：独立一类，带专属小图标，受 jieqi.json 的 show / color 控制 */
+    const JieqiCfg *jcfg = jieqi_get(ctx->jieqi);
+    const char *jq = json_get_str(json, "jieQi");
+    gboolean has_jieqi = FALSE;
+    if (ctx->jieqi_row && jq[0] && (!jcfg || jcfg->show)) {
+        const char *jcol = (jcfg && jcfg->color[0]) ? jcfg->color : JIEQI_DEFAULT_COLOR;
+        gchar *jm = g_markup_printf_escaped("<span foreground='%s'>%s</span>", jcol, jq);
+        gtk_label_set_markup(GTK_LABEL(ctx->lab_jieqi), jm);
+        g_free(jm);
+        gtk_widget_show(ctx->jieqi_row);
+        has_jieqi = TRUE;
+    } else if (ctx->jieqi_row) {
+        gtk_widget_hide(ctx->jieqi_row);
+    }
+    /* 节日块：既要配置里开启，也要当天有内容（有节气时也显示分隔线） */
+    if ((has_fest && SHOW(TODOVIEW_SHOW_FEST)) || has_jieqi) {
+        if (has_fest && SHOW(TODOVIEW_SHOW_FEST)) gtk_widget_show(ctx->lab_fest);
+        else gtk_widget_hide(ctx->lab_fest);
         if (ctx->sep && SHOW(TODOVIEW_SHOW_SEP)) gtk_widget_show(ctx->sep);
         else if (ctx->sep) gtk_widget_hide(ctx->sep);
     } else {
@@ -834,6 +983,10 @@ void widget_refresh(GtkWidget *win) {
 
     /* 跨天/启动时提醒昨日未完成待办（有通知回调时才会真正弹） */
     maybe_notify_overdue(ctx);
+
+    /* 自动贴合高度：内容变短时随之收缩，提示语下方不再累积空白 */
+    if (ctx->auto_height && gtk_widget_get_realized(win))
+        fit_window_height(win, TRUE);
 #undef SHOW
 }
 
@@ -1168,6 +1321,7 @@ static void on_menu_autostart(GtkMenuItem *i, gpointer data) {
 static void on_menu_reset(GtkMenuItem *i, gpointer data) {
     (void)i;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    ctx->auto_height = FALSE;
     widget_reset_position();
     /* 位置和尺寸一起回到默认：先缩回自然尺寸再摆到右上角 */
     if (ctx->window) gtk_window_resize(GTK_WINDOW(ctx->window), 1, 1);
@@ -1181,16 +1335,102 @@ static void on_menu_quit(GtkMenuItem *i, gpointer data) {
     else gtk_main_quit();
 }
 
+/* ---------- 浮窗高度：贴合内容 / 自动贴合 / 手动调整 ---------- */
+
+static void on_menu_fit_height(GtkMenuItem *i, gpointer data) {
+    (void)i;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (ctx && ctx->window) fit_window_height(ctx->window, TRUE);
+}
+
+static void on_menu_auto_height(GtkCheckMenuItem *i, gpointer data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx || !ctx->window) return;
+    ctx->auto_height = gtk_check_menu_item_get_active(i);
+    if (ctx->auto_height) {
+        fit_window_height(ctx->window, TRUE);
+    } else {
+        gint x = 0, y = 0, w = 0, h = 0;
+        gtk_window_get_position(GTK_WINDOW(ctx->window), &x, &y);
+        gtk_window_get_size(GTK_WINDOW(ctx->window), &w, &h);
+        save_state(x, y, w, h, FALSE, ctx->sticky);
+    }
+}
+
+static void on_height_scale(GtkRange *r, gpointer data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx || !ctx->window) return;
+    ctx->auto_height = FALSE;   /* 手动调整优先，关闭自动贴合 */
+    gint nh = (gint)gtk_range_get_value(r);
+    gint w = 0, h = 0, x = 0, y = 0;
+    gtk_window_get_size(GTK_WINDOW(ctx->window), &w, &h);
+    gtk_window_get_position(GTK_WINDOW(ctx->window), &x, &y);
+    if (w <= 1) w = 208;
+    gtk_window_resize(GTK_WINDOW(ctx->window), w, nh);
+    save_state(x, y, w, nh, FALSE, ctx->sticky);
+}
+
+static void on_height_fit_btn(GtkButton *b, gpointer data) {
+    (void)b;
+    GtkRange *r = GTK_RANGE(data);
+    struct WidgetCtx *ctx = (struct WidgetCtx *)g_object_get_data(G_OBJECT(r), "ctx");
+    if (!ctx || !ctx->window) return;
+    g_signal_handlers_block_by_func(r, on_height_scale, ctx);
+    gtk_range_set_value(r, natural_height(ctx->window));
+    g_signal_handlers_unblock_by_func(r, on_height_scale, ctx);
+    on_height_scale(r, ctx);
+}
+
+static void on_menu_resize_height(GtkMenuItem *mi, gpointer data) {
+    (void)mi;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx || !ctx->window) return;
+
+    GtkWidget *dlg = gtk_dialog_new_with_buttons("调整浮窗高度", NULL, GTK_DIALOG_MODAL,
+                                                 "完成", GTK_RESPONSE_CLOSE, NULL);
+    gtk_window_set_keep_above(GTK_WINDOW(dlg), TRUE);
+    GtkWidget *ca = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    gtk_container_set_border_width(GTK_CONTAINER(ca), 14);
+
+    GtkWidget *hint = gtk_label_new(
+        "拖动滑块调整浮窗高度，或点「贴合内容」去掉提示语下方的空白；改动即时保存。");
+    gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(hint), 42);
+    gtk_label_set_xalign(GTK_LABEL(hint), 0.0);
+    gtk_box_pack_start(GTK_BOX(ca), hint, FALSE, FALSE, 6);
+
+    GtkWidget *scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL,
+                                                WIDGET_MIN_H, WIDGET_MAX_H, 1);
+    gtk_scale_set_draw_value(GTK_SCALE(scale), TRUE);
+    gtk_scale_set_value_pos(GTK_SCALE(scale), GTK_POS_RIGHT);
+    gtk_widget_set_size_request(scale, 260, -1);
+    gint cur_h = 0, cur_w = 0;
+    gtk_window_get_size(GTK_WINDOW(ctx->window), &cur_w, &cur_h);
+    if (cur_h <= 1 || cur_h < WIDGET_MIN_H) cur_h = natural_height(ctx->window);
+    gtk_range_set_value(GTK_RANGE(scale), CLAMP(cur_h, WIDGET_MIN_H, WIDGET_MAX_H));
+    g_object_set_data(G_OBJECT(scale), "ctx", ctx);
+    g_signal_connect(scale, "value-changed", G_CALLBACK(on_height_scale), ctx);
+    gtk_box_pack_start(GTK_BOX(ca), scale, FALSE, FALSE, 8);
+
+    GtkWidget *fitb = gtk_button_new_with_label("贴合内容");
+    g_signal_connect(fitb, "clicked", G_CALLBACK(on_height_fit_btn), scale);
+    gtk_box_pack_start(GTK_BOX(ca), fitb, FALSE, FALSE, 0);
+
+    gtk_widget_show_all(dlg);
+    gtk_dialog_run(GTK_DIALOG(dlg));
+    gtk_widget_destroy(dlg);
+}
+
 void widget_set_quit_cb(WidgetQuitFn fn, gpointer data) {
     g_quit_cb = fn;
     g_quit_data = data;
 }
 
-/* 隐藏挂件：托盘菜单的「显示桌面挂件」可恢复（见 tray.c） */
+/* 隐藏挂件：走统一隐藏路径，同步托盘菜单「显示桌面挂件」勾选（见 tray.c） */
 static void on_menu_hide(GtkMenuItem *i, gpointer data) {
     (void)i;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
-    if (ctx->window) gtk_widget_hide(ctx->window);
+    widget_hide(ctx->window);
 }
 
 /* 置顶开关（永远显示在其它窗口之上）。
@@ -1207,13 +1447,19 @@ static void on_menu_keep_above(GtkCheckMenuItem *i, gpointer data) {
     if (ctx->keep_above && gw) gdk_window_raise(gw);
 }
 
-/* 所有工作区显示（sticky） */
+/* 所有工作区显示（sticky）：除向 WM 发 stick/unstick 外，还按当前桌面
+ * 立即应用可见性并落盘，使未勾选时切工作区真的会跟着隐藏。 */
 static void on_menu_sticky(GtkCheckMenuItem *i, gpointer data) {
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     ctx->sticky = gtk_check_menu_item_get_active(i);
     if (!ctx->window) return;
     if (ctx->sticky) gtk_window_stick(GTK_WINDOW(ctx->window));
     else gtk_window_unstick(GTK_WINDOW(ctx->window));
+    apply_desktop_visibility(ctx);
+    gint x = 0, y = 0, w = 0, h = 0;
+    gtk_window_get_position(GTK_WINDOW(ctx->window), &x, &y);
+    gtk_window_get_size(GTK_WINDOW(ctx->window), &w, &h);
+    save_state(x, y, w, h, ctx->auto_height, ctx->sticky);
 }
 
 /* 提示语频率快捷切换（右键菜单：每秒 / 每分钟 / 每小时 / 每天） */
@@ -1290,6 +1536,22 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
 
     it = gtk_menu_item_new_with_label("重置位置与大小");
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_reset), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+
+    /* -- 浮窗高度 -- */
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+    it = gtk_menu_item_new_with_label("贴合内容高度");
+    g_signal_connect(it, "activate", G_CALLBACK(on_menu_fit_height), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+
+    GtkWidget *ckh = gtk_check_menu_item_new_with_label("自动贴合内容高度");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ckh), ctx->auto_height);
+    g_signal_connect(ckh, "toggled", G_CALLBACK(on_menu_auto_height), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), ckh);
+
+    it = gtk_menu_item_new_with_label("调整浮窗高度…");
+    g_signal_connect(it, "activate", G_CALLBACK(on_menu_resize_height), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
     /* -- 窗口行为 -- */
@@ -1523,10 +1785,12 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer data) {
     if (!ctx || e->button != 1) return FALSE;
     if (ctx->resizing) {
         ctx->resizing = FALSE;
+        /* 手动拖边缘改尺寸优先：关闭自动贴合，避免下次刷新又缩回去 */
+        ctx->auto_height = FALSE;
         /* 保存拖拽目标尺寸：gtk_window_resize 是异步的，松手瞬间查询可能还是旧值 */
         gint x = ctx->resize_new_x, y = ctx->resize_new_y;
         gint ww = ctx->resize_new_w, hh = ctx->resize_new_h;
-        if (ww > 0 && hh > 0) save_state(x, y, ww, hh);
+        if (ww > 0 && hh > 0) save_state(x, y, ww, hh, FALSE, ctx->sticky);
         update_resize_cursor(w, 0);
         return TRUE;
     }
@@ -1537,7 +1801,7 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer data) {
          * 最后一次移动和松手之间可能还差一点距离 */
         snap_to_monitor(w, &x, &y);
         gtk_window_move(GTK_WINDOW(w), x, y);
-        save_state(x, y, ww, hh);
+        save_state(x, y, ww, hh, ctx->auto_height, ctx->sticky);
     }
     ctx->dragging = FALSE;
     return TRUE;
@@ -1584,10 +1848,25 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
     g_free(ctx->fest_css_text);
     ctx->fest_css_text = NULL;
     if (ctx->fest) { feststyle_free(ctx->fest); ctx->fest = NULL; }
+    if (ctx->jieqi) { jieqi_free(ctx->jieqi); ctx->jieqi = NULL; }
+    if (ctx->jieqi_icon) { g_object_unref(ctx->jieqi_icon); ctx->jieqi_icon = NULL; }
     g_free(ctx->preview_text);
     ctx->preview_text = NULL;
     if (ctx->quotes) { quotes_free(ctx->quotes); ctx->quotes = NULL; }
     g_live_widgets = g_slist_remove(g_live_widgets, w);
+}
+
+/* 从源码树 assets/ 或安装目录 share/luntib 加载小图标 */
+static GdkPixbuf *widget_load_icon(const char *file, int size) {
+    char *exe = g_file_read_link("/proc/self/exe", NULL);
+    char *dir = exe ? g_path_get_dirname(exe) : g_strdup(g_get_current_dir());
+    char *p1 = g_build_filename(dir, "assets", file, NULL);
+    char *p2 = g_build_filename(dir, "..", "share", "luntib", file, NULL);
+    GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_size(p1, size, size, NULL);
+    if (!pb) pb = gdk_pixbuf_new_from_file_at_size(p2, size, size, NULL);
+    if (!pb) pb = gdk_pixbuf_new_from_file_at_size(file, size, size, NULL);
+    g_free(p1); g_free(p2); g_free(dir); g_free(exe);
+    return pb;
 }
 
 GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer userdata) {
@@ -1612,9 +1891,14 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     ctx->open_panel = open_panel;
     ctx->open_panel_data = userdata;
     ctx->keep_above = TRUE;   /* 创建时已 set_keep_above(TRUE) */
-    ctx->sticky = FALSE;
+    load_flags(&ctx->auto_height, &ctx->sticky);
+    ctx->home_desktop = x11_root_cardinal("_NET_CURRENT_DESKTOP");
+    ctx->user_hidden = FALSE;
+    ctx->desktop_hidden = FALSE;
     ctx->quotes = quotes_new(quotes_default_path());
     ctx->fest = feststyle_new(NULL);
+    ctx->jieqi = jieqi_new(NULL);
+    ctx->jieqi_icon = widget_load_icon("jieqi.png", 11);
     ctx->todos = todo_new(NULL);
     ctx->tv = todoview_new(NULL);
     todo_remind_load(ctx);
@@ -1646,6 +1930,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_set_name(box, "inner");
     gtk_box_pack_start(GTK_BOX(frame), box, TRUE, TRUE, 0);
+    ctx->inner_box = box;
 
     ctx->lab_solar = gtk_label_new("");
     gtk_widget_set_name(ctx->lab_solar, "wsolar");
@@ -1672,6 +1957,20 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_ellipsize(GTK_LABEL(ctx->lab_fest), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_fest), 22);
     gtk_box_pack_start(GTK_BOX(box), ctx->lab_fest, FALSE, FALSE, 0);
+
+    /* 二十四节气行：专属小图标 + 名称（颜色由 jieqi.json 决定） */
+    ctx->jieqi_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+    gtk_widget_set_name(ctx->jieqi_row, "wjieqiraw");
+    if (ctx->jieqi_icon)
+        gtk_box_pack_start(GTK_BOX(ctx->jieqi_row),
+                           gtk_image_new_from_pixbuf(ctx->jieqi_icon), FALSE, FALSE, 0);
+    ctx->lab_jieqi = gtk_label_new("");
+    gtk_widget_set_name(ctx->lab_jieqi, "wjieqi");
+    gtk_label_set_xalign(GTK_LABEL(ctx->lab_jieqi), 0.0);
+    gtk_label_set_ellipsize(GTK_LABEL(ctx->lab_jieqi), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_jieqi), 22);
+    gtk_box_pack_start(GTK_BOX(ctx->jieqi_row), ctx->lab_jieqi, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), ctx->jieqi_row, FALSE, FALSE, 0);
 
     /* 每日待办：分隔线 + 标题行（计数 + ＋按钮）+ 清单 */
     ctx->todo_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
@@ -1728,6 +2027,8 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
         "#wsep { background: rgba(160,148,128,0.35); min-height: 1px; }\n"
         "#wfest { color: #9a6b12; font-size: 11px; padding-top: 1px; }\n"
         "#wfestnear { color: #a89070; font-size: 11px; padding-top: 1px; }\n"
+        "#wjieqiraw { min-width: 0; }\n"
+        "#wjieqi { color: #3f7a4e; font-size: 11px; padding-top: 1px; }\n"
         "#wquote { color: #8a7f6f; font-size: 10.5px; font-style: italic;"
         "  padding-top: 2px; }\n"
         "#wtodohdr { color: #6b6255; font-size: 11px; font-weight: bold; }\n"

@@ -41,6 +41,7 @@ const Theme *theme_by_id(const char *id) {
 #define C_BLUE       "#2f5d84"   /* 藏历 */
 #define C_GOLD       "#a97a1f"   /* 节日 */
 #define C_GREEN      "#4c7256"   /* 节气 */
+#define C_PURPLE     "#7a4a8a"   /* 汉传佛教节日 */
 
 char *theme_make_css(const Theme *t) {
     if (!t) t = theme_default();
@@ -97,7 +98,7 @@ char *theme_make_css(const Theme *t) {
         /* 网格自身透明，背景纹样从叠层下面透出来 */
         "#calgrid, #calwrap { background: transparent; }\n"
         "button#cell { background: %s; border: 1px solid %s;"
-        "  border-radius: 8px; box-shadow: none; padding: 3px 6px; }\n"
+        "  border-radius: 8px; box-shadow: none; padding: 3px 6px; min-width: 0; }\n"
         "button#cell:hover { background: %s; border-color: %s; }\n"
         "button#cell.nobg { background: %s; }\n"
         "button#cell.nobg:hover { background: %s; }\n"
@@ -111,15 +112,20 @@ char *theme_make_css(const Theme *t) {
         "#cellbox label { font-family: 'Noto Serif CJK SC', serif; }\n"
         "#cellday { font-size: 14.5px; font-weight: bold; color: %s; }\n"
         "#celllunar { font-size: 10px; color: %s; }\n"
+        "#jierow { margin-top: 1px; min-width: 0; }\n"
+        "#celljieqi { font-size: 9.5px; }\n"
         "#celltib { font-size: 9.5px; color: %s; }\n"
         "#cellfest { font-size: 9.5px; color: %s; }\n"
         "#cellfest.tib { color: %s; }\n"
         "#cellfest.cus { color: %s; }\n"
+        "#cellfest.han { color: %s; }\n"
+        "#cellfest.quiet { font-style: italic; opacity: 0.62; }\n"
         /* 三视图待办：月历仅图标、周历图标+标题、日视图图标+标题+概要 */
-        "#celltodos { margin-top: 2px; }\n"
+        "#celltodos { margin-top: 2px; min-width: 0; }\n"
         "#celltodo, #celltodo-full { background: transparent; border: none;"
         "  box-shadow: none; padding: 0 1px; margin: 0; font-size: 11px;"
-        "  font-weight: bold; min-height: 0; font-family: sans-serif; }\n"
+        "  font-weight: bold; min-height: 0; min-width: 0;"
+        "  font-family: sans-serif; }\n"
         "#celltodo-full { font-size: 9.5px; font-weight: normal; }\n"
         "#celltodo.done, #celltodo-full.done { opacity: 0.45; }\n"
         "#dtodorow { background: transparent; border: none; box-shadow: none;"
@@ -134,9 +140,9 @@ char *theme_make_css(const Theme *t) {
         "  border-radius: 3px; padding: 0 3px; font-family: sans-serif; }\n"
         /* 右侧详情：外层 dwrap 撑卡片底与左边框，头部一行放标题和收起按钮 */
         "#detailwrap { background: %s; border-left: 1px solid %s; }\n"
-        "#detailhead { padding: 9px 8px 7px 16px; border-bottom: 1px solid %s; }\n"
-        "#detailtitle { font-family: 'Noto Serif CJK SC', serif; font-size: 12px;"
-        "  font-weight: bold; color: %s; letter-spacing: 1px; }\n"
+        "#detailhead { padding: 10px 6px 9px 6px; border-bottom: 1px solid %s; }\n"
+        "#detailtitle { font-family: 'Noto Serif CJK SC', serif; font-size: 16px;"
+        "  font-weight: bold; color: %s; letter-spacing: 2px; }\n"
         "button#detailcollapse, button#detailexpand { background: transparent;"
         "  border: none; box-shadow: none; color: %s; font-size: 15px;"
         "  padding: 0 5px; min-height: 20px; min-width: 20px; }\n"
@@ -146,20 +152,22 @@ char *theme_make_css(const Theme *t) {
         /* 正文容器（右侧栏正文与日视图正文同名处理） */
         "#detail, #daydetail { background: transparent; padding: 14px 17px; }\n"
         "#detail label, #daydetail label { font-family: 'Noto Serif CJK SC', serif;"
-        "  font-size: 13px; color: %s; }\n"
-        "#dkey { color: %s; font-size: 12px; }\n"
-        "#dsection { color: %s; font-size: 11.5px; font-weight: bold;"
+        "  font-size: 14.5px; color: %s; }\n"
+        "#dkey { color: %s; font-size: 13px; }\n"
+        "#dsection { color: %s; font-size: 12.5px; font-weight: bold;"
         "  letter-spacing: 1.5px; }\n"
-        "#dbig { font-family: 'Noto Serif CJK SC', serif; font-size: 17px;"
+        "#dbig { font-family: 'Noto Serif CJK SC', serif; font-size: 19px;"
         "  font-weight: bold; color: %s; }\n"
-        "#dwday { font-size: 12px; color: %s; }\n"
-        "#dup { color: %s; font-size: 12px; }\n"
-        "#dloading { color: %s; font-size: 11.5px; }\n"
-        "#dtoday { color: %s; font-size: 12px; font-weight: bold; }\n"
-        "#dwarn { color: %s; font-size: 12.5px; }\n"
-        "#dfest { color: %s; font-size: 12px; }\n"
+        "#dwday { font-size: 13px; color: %s; }\n"
+        "#dup { color: %s; font-size: 13px; }\n"
+        "#dloading { color: %s; font-size: 12.5px; }\n"
+        "#dtoday { color: %s; font-size: 13px; font-weight: bold; }\n"
+        "#dwarn { color: %s; font-size: 13.5px; }\n"
+        "#dfest { color: %s; font-size: 13.5px; }\n"
         "#dfest.tib { color: %s; }\n"
         "#dfest.cus { color: %s; }\n"
+        "#dfestintro { color: %s; font-size: 12px; line-height: 1.35; }\n"
+        "#dquiet.quiet { opacity: 0.6; }\n"
         "scrollbar { background: transparent; }\n"
         "scrollbar slider { background: rgba(150,135,110,0.32);"
         "  border-radius: 3px; min-width: 5px; }\n",
@@ -220,6 +228,7 @@ char *theme_make_css(const Theme *t) {
         C_GOLD,                /* #cellfest */
         C_BLUE,                /* #cellfest.tib */
         C_GREEN,               /* #cellfest.cus */
+        C_PURPLE,              /* #cellfest.han */
         C_RED,                 /* today #cellday */
         C_RED,                 /* selected #cellday */
         C_RED,                 /* #todaybadge */
@@ -242,7 +251,8 @@ char *theme_make_css(const Theme *t) {
         C_RED,                 /* #dwarn */
         C_GOLD,                /* #dfest */
         C_BLUE,
-        C_GREEN);
+        C_GREEN,
+        t->ink3);              /* #dfestintro */
 
     return g_string_free(s, FALSE);
 }
@@ -329,7 +339,9 @@ char *theme_make_dialog_css(const Theme *t) {
         "#tddetailbody { font-size: 13px; color: %s; }\n"
         /* ---- 节日管理 ---- */
         "#festname { font-size: 13px; color: %s; font-weight: bold; }\n"
+        "#festname.quiet { opacity: 0.62; font-weight: normal; font-style: italic; }\n"
         "#festdesc { font-size: 11px; color: %s; }\n"
+        "#festintro { color: %s; font-size: 11px; line-height: 1.35; }\n"
         "#grouphead { font-size: 11.5px; color: %s; font-weight: bold;"
         "  letter-spacing: 1px; }\n"
         "#empty { color: %s; font-size: 12px; }\n"
@@ -344,6 +356,8 @@ char *theme_make_dialog_css(const Theme *t) {
         "  border-radius: 8px; padding: 8px; }\n"
         "#qlabel { font-size: 11.5px; color: %s; }\n"
         "#qhead { font-size: 13px; color: %s; font-weight: bold; }\n"
+        "#qnum { font-size: 11px; color: %s; min-width: 18px;"
+        "  font-family: 'DejaVu Sans Mono', monospace; }\n"
         "#qitem { font-size: 12.5px; color: %s; }\n"
         "#qempty { color: %s; font-size: 12px; }\n"
         "#qstatus { color: %s; font-size: 11px; }\n"
@@ -396,9 +410,9 @@ char *theme_make_dialog_css(const Theme *t) {
         t->card, t->ink,        /* #tdtext */
         t->card, t->line,       /* #tdtextsw */
         t->ink, t->ink2, t->ink3, t->ink,   /* detail */
-        t->ink, t->ink3, C_GOLD, t->ink3, t->ink2,
+        t->ink, t->ink3, t->ink3, C_GOLD, t->ink3, t->ink2,
         t->card, t->line, t->ink2, t->ink,
-        t->card, t->line, t->ink2, t->ink, t->ink, t->ink3, t->ink2, t->ink2,
+        t->card, t->line, t->ink2, t->ink, t->ink3, t->ink, t->ink3, t->ink2, t->ink2,
         t->card, t->ink, t->card, t->line,
         t->card, t->line, t->ink2, t->card2, C_GOLD,
         t->card, t->line, C_RED, C_RED_SOFT,

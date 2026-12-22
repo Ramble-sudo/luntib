@@ -43,7 +43,7 @@ LIBS="-lduktape -lm"
 
 # 全部源码（不含测试）
 SRCS_CORE="src/engine.c src/cache.c src/json.c"
-SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c src/quotedlg.c src/feststyle.c src/settingsdlg.c src/todo.c src/tododlg.c src/todoview.c"
+SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c src/quotedlg.c src/feststyle.c src/jieqi.c src/settingsdlg.c src/todo.c src/tododlg.c src/todoview.c"
 SRCS_MAIN="$SRCS_CORE $SRCS_UI src/tray.c"
 
 pkg_flags() { pkg-config --cflags --libs "$@" 2>/dev/null || return 1; }
@@ -157,8 +157,13 @@ test)
     ./build/test_todo
 
     echo ""
+    echo "===== 4b. 二十四节气独立配置 ====="
+    build_test test_jieqi src/test_jieqi.c src/jieqi.c src/json.c
+    ./build/test_jieqi
+
+    echo ""
     echo "===== 4. 挂件行为 ====="
-    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c src/theme.c src/feststyle.c src/todo.c src/tododlg.c src/todoview.c
+    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c src/theme.c src/feststyle.c src/jieqi.c src/todo.c src/tododlg.c src/todoview.c
     run_gui_test test_widget
 
     echo ""
@@ -208,8 +213,9 @@ install)
     install -m644 assets/icon.png   "$PREFIX/share/icons/hicolor/48x48/apps/luntib.png"
     install -m644 assets/logo.svg   "$PREFIX/share/luntib/logo.svg"
     install -m644 assets/today.png  "$PREFIX/share/luntib/today.png"
-    install -m644 assets/view-month.png assets/view-day.png \
-                 assets/jump.png assets/display.png "$PREFIX/share/luntib/"
+    install -m644 assets/view-month.png assets/view-week.png assets/view-day.png \
+                 assets/jump.png assets/display.png assets/menu.png assets/jieqi.png \
+                 assets/birthday.png assets/memorial.png "$PREFIX/share/luntib/"
     install -m644 pack/luntib.desktop "$PREFIX/share/applications/luntib.desktop"
     sed -i "s|@BIN@|$PREFIX/bin/luntib|g" "$PREFIX/share/applications/luntib.desktop"
     command -v update-desktop-database >/dev/null && \

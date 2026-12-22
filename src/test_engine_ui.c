@@ -344,6 +344,213 @@ static void t_bad_import(Engine *e) {
     if (err) { printf("     错误: %s\n", err); free(err); }
 }
 
+/* 内置佛教节日/斋日/节气 + 24 节气独立提醒 + 引擎新字段（category/quiet/预览）
+ * 覆盖：新增内置类别、静斋 quiet 标记、停用节气影响日详情、内置预览接口。 */
+static void t_newfest(Engine *e) {
+    printf("\n[11] 新增内置节日（节气/斋日/藏传殊胜日）与静斋标记\n");
+
+    char *js = engine_builtin_json(e);
+    Json *j = json_parse(js, NULL, 0);
+    CHECK(j != NULL, "内置列表 JSON 合法");
+    if (!j) { free(js); return; }
+
+    int n = json_len(j);
+    int n_jq = 0, n_han = 0, n_fast = 0, n_tib = 0, n_quiet = 0, n_no_cat = 0;
+    int intro_ok = 1;
+    int has_dongzhi_rem = 0;
+    for (int i = 0; i < n; i++) {
+        char p[64];
+        const char *cat, *lv, *id, *in;
+        snprintf(p, sizeof(p), "%d.category", i);
+        cat = json_get_str(j, p);
+        snprintf(p, sizeof(p), "%d.level", i);
+        lv = json_get_str(j, p);
+        snprintf(p, sizeof(p), "%d.id", i);
+        id = json_get_str(j, p);
+        snprintf(p, sizeof(p), "%d.intro", i);
+        in = json_get_str(j, p);
+        if (strcmp(cat, "jieqi") == 0) n_jq++;
+        else if (strcmp(cat, "han") == 0) {
+            n_han++;
+            if (!in[0]) intro_ok = 0;
+        } else if (strcmp(cat, "hanfast") == 0) {
+            n_fast++;
+            if (strcmp(lv, "quiet") == 0) n_quiet++;
+        } else if (strcmp(cat, "tibspecial") == 0) n_tib++;
+        if (!cat[0]) n_no_cat++;
+        if (strcmp(id, "jq-dongzhi") == 0) {
+            snprintf(p, sizeof(p), "%d.remindDays", i);
+            /* 节气默认可不带提醒（remindDays 为空数组），提醒需单独配置 */
+            const Json *rd = json_get(j, p);
+            has_dongzhi_rem = rd != NULL;
+        }
+    }
+    printf("     共 %d 条：节气 %d / 汉传 %d / 斋日 %d(quiet %d) / 藏传殊胜 %d / 无类别 %d\n",
+           n, n_jq, n_han, n_fast, n_quiet, n_tib, n_no_cat);
+    CHECK(n >= 90, "内置节日总数 ≥90");
+    CHECK(n_jq == 24, "二十四节气全部并入内置节日");
+    CHECK(n_han >= 35, "汉传佛教节日已加入");
+    CHECK(n_fast == 6, "六类斋日（十斋/六斋/地藏/朔望/月斋/观音）已加入");
+    CHECK(n_quiet == 6, "六类斋日均为 quiet 静斋级别");
+    CHECK(n_tib == 3, "藏传佛教三种殊胜日已加入");
+    CHECK(intro_ok, "汉传佛教节日均带介绍");
+    CHECK(has_dongzhi_rem, "节气规则带 remindDays 字段（可单独配置提醒）");
+
+    /* 每条内置节日都应输出 remindDays 数组（供配置提醒弹窗读取） */
+    const Json *rd0 = json_get(j, "0.remindDays");
+    CHECK(rd0 != NULL && json_type(rd0) == JSON_ARR, "内置节日带 remindDays 数组");
+
+    /* 节气可单独停用 */
+    json_free(j);
+    free(js);
+
+    char *err = engine_builtin_toggle(e, "jq-dongzhi", 1);
+    CHECK(err == NULL, "停用冬至成功");
+    if (err) free(err);
+
+    char *dj = engine_day_json(e, "2026-12-22");
+    Json *d = json_parse(dj, NULL, 0);
+    CHECK(d != NULL, "12-22 日详情合法");
+    if (d) {
+        CHECK(strcmp(json_get_str(d, "jieQi"), "") == 0, "停用冬至后日详情 jieQi 为空");
+        int has = 0;
+        const Json *fs = json_get(d, "festivals");
+        for (int k = 0; k < json_len(fs); k++) {
+            char p[64];
+            snprintf(p, sizeof(p), "%d.name", k);
+            if (strcmp(json_get_str(fs, p), "冬至") == 0) has = 1;
+        }
+        CHECK(!has, "停用冬至后详情节日列表不再出现冬至");
+        /* 斋日 quiet 标记透传到日详情 */
+        int quiet_ok = 0;
+        for (int k = 0; k < json_len(fs); k++) {
+            char p[64], c[64];
+            snprintf(p, sizeof(p), "%d.quiet", k);
+            snprintf(c, sizeof(c), "%d.category", k);
+            if (json_get_bool(fs, p) && strcmp(json_get_str(fs, c), "hanfast") == 0)
+                quiet_ok++;
+        }
+        CHECK(quiet_ok > 0, "日详情中斋日带 quiet 标记与 hanfast 类别");
+        json_free(d);
+    }
+    free(dj);
+
+    err = engine_builtin_toggle(e, "jq-dongzhi", 0);
+    CHECK(err == NULL, "恢复冬至启用");
+    if (err) free(err);
+
+    /* 月历/周历 festivals 输出 category 与 quiet 字段 */
+    char *mj = engine_month_json(e, 2026, 12);
+    Json *m = json_parse(mj, NULL, 0);
+    int found_han = 0, found_hanfast_q = 0, found_tibsp = 0;
+    if (m) {
+        for (int i = 0; i < json_len(json_get(m, "days")); i++) {
+            char fp[80];
+            snprintf(fp, sizeof(fp), "days.%d.festivals", i);
+            const Json *fs = json_get(m, fp);
+            for (int k = 0; k < json_len(fs); k++) {
+                char cp[128], qp[128];
+                snprintf(cp, sizeof(cp), "%s.%d.category", fp, k);
+                snprintf(qp, sizeof(qp), "%s.%d.quiet", fp, k);
+                const char *cat = json_get_str(m, cp);
+                if (strcmp(cat, "han") == 0) found_han = 1;
+                if (strcmp(cat, "hanfast") == 0 && json_get_bool(m, qp))
+                    found_hanfast_q = 1;
+                if (strcmp(cat, "tibspecial") == 0 && !json_get_bool(m, qp))
+                    found_tibsp = 1;
+            }
+        }
+    }
+    CHECK(found_han, "月历节日带 category=han（汉传着色用）");
+    CHECK(found_hanfast_q, "月历斋日 category=hanfast 且 quiet=true");
+    CHECK(found_tibsp, "月历藏传殊胜日 category=tibspecial 且非 quiet");
+    if (m) json_free(m);
+    free(mj);
+
+    char *rj = engine_range_json(e, 2026, 12, 22, 1);
+    Json *r = json_parse(rj, NULL, 0);
+    CHECK(r && strcmp(json_get_str(r, "days.0.jieQi"), "冬至") == 0,
+          "周/日视图 12-22 jieQi=冬至");
+    CHECK(rj && strstr(rj, "\"category\":\"tibspecial\"") != NULL,
+          "周/日视图 festivals 含 category 字段");
+    if (r) json_free(r);
+    free(rj);
+
+    /* 近期节日：节气与斋日不进入（安静提示） */
+    char *uj = engine_upcoming_json(e, "2026-12-15", 45);
+    CHECK(uj && strstr(uj, "\"hanfast\"") == NULL, "近期节日过滤斋日(quiet)");
+    CHECK(uj && strstr(uj, "\"jieqi\"") == NULL && strstr(uj, "冬至") == NULL,
+          "近期节日过滤节气（节气另行展示/提醒）");
+    free(uj);
+
+    /* 内置节日预览（配置提醒弹窗用） */
+    char *pv = engine_builtin_preview_json(e, "jq-dongzhi", "{\"remindDays\":[0]}", "2026-12-01");
+    Json *p = json_parse(pv, NULL, 0);
+    CHECK(p && json_len(json_get(p, "dates")) == 4, "节气预览返回 4 个日期");
+    CHECK(p && strcmp(json_get_str(p, "dates.0.date"), "2026-12-22") == 0 &&
+          json_get_int(p, "dates.0.daysLeft") == 21,
+          "冬至 2026-12-22 距 2026-12-01 21 天");
+    if (p) json_free(p);
+    free(pv);
+
+    pv = engine_builtin_preview_json(e, "han-zhai-10", NULL, "2026-12-16");
+    p = json_parse(pv, NULL, 0);
+    CHECK(p && strcmp(json_get_str(p, "dates.0.date"), "2026-12-16") == 0 &&
+          json_get_int(p, "dates.0.daysLeft") == 0,
+          "十斋日 12-16 当天命中（月初八）");
+    CHECK(p && json_len(json_get(p, "dates")) >= 4, "十斋日按月多日给出多次日期");
+    if (p) json_free(p);
+    free(pv);
+
+    pv = engine_builtin_preview_json(e, "t-baji", NULL, "2026-12-01");
+    p = json_parse(pv, NULL, 0);
+    CHECK(p && strcmp(json_get_str(p, "dates.0.date"), "2026-12-08") == 0,
+          "八吉同聚日藏历日期推算（2026-12-08）");
+    if (p) json_free(p);
+    free(pv);
+
+    pv = engine_builtin_preview_json(e, "t-gongde", "{\"remindDays\":[]}", "2026-12-16");
+    p = json_parse(pv, NULL, 0);
+    CHECK(p && strcmp(json_get_str(p, "dates.0.date"), "2026-12-19") == 0,
+          "功德倍增日（藏历初十）2026-12-19，remindDays=[] 不影响日期预览");
+    if (p) json_free(p);
+    free(pv);
+
+    pv = engine_builtin_preview_json(e, "no-such-id", NULL, "2026-12-01");
+    p = json_parse(pv, NULL, 0);
+    CHECK(p && json_len(json_get(p, "dates")) == 0, "不存在的内置 id 返回空预览");
+    if (p) json_free(p);
+    free(pv);
+
+    /* 节气单独配置提醒：写入覆盖后 customRemind=1，清掉后恢复 */
+    err = engine_builtin_set_remind(e, "jq-dongzhi",
+        "{\"remindDays\":[1,0],\"remindTime\":\"07:30\",\"remindMsg\":\"冬至饺子\"}");
+    CHECK(err == NULL, "节气可单独写入提醒配置");
+    if (err) free(err);
+    js = engine_builtin_json(e);
+    j = json_parse(js, NULL, 0);
+    int ci = -1;
+    for (int i = 0; j && i < json_len(j); i++) {
+        char p2[64];
+        snprintf(p2, sizeof(p2), "%d.id", i);
+        if (strcmp(json_get_str(j, p2), "jq-dongzhi") == 0) { ci = i; break; }
+    }
+    int cr = 0;
+    if (j && ci >= 0) {
+        char pm[64], pt[64], pd[64];
+        snprintf(pm, sizeof(pm), "%d.customRemind", ci);
+        snprintf(pt, sizeof(pt), "%d.remindTime", ci);
+        snprintf(pd, sizeof(pd), "%d.remindDays.0", ci);
+        cr = json_get_bool(j, pm) && strcmp(json_get_str(j, pt), "07:30") == 0 &&
+             json_get_int(j, pd) == 1;
+    }
+    CHECK(cr, "节气提醒覆盖生效（customRemind/时刻/提前天数）");
+    if (j) json_free(j);
+    free(js);
+    err = engine_builtin_set_remind(e, "jq-dongzhi", NULL);
+    if (err) free(err);
+}
+
 static void t_perf(Engine *e) {
     printf("\n[7] 性能：12 个月首轮 vs 缓存命中\n");
     gint64 t0 = g_get_monotonic_time();
@@ -615,6 +822,7 @@ int main(void) {
     t_reminders(e);
     t_builtin_remind(e);
     t_preview(e);
+    t_newfest(e);
     t_perf(e);
 
     engine_free(e);

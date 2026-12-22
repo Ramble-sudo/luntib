@@ -40,6 +40,12 @@ char *engine_builtin_toggle(Engine *e, const char *id, int off);
  * 传 NULL 或空串表示清除覆盖、恢复内置默认。返回 NULL 表示成功。 */
 char *engine_builtin_set_remind(Engine *e, const char *id, const char *patch_json);
 
+/* 预览某个内置节日在临时提醒 patch（可为 NULL）下的接下来几次日期。
+ * 规则差异（按月多日/整月/小月回退/节气）由引擎统一处理（供提醒弹窗用）。
+ * 返回 JSON：{ "dates": [ { "date":"YYYY-MM-DD", "daysLeft":n }, ... ] } */
+char *engine_builtin_preview_json(Engine *e, const char *id,
+                                  const char *patch_json, const char *from_ymd);
+
 /* 预览某条节日规则（JSON：{calendar,month,day,leap?,everyMonth?,lastDayFallback?}）
  * 从 from_ymd（"YYYY-MM-DD"，空则今天）起的接下来几次日期，毫秒级。
  * 返回 JSON：{ "dates": [ { "date":"YYYY-MM-DD", "daysLeft":n }, ... ] } */

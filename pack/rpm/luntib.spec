@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.5.1
+Version:        1.6.0
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -60,6 +60,13 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Tue Dec 22 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.6.0-1
+- 二十四节气并入内置节日管理，可逐项停用并单独配置提醒。
+- 自定义节日分为生日/纪念日两类并配小图标；当日详情标题居中放大。
+- 内置节日新增汉传佛教每月斋日、汉传佛教节日（含介绍）、藏传佛教殊胜日。
+- 节日管理内置页分组与搜索；配置提醒弹窗支持内置规则预览。
+- 网页版同步支持以上节日类型与图标。
+
 * Mon Dec 21 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.5.1-1
 - 修复长期待办误显示：月历/周历日期 key 未补零导致按字符串比较时落在
   2026-12-21～2026-12-30 区间内，提前（如 12 月 3 日）出现待办。

@@ -609,6 +609,163 @@ int main(int argc, char **argv) {
         pump(4);
     }
 
+    printf("\n[14] 内置节日分组 / 搜索 / 简介 与自定义类型图标\n");
+    {
+        /* 页2：分组头齐全（6 类），有搜索框，节气条目也在内置列表里 */
+        GList *gh = NULL, *srch = NULL;
+        GtkWidget *nb3 = NULL;
+        stack = g_list_append(NULL, win);
+        while (stack) {
+            GtkWidget *w = stack->data;
+            stack = g_list_remove(stack, w);
+            if (GTK_IS_NOTEBOOK(w)) nb3 = w;
+            if (GTK_IS_CONTAINER(w)) {
+                GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+                for (GList *i = ch; i; i = i->next) stack = g_list_append(stack, i->data);
+                g_list_free(ch);
+            }
+        }
+        g_list_free(stack);
+        if (nb3) { gtk_notebook_set_current_page(GTK_NOTEBOOK(nb3), 1); pump(4); }
+        collect_by_name(win, "grouphead", &gh);
+        collect_by_name(win, "builtinsearch", &srch);
+        int has_jq = 0, has_han = 0, has_hf = 0, has_ts = 0, has_intro = 0;
+        for (GList *i = gh; i; i = i->next) {
+            const char *t = gtk_label_get_text(GTK_LABEL(i->data));
+            if (!t) continue;
+            if (strstr(t, "二十四节气")) has_jq = 1;
+            if (strcmp(t, "汉传佛教节日") == 0) has_han = 1;
+            if (strstr(t, "斋日") != NULL) has_hf = 1;
+            if (strstr(t, "藏传佛教") != NULL) has_ts = 1;
+        }
+        printf("     分组头 %d 个，搜索框 %d 个\n", g_list_length(gh), g_list_length(srch));
+        CHECK(has_jq, "内置页有『二十四节气』分组");
+        CHECK(has_han, "内置页有『汉传佛教节日』分组");
+        CHECK(has_hf, "内置页有『汉传佛教每月斋日』分组");
+        CHECK(has_ts, "内置页有『藏传佛教殊胜日』分组");
+        CHECK(srch != NULL, "内置页有搜索框");
+        {
+            GList *ins = NULL;
+            collect_by_name(win, "festintro", &ins);
+            printf("     简介标签 %d 个\n", g_list_length(ins));
+            CHECK(g_list_length(ins) > 10, "内置节日行显示简介（>10）");
+            for (GList *i = ins; i && !has_intro; i = i->next) {
+                const char *t = gtk_label_get_text(GTK_LABEL(i->data));
+                if (t && *t) has_intro = 1;
+            }
+            g_list_free(ins);
+            CHECK(has_intro, "简介文字非空");
+        }
+        if (srch) {
+            /* 搜「清明」→ 只剩节气相关项；清空恢复 */
+            gtk_entry_set_text(GTK_ENTRY(srch->data), "清明");
+            pump(4);
+            GList *rb2 = NULL, *walk2 = g_list_append(NULL, win);
+            while (walk2) {
+                GtkWidget *w = walk2->data;
+                walk2 = g_list_remove(walk2, w);
+                if (GTK_IS_BUTTON(w)) {
+                    const char *lb = gtk_button_get_label(GTK_BUTTON(w));
+                    if (lb && strncmp(lb, "配置提醒", strlen("配置提醒")) == 0) rb2 = g_list_append(rb2, w);
+                }
+                if (GTK_IS_CONTAINER(w)) {
+                    GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+                    for (GList *i = ch; i; i = i->next) walk2 = g_list_append(walk2, i->data);
+                    g_list_free(ch);
+                }
+            }
+            g_list_free(walk2);
+            printf("     搜索『清明』后配置按钮 %d 个\n", g_list_length(rb2));
+            CHECK(g_list_length(rb2) > 0 && g_list_length(rb2) < 8, "搜索过滤生效（只留少量匹配项）");
+            g_list_free(rb2);
+            gtk_entry_set_text(GTK_ENTRY(srch->data), "");
+            pump(4);
+            GList *rb3 = NULL, *walk3 = g_list_append(NULL, win);
+            while (walk3) {
+                GtkWidget *w = walk3->data;
+                walk3 = g_list_remove(walk3, w);
+                if (GTK_IS_BUTTON(w)) {
+                    const char *lb = gtk_button_get_label(GTK_BUTTON(w));
+                    if (lb && strncmp(lb, "配置提醒", strlen("配置提醒")) == 0) rb3 = g_list_append(rb3, w);
+                }
+                if (GTK_IS_CONTAINER(w)) {
+                    GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+                    for (GList *i = ch; i; i = i->next) walk3 = g_list_append(walk3, i->data);
+                    g_list_free(ch);
+                }
+            }
+            g_list_free(walk3);
+            printf("     清空搜索后配置按钮 %d 个\n", g_list_length(rb3));
+            CHECK(g_list_length(rb3) >= 60, "清空搜索后恢复全部内置节日");
+            g_list_free(rb3);
+        }
+        g_list_free(gh);
+        g_list_free(srch);
+
+        /* 节气条目：内置列表中有节气规则（engine 层） */
+        char *bj = engine_builtin_json(e);
+        CHECK(strstr(bj, "\"jq-lichun\"") != NULL && strstr(bj, "\"category\":\"jieqi\"") != NULL,
+              "engine 内置列表含 24 节气规则");
+        CHECK(strstr(bj, "\"category\":\"hanfast\"") != NULL, "engine 内置列表含斋日规则");
+        CHECK(strstr(bj, "\"category\":\"tibspecial\"") != NULL, "engine 内置列表含藏传殊胜日规则");
+        free(bj);
+
+        /* 自定义类型：类型下拉可选「纪念日」，保存后 type/icon= memorial */
+        if (nb3) { gtk_notebook_set_current_page(GTK_NOTEBOOK(nb3), 0); pump(4); }
+        GList *kinds = NULL;
+        collect_by_name(win, "festkind", &kinds);
+        CHECK(kinds != NULL, "表单有『类型』下拉");
+        if (kinds) {
+            GtkWidget *kind = kinds->data;
+            GtkWidget *nm = find_entry(win);
+            if (nm) gtk_entry_set_text(GTK_ENTRY(nm), "测试纪念日乙");
+            gtk_combo_box_set_active(GTK_COMBO_BOX(kind), 1);
+            pump(2);
+            GtkWidget *save2 = NULL;
+            GList *stk2 = g_list_append(NULL, win);
+            while (stk2 && !save2) {
+                GtkWidget *w = stk2->data;
+                stk2 = g_list_remove(stk2, w);
+                if (GTK_IS_BUTTON(w) && !GTK_IS_CHECK_BUTTON(w)) {
+                    const char *lb = gtk_button_get_label(GTK_BUTTON(w));
+                    if (lb && strcmp(lb, "保存") == 0) { save2 = w; break; }
+                }
+                if (GTK_IS_CONTAINER(w)) {
+                    GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+                    for (GList *i = ch; i; i = i->next) stk2 = g_list_append(stk2, i->data);
+                    g_list_free(ch);
+                }
+            }
+            g_list_free(stk2);
+            if (save2) {
+                click(save2);
+                pump(3);
+                char *cl = engine_custom_list(e);
+                Json *ca = json_parse(cl, NULL, 0);
+                CHECK(strcmp(json_get_str(ca, "0.type"), "memorial") == 0, "保存的类型为纪念日");
+                CHECK(strcmp(json_get_str(ca, "0.icon"), "memorial") == 0, "纪念日带 memorial 图标");
+                /* 清理 */
+                const char *id = json_get_str(ca, "0.id");
+                if (id && *id) { char *er = engine_custom_remove(e, id); if (er) free(er); }
+                json_free(ca);
+                free(cl);
+            }
+            /* 有类型图标控件（资产存在时应加载成 pixbuf） */
+            GList *ic = NULL;
+            collect_by_name(win, "festicon", &ic);
+            CHECK(ic != NULL, "表单有类型图标预览控件");
+            if (ic && gtk_image_get_storage_type(GTK_IMAGE(ic->data)) != GTK_IMAGE_EMPTY) {
+                printf("     类型图标已加载：%d\n", gtk_image_get_storage_type(GTK_IMAGE(ic->data)));
+            }
+            g_list_free(ic);
+            g_list_free(kinds);
+        }
+        /* 节气预览：engine_builtin_preview_json 支持 jieqi 规则 */
+        char *pv = engine_builtin_preview_json(e, "jq-dongzhi", "{\"remindDays\":[0]}", "2026-12-01");
+        CHECK(pv && strstr(pv, "2026-12-22") != NULL, "节气预览能算出 2026 冬至 12-22");
+        free(pv);
+    }
+
     mainwin_destroy(mw);
     engine_free(e);
     g_unlink(store);

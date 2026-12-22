@@ -24,10 +24,38 @@
 
   var FILTER_NAME = { jq: '节气', lunar: '农历节日', tibetan: '藏历节日', custom: '自定义节日' };
 
-  // 图例开关：自定义节日按 custom 归类，其余按农历/藏历归类
+  // 小工具：HTML 转义（节日名/说明可能含 & < >）
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  // 图例开关：自定义节日按 custom；节气按 jq；汉传/藏传佛教节日按农历或藏历归类；
+  // 静斋（level==='quiet'）与普通节日同属农历/藏历，由页面弱化显示。
   function typeOn(ruleOrFest) {
-    var k = ruleOrFest.custom ? 'custom' : ruleOrFest.calendar;
+    if (!ruleOrFest) return true;
+    if (ruleOrFest.custom) return state.filters.custom !== false;
+    if (ruleOrFest.calendar === 'jieqi') return state.filters.jq !== false;
+    var k = ruleOrFest.calendar === 'tibetan' ? 'tibetan' : 'lunar';
     return state.filters[k] !== false;
+  }
+
+  // 自定义类型标签/图标
+  function festType(r) {
+    if (!r) return 'birthday';
+    if (r.type === 'memorial') return 'memorial';
+    if (r.type === 'birthday') return 'birthday';
+    if (r.custom) return 'birthday';
+    return '';
+  }
+  function festIconHtml(r, size) {
+    var t = festType(r);
+    if (!t) return '';
+    var src = 'assets/' + t + '.png';
+    var alt = t === 'memorial' ? '纪念日' : '生日';
+    return '<img class="ficon" src="' + src + '" alt="' + alt + '" width="' + (size || 14)
+      + '" height="' + (size || 14) + '" title="' + alt + '">';
   }
 
   /* ---------------- 每日轮换背景 ---------------- */
@@ -199,7 +227,7 @@
       + (L.yearGanZhi ? L.yearGanZhi + L.zodiac + '年 · ' : '')
       + (lunarRange ? lunarRange + ' · ' : '')
       + '今日农历 <b>' + L.monthLabel + L.dayLabel + '</b>'
-      + (L.jieQi ? ' · ' + L.jieQi : '')
+      + ((L.jieQi && Festivals.jieqiVisible(L.jieQi)) ? ' · ' + L.jieQi : '')
       + '</div>';
 
     // 第 3 行：藏历年（17绕迥火马年）在最前，其次本月月范围、今日藏历
@@ -217,9 +245,12 @@
     }
 
     var fs = Festivals.festivalsOn(d).filter(typeOn);
-    if (fs.length) {
-      html += '<div class="lines" style="margin-top:3px">' + fs.map(function (f) {
-        return '<span style="color:var(--gold)">' + f.name + '</span>';
+    // 静斋（十斋日等）只在没有正节时显示，避免把正节挤掉
+    var loud = fs.filter(function (f) { return !f.quiet; });
+    var showFs = loud.length ? loud : fs.slice(0, 1);
+    if (showFs.length) {
+      html += '<div class="lines" style="margin-top:3px">' + showFs.map(function (f) {
+        return '<span style="color:var(--gold)">' + esc(f.name) + '</span>';
       }).join(' · ') + '</div>';
     }
     $('#todayBox').innerHTML = html;
@@ -259,7 +290,14 @@
       function festMark(f) {
         var shape = f.custom ? 'square' : 'circle';
         var color = f.custom ? 'custom' : f.calendar;
+        if (f.calendar === 'jieqi') color = 'jq';
+        else if (f.category === 'han' || f.category === 'hanfast') color = 'han';
+        else if (f.category === 'tibspecial') color = 'tibspecial';
         return mark(shape + ' ' + color, f.name);
+      }
+      function festText(f) {
+        var icon = f.custom ? festIconHtml(f, 11) : '';
+        return icon + esc(f.short || f.name);
       }
       // 文本与标记分栏，标记统一贴行末（右端）对齐，长文本省略号不挤走标记
       function row(cls, text, mk, title) {
@@ -267,22 +305,29 @@
           + '><span class="tx">' + text + '</span>' + (mk || '') + '</div>';
       }
 
+      // 农历行：节气优先（受图例与内置启停控制），其次农历节日，最后日名
+      var jqOn = state.showFest && state.filters.jq !== false
+        && info.lunar.jieQi && Festivals.jieqiVisible(info.lunar.jieQi);
+      // 静斋（十斋日等）不占正节位置：有正节时最多额外带一条弱化显示
+      var loud = fs.filter(function (f) { return !f.quiet; });
+      var quietFs = fs.filter(function (f) { return f.quiet; });
+      var quietShown = 0;
+
       // 按历法把节日分到各自的行，避免藏历节日挤到农历行里误导
-      var festLunar = fs.filter(function (f) { return f.calendar === 'lunar'; });
-      var festTib = fs.filter(function (f) { return f.calendar === 'tibetan'; });
+      var festLunar = loud.filter(function (f) { return f.calendar === 'lunar'; });
+      var festTib = loud.filter(function (f) { return f.calendar === 'tibetan'; });
       var shownLunar = null, shownTib = null;
 
-      // 农历行：节气优先，其次农历节日，最后日名
       if (state.showLunar) {
-        if (state.filters.jq && info.lunar.jieQi) {
-          inner += row('jq', '农·' + info.lunar.jieQi,
+        if (jqOn) {
+          inner += row('jq', '农·' + esc(info.lunar.jieQi),
             mark('diamond jq', '节气 ' + info.lunar.jieQi));
         } else if (festLunar.length) {
           shownLunar = festLunar[0];
-          inner += row('ln isfest', '农·' + (shownLunar.short || shownLunar.name),
+          inner += row('ln isfest', '农·' + festText(shownLunar),
             festMark(shownLunar));
         } else {
-          inner += row('ln', '农·' + info.lunar.short);
+          inner += row('ln', '农·' + esc(info.lunar.short));
         }
       }
 
@@ -298,21 +343,30 @@
         if (festTib.length) {
           shownTib = festTib[0];
           inner += row('fntib',
-            '藏·' + (shownTib.short || shownTib.name)
+            '藏·' + festText(shownTib)
               + (festTib.length > 1 ? ' +' + (festTib.length - 1) : ''),
             festMark(shownTib),
             festTib.map(function (f) { return f.name; }).join('、'));
         }
       }
 
-      // 仍有余量时，把没显示出来的节日名折叠成一行（按各自历法加前缀）
-      var rest = fs.filter(function (f) { return f !== shownLunar && f !== shownTib; });
+      // 仍有余量时，把没显示出来的正节折叠成一行（按各自历法加前缀）
+      var rest = loud.filter(function (f) { return f !== shownLunar && f !== shownTib; });
       if (rest.length) {
         var rp = rest[0].calendar === 'tibetan' ? '藏·' : '农·';
         inner += row('fnames',
-          rp + (rest[0].short || rest[0].name) + (rest.length > 1 ? ' +' + (rest.length - 1) : ''),
+          rp + festText(rest[0]) + (rest.length > 1 ? ' +' + (rest.length - 1) : ''),
           festMark(rest[0]),
-          fs.map(function (f) { return f.name; }).join('、'));
+          loud.map(function (f) { return f.name; }).join('、'));
+      }
+
+      // 静斋：每格最多一条，斜体弱化，不挤占正节位置
+      if (quietFs.length && !quietShown) {
+        var qf = quietFs[0];
+        inner += row('fnames quiet',
+          (qf.calendar === 'tibetan' ? '藏·' : '农·') + esc(qf.short || qf.name),
+          festMark(qf), qf.name);
+        quietShown++;
       }
 
       html += '<div class="' + cls.join(' ') + '" data-date="' + Cal.ymd(d) + '">' + inner + '</div>';
@@ -364,7 +418,8 @@
       }
     }
 
-    if (L.jieQi) {
+    var jqShow = L.jieQi && Festivals.jieqiVisible(L.jieQi);
+    if (jqShow) {
       html += '<div class="row"><span class="k">节气</span><span class="v"><span class="chip jq">' + L.jieQi + '</span></span></div>';
     } else {
       html += '<div class="row"><span class="k">节气</span><span class="v" style="font-size:12.5px;color:var(--ink-2)">'
@@ -373,10 +428,23 @@
 
     var fs = Festivals.festivalsOn(d).filter(typeOn);
     if (fs.length) {
+      var introHtml = '';
       html += '<div class="row"><span class="k">节日</span><span class="v"><span class="chips">'
         + fs.map(function (f) {
-          return '<span class="chip ' + (f.custom ? 'custom' : f.calendar) + '">' + f.name + '</span>';
+          var chipCls = 'chip ' + (f.custom ? 'custom' : f.calendar);
+          if (!f.custom) {
+            if (f.calendar === 'jieqi') chipCls = 'chip jq';
+            else if (f.category === 'han' || f.category === 'hanfast') chipCls = 'chip han';
+            else if (f.category === 'tibspecial') chipCls = 'chip tibspecial';
+          }
+          if (f.quiet) chipCls += ' quiet';
+          var icon = f.custom ? festIconHtml(f, 13) : '';
+          var tip = f.intro ? esc(f.intro) : '';
+          if (f.intro && f.custom) introHtml += '<div class="fintro"><b>' + esc(f.name) + '</b>：' + esc(f.intro) + '</div>';
+          return '<span class="' + chipCls + '"' + (tip ? ' title="' + tip + '"' : '') + '>'
+            + icon + esc(f.name) + '</span>';
         }).join('') + '</span></span></div>';
+      if (introHtml) html += introHtml;
     }
 
     html += '</div>';
@@ -431,7 +499,8 @@
     var tgt = Cal.info(d);
     var meta = [];
     if (r.rule.calendar === 'lunar') meta.push('农历' + tgt.lunar.monthLabel + tgt.lunar.dayLabel);
-    else if (tgt.tibetan) meta.push('藏历' + (tgt.tibetan.monthLeap ? '闰' : '') + tgt.tibetan.monthLabel + '月' + tgt.tibetan.dayLabel);
+    else if (r.rule.calendar === 'tibetan' && tgt.tibetan) meta.push('藏历' + (tgt.tibetan.monthLeap ? '闰' : '') + tgt.tibetan.monthLabel + '月' + tgt.tibetan.dayLabel);
+    else if (r.rule.calendar === 'jieqi' && tgt.lunar.jieQi) meta.push('节气' + tgt.lunar.jieQi);
     meta.push('公历' + (d.getMonth() + 1) + '/' + d.getDate());
 
     var dLabel, dUnit;
@@ -439,17 +508,27 @@
     else if (days === 1) { dLabel = '明天'; dUnit = ''; }
     else { dLabel = days; dUnit = '天后'; }
 
-    return '<div class="rem-item' + (days <= 1 ? ' hot' : '') + '">'
+    var cal = r.rule.calendar;
+    var bdg, bcls;
+    if (cal === 'jieqi') { bcls = 'jq'; bdg = '节气'; }
+    else if (r.rule.category === 'han' || r.rule.category === 'hanfast') { bcls = 'han'; bdg = '汉传'; }
+    else if (r.rule.category === 'tibspecial') { bcls = 'tibspecial'; bdg = '藏传'; }
+    else if (cal === 'lunar') { bcls = 'lunar'; bdg = '农'; }
+    else { bcls = 'tibetan'; bdg = '藏'; }
+    return '<div class="rem-item' + (days <= 1 ? ' hot' : '') + (r.rule.level === 'quiet' ? ' quiet' : '') + '">'
       + '<div class="rem-d"><b>' + dLabel + '</b>' + (dUnit ? '<span>' + dUnit + '</span>' : '') + '</div>'
-      + '<div class="rem-b"><div class="nm">' + r.rule.name
-      + '<span class="badge ' + r.rule.calendar + '">' + (r.rule.calendar === 'lunar' ? '农' : '藏') + '</span>'
+      + '<div class="rem-b"><div class="nm">' + esc(r.rule.name)
+      + '<span class="badge ' + bcls + '">' + bdg + '</span>'
       + (remindToday ? '<span class="badge" style="background:var(--green);color:#fff">今天提醒</span>' : '')
-      + '</div><div class="mt">' + meta.join(' · ') + '</div></div></div>';
+      + '</div><div class="mt">' + meta.join(' · ') + '</div>'
+      + (r.rule.intro ? '<div class="mt">' + esc(r.rule.intro) + '</div>' : '')
+      + '</div></div>';
   }
 
   function renderReminders() {
     var byType = function (r) { return typeOn(r.rule); };
-    var side = Festivals.nextList(today, 45).filter(byType);
+    var side = Festivals.nextList(today, 45).filter(byType)
+      .filter(function (r) { return r.rule.level !== 'quiet'; });
     var remindToday = {};
     Festivals.upcoming(today, 1).filter(byType).forEach(function (r) { remindToday[r.rule.id] = true; });
 
@@ -457,7 +536,8 @@
       ? side.slice(0, 8).map(function (r) { return remItemHtml(r, true, remindToday[r.rule.id]); }).join('')
       : '<div class="empty">近期没有节日</div>';
 
-    var full = Festivals.nextList(today, 180).filter(byType);
+    var full = Festivals.nextList(today, 180).filter(byType)
+      .filter(function (r) { return r.rule.level !== 'quiet'; });
     $('#remFull').innerHTML = full.length
       ? full.map(function (r) { return remItemHtml(r, false, remindToday[r.rule.id]); }).join('')
       : '<div class="empty">未来 180 天没有节日</div>';
@@ -502,12 +582,15 @@
   function renderCustomList() {
     var list = Festivals.getCustom();
     $('#customList').innerHTML = list.length ? list.map(function (c) {
+      var type = c.type === 'memorial' ? 'memorial' : 'birthday';
+      var typeName = type === 'memorial' ? '纪念日' : '生日';
       var calName = c.calendar === 'lunar' ? '农历' : '藏历';
       var when = c.everyMonth ? '每月' : calName + (c.month) + '月';
       when += c.day + '日' + (c.leap ? '（仅闰月）' : '');
       var rem = (c.remindDays || [0]).map(function (n) { return n === 0 ? '当天' : n + '天前'; }).join('、');
       return '<div class="ritem' + (c.enabled === false ? ' off' : '') + '">'
-        + '<div class="nm"><div class="t">' + c.name + ' <span class="tag custom">自定义</span></div>'
+        + '<div class="nm"><div class="t">' + festIconHtml(c, 15) + esc(c.name)
+        + ' <span class="tag ' + type + '">' + typeName + '</span></div>'
         + '<div class="s">' + when + ' · 提醒 ' + rem + '</div></div>'
         + '<div class="ops">'
         + '<button class="btn ghost sm" data-act="toggle" data-id="' + c.id + '">' + (c.enabled === false ? '启用' : '停用') + '</button>'
@@ -540,28 +623,75 @@
     });
   }
 
+  /* 内置节日分组：按 category 归组，避免 calendar:'jieqi' 之类没有对应桶时报错 */
+  var BUILTIN_GROUPS = [
+    { key: 'lunar', title: '农历传统节日' },
+    { key: 'tibetan', title: '藏历传统节日' },
+    { key: 'jieqi', title: '二十四节气' },
+    { key: 'han', title: '汉传佛教节日' },
+    { key: 'hanfast', title: '汉传佛教每月斋日' },
+    { key: 'tibspecial', title: '藏传佛教殊胜日' }
+  ];
+  function builtinGroup(b) {
+    if (b.category) {
+      for (var i = 0; i < BUILTIN_GROUPS.length; i++)
+        if (BUILTIN_GROUPS[i].key === b.category) return b.category;
+    }
+    if (b.calendar === 'tibetan') return 'tibetan';
+    if (b.calendar === 'jieqi') return 'jieqi';
+    return 'lunar';
+  }
+  function remindDaysText(rd) {
+    if (!Array.isArray(rd) || !rd.length) return '不提醒';
+    return rd.map(function (n) { return n === 0 ? '当天' : n + '天前'; }).join('、');
+  }
+  function builtinTag(b) {
+    var cat = b.category || builtinGroup(b);
+    if (cat === 'jieqi') return { cls: 'jq', text: '节气' };
+    if (cat === 'han') return { cls: 'han', text: '汉传' };
+    if (cat === 'hanfast') return { cls: 'hanfast', text: '斋日' };
+    if (cat === 'tibspecial') return { cls: 'tibspecial', text: '藏传' };
+    if (b.calendar === 'tibetan') return { cls: 'tibetan', text: '藏' };
+    return { cls: 'lunar', text: '农' };
+  }
+
   function renderBuiltinList() {
-    var groups = { lunar: [], tibetan: [] };
-    Festivals.builtin.forEach(function (b) { groups[b.calendar].push(b); });
+    var groups = {};
+    BUILTIN_GROUPS.forEach(function (g) { groups[g.key] = []; });
+    Festivals.builtin.forEach(function (b) {
+      var k = builtinGroup(b);
+      if (!groups[k]) groups[k] = [];
+      groups[k].push(b);
+    });
     $('#builtinCnt').textContent = '共 ' + Festivals.builtin.length + ' 条';
 
     function block(title, arr) {
       if (!arr.length) return '';
       return '<h4 class="grp">' + title + '</h4>' + arr.map(function (b) {
         var off = Festivals.isDisabled(b.id);
-        var when = b.everyMonth ? '每月' + b.day + '日' : b.month + '月' + b.day + '日';
-        return '<div class="ritem' + (off ? ' off' : '') + '">'
-          + '<div class="nm"><div class="t">' + b.name + ' <span class="tag ' + b.calendar + '">'
-          + (b.calendar === 'lunar' ? '农' : '藏') + '</span></div>'
-          + '<div class="s">' + when + ' · 提醒 ' + (b.remindDays || [0]).map(function (n) {
-            return n === 0 ? '当天' : n + '天前';
-          }).join('、') + '</div></div>'
+        var eff = Festivals.builtinEffective(b.id);
+        var d = Festivals.describe(eff);
+        var tag = builtinTag(b);
+        var isQuiet = b.level === 'quiet';
+        var custom = Festivals.builtinRemind(b.id);
+        var rd = eff.remindDays === undefined ? [0] : eff.remindDays;
+        var rtxt = remindDaysText(rd);
+        if (custom && custom.remindTime) rtxt += ' ' + custom.remindTime;
+        return '<div class="ritem' + (off ? ' off' : '') + (isQuiet ? ' quiet' : '') + '">'
+          + '<div class="nm"><div class="t">' + esc(b.name)
+          + ' <span class="tag ' + tag.cls + '">' + tag.text + '</span></div>'
+          + '<div class="s">' + esc(d.when) + ' · 提醒 ' + esc(rtxt)
+          + (custom ? ' · 已自定义' : '') + '</div>'
+          + (eff.intro ? '<div class="s fintro">' + esc(eff.intro) + '</div>' : '')
+          + '</div>'
           + '<div class="ops"><button class="btn ghost sm" data-bid="' + b.id + '">'
           + (off ? '启用' : '停用') + '</button></div></div>';
       }).join('');
     }
 
-    $('#builtinList').innerHTML = block('农历', groups.lunar) + block('藏历', groups.tibetan);
+    $('#builtinList').innerHTML = BUILTIN_GROUPS.map(function (g) {
+      return block(g.title, groups[g.key] || []);
+    }).join('');
 
     $$('#builtinList [data-bid]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -571,6 +701,7 @@
         renderReminders();
         renderGrid();
         renderDetail();
+        renderToday();
       });
     });
   }
@@ -584,6 +715,7 @@
     $('#fMonth').value = c.month || 1;
     $('#fDay').value = c.day;
     $('#fName').value = c.name;
+    if ($('#fKind')) $('#fKind').value = c.type === 'memorial' ? 'memorial' : 'birthday';
     $('#fLeap').checked = !!c.leap;
     $('#fEvery').checked = !!c.everyMonth;
     $$('#fRemind input').forEach(function (inp) {
@@ -599,6 +731,7 @@
   function resetForm() {
     state.editingId = null;
     $('#fName').value = '';
+    if ($('#fKind')) $('#fKind').value = 'birthday';
     $('#fLeap').checked = false;
     $('#fEvery').checked = false;
     $$('#fRemind input').forEach(function (inp) {
@@ -618,6 +751,7 @@
 
     var payload = {
       calendar: $('#fCal').value,
+      type: ($('#fKind') && $('#fKind').value === 'memorial') ? 'memorial' : 'birthday',
       month: Number($('#fMonth').value),
       day: Number($('#fDay').value),
       name: name,
@@ -626,6 +760,7 @@
       everyMonth: $('#fEvery').checked,
       level: 'custom'
     };
+    payload.icon = payload.type;
 
     if (state.editingId) {
       Festivals.updateRule(state.editingId, payload);

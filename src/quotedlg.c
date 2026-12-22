@@ -615,7 +615,7 @@ static void rebuild_items(QuoteDlg *d) {
         return;
     }
     char buf[160];
-    snprintf(buf, sizeof(buf), "%s（%d 条）",
+    snprintf(buf, sizeof(buf), "%s（共 %d 条）",
              quotes_group_name(d->q, d->sel_group),
              quotes_item_count(d->q, d->sel_group));
     gtk_label_set_text(GTK_LABEL(d->item_title), buf);
@@ -632,6 +632,16 @@ static void rebuild_items(QuoteDlg *d) {
     for (int ii = 0; ii < n; ii++) {
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
         gtk_widget_set_name(row, "qrow");
+
+        /* 行号单独成列：右对齐等宽，多行条目时只对齐首行，不污染正文 */
+        char numbuf[24];
+        snprintf(numbuf, sizeof(numbuf), "%d.", ii + 1);
+        GtkWidget *num = gtk_label_new(numbuf);
+        gtk_widget_set_name(num, "qnum");
+        gtk_label_set_xalign(GTK_LABEL(num), 1.0);
+        gtk_widget_set_valign(num, GTK_ALIGN_START);
+        gtk_box_pack_start(GTK_BOX(row), num, FALSE, FALSE, 2);
+
         GtkWidget *lab = gtk_label_new(quotes_item_get(d->q, d->sel_group, ii));
         gtk_widget_set_name(lab, "qitem");
         gtk_label_set_xalign(GTK_LABEL(lab), 0.0);

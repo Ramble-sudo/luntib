@@ -1,5 +1,5 @@
 Name:           luntib-web
-Version:        1.5.1
+Version:        1.6.0
 Release:        1%{?dist}
 Summary:        Browser-based offline lunar & Tibetan calendar
 BuildArch:      noarch
@@ -40,6 +40,10 @@ install -Dm644 pack/luntib-web.svg %{buildroot}/usr/share/icons/hicolor/scalable
 /usr/share/luntib-web/
 
 %changelog
+* Tue Dec 22 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.6.0-1
+- 网页版同步：新增内置节日（二十四节气、汉传斋日/佛教节日、藏传殊胜日）、
+  自定义节日生日/纪念日类型与小图标、节日分组/搜索与弱化显示。
+
 * Mon Dec 21 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.5.1-1
 - 跟随桌面版同步版本号，无网页功能改动。
 

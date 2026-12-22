@@ -20,6 +20,7 @@
 #include "mainwin.h"
 #include "widget.h"
 #include "json.h"
+#include "jieqi.h"
 #include <gtk/gtk.h>
 #include <libayatana-appindicator/app-indicator.h>
 #include <libnotify/notify.h>
@@ -40,7 +41,9 @@ static Engine *g_engine = NULL;
 static AppIndicator *g_indicator = NULL;
 static MainWin *g_mainwin = NULL;
 static GtkWidget *g_widget = NULL;
+static GtkWidget *g_widget_item = NULL;   /* 托盘「显示桌面挂件」勾选菜单项 */
 static char g_last_day[32] = "";
+static JieqiModel *g_jieqi = NULL;
 static int  g_last_hour = -1;   /* 提示语按小时更新用 */
 static gboolean g_want_mainwin = FALSE;   /* 本次启动是否要立刻开主界面 */
 static gboolean g_first_activate = TRUE;  /* 是否还没处理过首次 activate */
@@ -216,13 +219,24 @@ static void on_menu_refresh(GtkMenuItem *item, gpointer data) {
     refresh_everything();
 }
 
+static void on_menu_widget(GtkCheckMenuItem *item, gpointer data);
+
+/* 浮窗显隐变化（浮窗右键「隐藏挂件」/ 托盘恢复）统一同步菜单勾选 */
+static void on_widget_visibility(gboolean visible, gpointer data) {
+    (void)data;
+    if (!g_widget_item) return;
+    g_signal_handlers_block_by_func(g_widget_item, on_menu_widget, NULL);
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(g_widget_item), visible);
+    g_signal_handlers_unblock_by_func(g_widget_item, on_menu_widget, NULL);
+}
+
 static void on_menu_widget(GtkCheckMenuItem *item, gpointer data) {
     (void)data;
     if (!g_widget) return;
     if (gtk_check_menu_item_get_active(item)) {
         widget_show(g_widget);
     } else {
-        gtk_widget_hide(g_widget);
+        widget_hide(g_widget);
     }
 }
 
@@ -256,10 +270,11 @@ static GtkWidget *build_menu(GApplication *app) {
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
-    item = gtk_check_menu_item_new_with_label("显示桌面挂件");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), TRUE);
-    g_signal_connect(item, "activate", G_CALLBACK(on_menu_widget), NULL);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    g_widget_item = gtk_check_menu_item_new_with_label("显示桌面挂件");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(g_widget_item),
+                                   g_widget && gtk_widget_get_visible(g_widget));
+    g_signal_connect(g_widget_item, "toggled", G_CALLBACK(on_menu_widget), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), g_widget_item);
 
     item = gtk_menu_item_new_with_label("立即刷新");
     g_signal_connect(item, "activate", G_CALLBACK(on_menu_refresh), NULL);
@@ -497,11 +512,14 @@ static gboolean check_reminders(gpointer data) {
     free(js);
     if (!root) return G_SOURCE_CONTINUE;
 
+    int jieqi_fired = 0;
     for (int i = 0; i < json_len(root); i++) {
         const Json *it = json_at(root, i);
         if (!it) continue;
         const char *id = json_get_str(it, "id");
         const char *name = json_get_str(it, "name");
+        const char *cal = json_get_str(it, "calendar");
+        int is_jieqi = (cal && strcmp(cal, "jieqi") == 0);
         int due = parse_hhmm(json_get_str(it, "remindTime"));
         int repeat = json_get_bool(it, "repeat") ? 1 : 0;
         int rmin = json_get_int(it, "repeatMin");
@@ -526,15 +544,41 @@ static gboolean check_reminders(gpointer data) {
         gchar *body;
         if (custom && custom[0])
             body = g_strdup(custom);
+        else if (is_jieqi)
+            body = g_strdup_printf("今天是二十四节气：%s", name);
         else
             body = g_strdup_printf("今天是 %s", name);
-        fire_notification("藏汉双历 · 节日提醒", body);
+        fire_notification(is_jieqi ? "藏汉双历 · 节气提醒" : "藏汉双历 · 节日提醒", body);
         g_free(body);
+        if (is_jieqi) jieqi_fired = 1;
 
         st->first_min = (st->first_min < 0) ? cur_min : st->first_min;
         st->last_min = cur_min;
     }
     json_free(root);
+
+    /* 兼容旧版 jieqi.json 的「节气桌面提醒」总开关：节气现已并入内置节日管理，
+     * 可在每个节气上单独配置提醒（calendar=='jieqi'，走上面的统一流程）。
+     * 若用户仍开着旧开关且当天没有节气规则触发，则按旧时刻补发一次，
+     * 与已触发的节气规则不重复提醒。 */
+    const JieqiCfg *jc = jieqi_get(g_jieqi);
+    if (!jieqi_fired && jc && jc->remind) {
+        char *panel = engine_panel_json(g_engine);
+        Json *pj = json_parse(panel, NULL, 0);
+        const char *jq = pj ? json_get_str(pj, "jieQi") : "";
+        if (jq[0] && cur_min >= parse_hhmm(jc->remind_time)) {
+            RemState *st = rem_find("jieqi", today);
+            if (st && st->first_min < 0) {
+                gchar *body = g_strdup_printf("今天是二十四节气：%s", jq);
+                fire_notification("藏汉双历 · 节气提醒", body);
+                g_free(body);
+                st->first_min = cur_min;
+                st->last_min = cur_min;
+            }
+        }
+        if (pj) json_free(pj);
+        free(panel);
+    }
     return G_SOURCE_CONTINUE;
 }
 
@@ -573,10 +617,13 @@ static void on_startup(GApplication *app, gpointer data) {
         return;
     }
 
-    /* 挂件与主窗口共享同一个引擎 */
+    /* 挂件与主窗口共享同一个引擎与节气配置 */
+    g_jieqi = jieqi_new(NULL);
     g_widget = widget_create(g_engine, widget_open_cb, NULL);
     /* 浮窗右键退出 → 退出整个 GtkApplication */
     widget_set_quit_cb(widget_quit_cb, app);
+    /* 浮窗显隐与托盘菜单「显示桌面挂件」双向同步 */
+    widget_set_visibility_cb(on_widget_visibility, NULL);
     /* 待办提醒走与节日提醒相同的桌面通知通道 */
     widget_set_notify_cb(g_widget, on_widget_notify, NULL);
 
@@ -634,6 +681,7 @@ static void on_shutdown(GApplication *app, gpointer data) {
     (void)data;
     if (g_mainwin) { mainwin_destroy(g_mainwin); g_mainwin = NULL; }
     if (g_widget) { gtk_widget_destroy(g_widget); g_widget = NULL; }
+    if (g_jieqi) { jieqi_free(g_jieqi); g_jieqi = NULL; }
     if (g_engine) { engine_free(g_engine); g_engine = NULL; }
     /* 与 on_startup 里的 hold 配对。少了这一步，退出时仍能走完（进程结束会
      * 回收），但 release 是 GApplication 的契约，留着以免将来加入"热重启"

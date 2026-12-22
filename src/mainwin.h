@@ -44,6 +44,9 @@ GtkWidget *mainwin_widget(MainWin *mw);
 /* 取引擎句柄（节日管理对话框需要）。 */
 Engine *mainwin_engine(MainWin *mw);
 
+/* 取资源目录（assets/ 所在路径，节日管理对话框读取生日/纪念日图标用）。 */
+const char *mainwin_asset_dir(MainWin *mw);
+
 /* 打开节日管理对话框。重复调用只会把已有对话框提到前面。 */
 void mainwin_open_festivals(MainWin *mw);
 

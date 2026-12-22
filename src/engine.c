@@ -40,7 +40,8 @@ static char *take_string(duk_context *ctx) {
 static int push_fn(duk_context *ctx, const char *src);
 
 /* 加载一段 JS 字符串常量，求值后弹栈 */
-static int eval_embedded(duk_context *ctx, const char *src, const char *label) {    duk_push_string(ctx, src);
+static int eval_embedded(duk_context *ctx, const char *src, const char *label) {
+    duk_push_string(ctx, src);
     if (duk_peval(ctx) != 0) {
         fprintf(stderr, "[engine] %s 加载失败: %s\n", label, duk_safe_to_string(ctx, -1));
         duk_pop(ctx);
@@ -49,6 +50,36 @@ static int eval_embedded(duk_context *ctx, const char *src, const char *label) {
     duk_pop(ctx);
     return 0;
 }
+
+/* 公共 JS 片段：把某天命中的节日整理成对外结构（_festMap）。
+ * kind 过滤：'show' 排除节气（节气在界面另外一行显示）；'all' 全要。
+ * 同一节日（alias/dup/同名同日历）在当天只保留一条高优先级，避免重复。 */
+#define JS_FEST_MAP \
+    "  function festMap(info, kind){\n" \
+    "    var raw = Festivals.festivalsOn(info);\n" \
+    "    var out = [];\n" \
+    "    for (var i = 0; i < raw.length; i++) {\n" \
+    "      var f = raw[i];\n" \
+    "      if (kind !== 'all' && f.calendar === 'jieqi') continue;\n" \
+    "      var dup = false;\n" \
+    "      for (var j = 0; j < out.length; j++) {\n" \
+    "        var g = out[j];\n" \
+    "        if (g.id && f.id && g.id === f.id) { dup = true; break; }\n" \
+    "        if (g.calendar === f.calendar && (g.name === f.name || g.short === f.short)) { dup = true; break; }\n" \
+    "      }\n" \
+    "      if (dup) continue;\n" \
+    "      /* 同名节日已在前面出现（不同日历或同类别名）：只保留先出现的高优先级一条 */\n" \
+    "      for (var k = 0; k < out.length; k++) {\n" \
+    "        if (out[k].name === f.name) { dup = true; break; }\n" \
+    "      }\n" \
+    "      if (dup) continue;\n" \
+    "      out.push({ id: f.id, name: f.name, short: f.short, calendar: f.calendar,\n" \
+    "                 level: f.level, custom: !!f.custom, type: f.type || '',\n" \
+    "                 icon: f.icon || '', intro: f.intro || '', category: f.category || '',\n" \
+    "                 quiet: !!f.quiet });\n" \
+    "    }\n" \
+    "    return out;\n" \
+    "  }\n"
 
 /* ---------- 初始化 ---------- */
 Engine *engine_new(const char *config_dir) {
@@ -112,6 +143,14 @@ Engine *engine_new(const char *config_dir) {
         return NULL;
     }
 
+    /* 4) 公共节日映射函数 */
+    if (eval_embedded(ctx,
+        "(function(){\n" JS_FEST_MAP "  window.__festMap = festMap;\n})()",
+        "festMap")) {
+        engine_free(e);
+        return NULL;
+    }
+
     return e;
 }
 
@@ -153,12 +192,21 @@ char *engine_tooltip_text(Engine *e) {
         "  var lines = [];\n"
         "  lines.push(d.getFullYear()+'年'+(d.getMonth()+1)+'月'+d.getDate()+'日 周'+WD[d.getDay()]);\n"
         "  lines.push('农历 ' + (L.yearGanZhi||'') + (L.zodiac||'') + '年 ' + L.monthLabel + L.dayLabel\n"
-        "    + (L.jieQi ? ' · ' + L.jieQi : ''));\n"
+        "    + ((L.jieQi && Festivals.jieqiVisible(L.jieQi)) ? ' · ' + L.jieQi : ''));\n"
         "  if (T) lines.push('藏历 ' + (T.rabByung||'') + '绕迥' + (T.yearName||'') + ' ' + (T.monthTheme||'') + '月' + T.dayLabel);\n"
-        "  var fs = Festivals.festivalsOn(info);\n"
+        "  var allF = __festMap(info, 'show');\n"
+        "  var loudF = allF.filter(function(f){ return !f.quiet; });\n"
+        "  var fs = loudF.length ? loudF : allF.slice(0, 1);\n"
         "  lines.push(fs.length ? ('今日节日 ' + fs.map(function(f){return f.name;}).join('、')) : '今日节日 无');\n"
         "  var nx = Festivals.nextList(d, 30);\n"
-        "  if (nx.length) lines.push('近期 ' + nx[0].rule.name + ' · ' + (nx[0].daysLeft===0?'今天':nx[0].daysLeft+'天后'));\n"
+        "  for (var i = 0; i < nx.length; i++) {\n"
+        "    var r = nx[i].rule;\n"
+        "    if (r.calendar === 'jieqi' && !Festivals.jieqiVisible(r.name)) continue;\n"
+        "    if (r.calendar === 'jieqi') continue;\n"
+        "    if (r.level === 'quiet') continue;\n"
+        "    lines.push('近期 ' + r.name + ' · ' + (nx[i].daysLeft===0?'今天':nx[i].daysLeft+'天后'));\n"
+        "    break;\n"
+        "  }\n"
         "  return lines.join('\\n');\n"
         "})()";
     if (duk_peval_string(e->ctx, JS) != 0) {
@@ -182,8 +230,17 @@ char *engine_panel_json(Engine *e) {
         "  var mLast = new Date(d.getFullYear(), d.getMonth()+1, 0);\n"
         "  var fInfo = Cal.info(mFirst), lInfo = Cal.info(mLast);\n"
         "  function range(a,b){ if(!a&&!b) return ''; if(!b||a===b) return a||b; return a+' — '+b; }\n"
-        "  var todayFs = Festivals.festivalsOn(info);\n"
-        "  var upcoming = Festivals.nextList(d, 60).slice(0, 12);\n"
+        "  var allTodayFs = __festMap(info, 'show');\n"
+        "  var loudTodayFs = allTodayFs.filter(function(f){ return !f.quiet; });\n"
+        "  var todayFs = loudTodayFs.length ? loudTodayFs : allTodayFs.slice(0, 1);\n"
+        "  var allNext = Festivals.nextList(d, 60);\n"
+        "  var upcoming = [];\n"
+        "  for (var i = 0; i < allNext.length && upcoming.length < 12; i++) {\n"
+        "    var r = allNext[i].rule;\n"
+        "    if (r.calendar === 'jieqi') continue;\n"
+        "    if (r.level === 'quiet') continue;\n"
+        "    upcoming.push(allNext[i]);\n"
+        "  }\n"
         "  return JSON.stringify({\n"
         "    solar: d.getFullYear()+'年'+(d.getMonth()+1)+'月'+d.getDate()+'日',\n"
         "    weekday: WD[d.getDay()],\n"
@@ -191,13 +248,13 @@ char *engine_panel_json(Engine *e) {
         "    lunarMonthRange: range(fInfo.lunar.monthLabel, lInfo.lunar.monthLabel),\n"
         "    lunarDay: L.monthLabel + L.dayLabel,\n"
         "    ganZhi: (L.yearGanZhi||'')+'年 · '+(L.monthGanZhi||'')+'月 · '+(L.dayGanZhi||'')+'日',\n"
-        "    jieQi: L.jieQi || '',\n"
+        "    jieQi: Festivals.jieqiVisible(L.jieQi) ? (L.jieQi || '') : '',\n"
         "    nextJieQi: L.nextJieQi ? (L.nextJieQi.name+'（'+(function(s){var p=s.split('-');return (+p[1])+'月'+(+p[2])+'日';})(L.nextJieQi.date)+'）') : '',\n"
         "    tibetanYear: T ? ((T.rabByung||'')+'绕迥'+(T.yearName||'')) : '',\n"
         "    tibetanMonthRange: (fInfo.tibetan&&lInfo.tibetan) ? (fInfo.tibetan.monthLabel+'月 — '+lInfo.tibetan.monthLabel+'月') : '',\n"
         "    tibetanDay: T ? ((T.monthTheme||'')+'月'+T.dayLabel) : '',\n"
         "    tibetanFlags: T ? [T.monthLeap?'闰月':'', T.dayLeap?'闰日':'', T.dayMiss?'缺日':''].filter(Boolean).join(' · ') : '',\n"
-        "    todayFestivals: todayFs.map(function(f){ return { name: f.name, calendar: f.calendar, custom: !!f.custom }; }),\n"
+        "    todayFestivals: todayFs.map(function(f){ return { name: f.name, calendar: f.calendar, custom: !!f.custom, type: f.type || '', icon: f.icon || '' }; }),\n"
         "    upcoming: upcoming.map(function(r){\n"
         "      return { name: r.rule.name, calendar: r.rule.calendar, custom: !!r.rule.custom,\n"
         "               days: r.daysLeft, date: r.targetDate.getMonth()+1+'/'+r.targetDate.getDate() };\n"
@@ -234,6 +291,7 @@ char *engine_custom_add(Engine *e, const char *rule_json) {
         "(function(raw){\n"
         "  var rule = JSON.parse(raw);\n"
         "  rule.enabled = true; rule.level = 'custom';\n"
+        "  if (!rule.icon) rule.icon = rule.type === 'memorial' ? 'memorial' : 'birthday';\n"
         "  Festivals.addRule(rule);\n"
         "})") != 0) return take_string(ctx);
     duk_push_string(ctx, rule_json);
@@ -303,120 +361,32 @@ char *engine_builtin_set_remind(Engine *e, const char *id, const char *patch_jso
 }
 
 /* 预览某个节日规则的下几次日期（用于「提醒预览」）。
- * 用历法算术直接定位（农历走 LunarYear.getMonths + 儒略日，藏历走
- * Tibetan.toSolar），不逐日扫描，毫秒级返回；from_ymd 为空时用今天。
+ * 规则匹配逻辑统一在 festivals.js 的 Festivals.preview 里实现
+ * （支持节气 / 多日期 / 大小月 / 按月列表 / 整月 / 藏历多月）。
  * 返回 JSON：{ dates: [ { date:"YYYY-MM-DD", daysLeft:n } ...最多 4 个 ] }
- * 或 { dates: [], error: "..." }。 */
+ * 或 { dates: [] }。 */
 char *engine_rule_preview_json(Engine *e, const char *rule_json, const char *from_ymd) {
     if (!e) return strdup("{\"dates\":[]}");
     duk_context *ctx = e->ctx;
-    static const char *JS =
+    if (push_fn(ctx,
         "(function(raw, fromYmd){\n"
-        "  var rule = JSON.parse(raw);\n"
-        "  function pad(n){ return n < 10 ? '0'+n : ''+n; }\n"
-        "  function ymdOf(d){ return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }\n"
-        "  var p = fromYmd.split('-').map(Number);\n"
-        "  var today = new Date(p[0], p[1]-1, p[2]);\n"
-        "  var t0 = today.getTime();\n"
-        "  var out = [];\n"
-        "  function addDate(d){\n"
-        "    if (!d) return;\n"
-        "    var dd = new Date(d.getFullYear(), d.getMonth(), d.getDate());\n"
-        "    if (dd.getTime() < t0) return;\n"
-        "    for (var i = 0; i < out.length; i++) if (out[i].getTime() === dd.getTime()) return;\n"
-        "    out.push(dd);\n"
-        "  }\n"
-        "  var cal = rule.calendar === 'tibetan' ? 'tibetan' : 'lunar';\n"
-        "  if (cal === 'lunar') {\n"
-        "    var info0 = Cal.info(today);\n"
-        "    var y0 = info0.lunar ? info0.lunar.year : today.getFullYear();\n"
-        "    for (var yi = 0; yi < 5 && out.length < 4; yi++) {\n"
-        "      var ly = LunarYear.fromYear(y0 + yi);\n"
-        "      var ms = ly.getMonths();\n"
-        "      for (var i = 0; i < ms.length && out.length < 4; i++) {\n"
-        "        var m = ms[i];\n"
-        "        var mm = m.getMonth();\n"
-        "        var absM = Math.abs(mm);\n"
-        "        if (rule.month > 0 && absM !== rule.month) continue;\n"
-        "        if (rule.leap === true && mm > 0) continue;\n"
-        "        var dc = m.getDayCount();\n"
-        "        var day = rule.day;\n"
-        "        if (day > dc) {\n"
-        "          if (day === 30 && dc === 29 && rule.lastDayFallback) day = 29;\n"
-        "          else continue;\n"
-        "        }\n"
-        "        if (day < 1) continue;\n"
-        "        var sd = Solar.fromJulianDay(m.getFirstJulianDay() + day - 1);\n"
-        "        addDate(new Date(sd.getYear(), sd.getMonth()-1, sd.getDay()));\n"
-        "      }\n"
-        "    }\n"
-        "  } else {\n"
-        "    var ti0 = Cal.info(today).tibetan;\n"
-        "    var ty0 = ti0 ? ti0.year : 0;\n"
-        "    var months = [];\n"
-        "    if (!(rule.month > 0) || rule.everyMonth) { for (var q = 1; q <= 12; q++) months.push(q); }\n"
-        "    else months.push(rule.month);\n"
-        "    var wants = (rule.leap === true) ? [true] : (rule.leap === false ? [false] : [false, true]);\n"
-        "    function tibAdd(y, mo, dd) {\n"
-        "      var hits = [];\n"
-        "      if (rule.everyMonth || !(rule.month > 0)) {\n"
-        "        matches(y, mo, dd, undefined, hits);\n"
-        "      } else {\n"
-        "        for (var w = 0; w < wants.length; w++) matches(y, mo, dd, wants[w], hits);\n"
-        "      }\n"
-        "      hits.sort(function(a,b){ return a - b; });\n"
-        "      for (var i = 0; i < hits.length; i++) addDate(new Date(hits[i]));\n"
-        "    }\n"
-        "    function matches(y, mo, dd, wl, outArr) {\n"
-        "      if (typeof Tibetan.matchesInYear === 'function') {\n"
-        "        var arr = Tibetan.matchesInYear(y, mo, dd, wl);\n"
-        "        for (var i = 0; i < arr.length; i++)\n"
-        "          outArr.push(new Date(arr[i].getFullYear(), arr[i].getMonth(), arr[i].getDate()).getTime());\n"
-        "      } else {\n"
-        "        var g = Tibetan.toSolar(y, mo, dd, wl, undefined);\n"
-        "        if (g) outArr.push(new Date(g.getFullYear(), g.getMonth(), g.getDate()).getTime());\n"
-        "      }\n"
-        "    }\n"
-        "    for (var y = ty0; y <= ty0 + 4 && out.length < 4; y++) {\n"
-        "      for (var mi = 0; mi < months.length && out.length < 4; mi++) {\n"
-        "        var mo = months[mi];\n"
-        "        var before = out.length;\n"
-        "        tibAdd(y, mo, rule.day);\n"
-        "        if (out.length === before && rule.lastDayFallback)\n"
-        "          tibAdd(y, mo, Math.max(1, rule.day - 1));\n"
-        "      }\n"
-        "    }\n"
-        "  }\n"
-        "  out.sort(function(a,b){ return a - b; });\n"
-        "  var dates = out.slice(0, 4).map(function(d){\n"
-        "    return { date: ymdOf(d), daysLeft: Math.round((d.getTime() - t0) / 86400000) };\n"
-        "  });\n"
-        "  return JSON.stringify({ dates: dates });\n"
-        "})";
-    if (push_fn(ctx, JS) != 0) { duk_pop(ctx); return strdup("{\"dates\":[]}"); }
+        "  return JSON.stringify(Festivals.preview(raw, fromYmd || ''));\n"
+        "})") != 0) { duk_pop(ctx); return strdup("{\"dates\":[]}"); }
     duk_push_string(ctx, rule_json ? rule_json : "{}");
-    if (from_ymd && from_ymd[0]) {
-        duk_push_string(ctx, from_ymd);
-    } else {
-        /* 默认取本地今天 */
-        char today[48];
-        time_t now = time(NULL);
-        struct tm tmv;
-        localtime_r(&now, &tmv);
-        int ty = tmv.tm_year + 1900;
-        if (ty < 0) ty = 0; else if (ty > 9999) ty = 9999;
-        int tmo = tmv.tm_mon + 1;
-        if (tmo < 1) tmo = 1; else if (tmo > 12) tmo = 12;
-        int td = tmv.tm_mday;
-        if (td < 1) td = 1; else if (td > 31) td = 31;
-        snprintf(today, sizeof(today), "%04d-%02d-%02d", ty, tmo, td);
-        duk_push_string(ctx, today);
+    duk_push_string(ctx, from_ymd ? from_ymd : "");
+    if (duk_pcall(ctx, 2) != 0) {
+        fprintf(stderr, "[engine] preview 失败: %s\n", duk_safe_to_string(ctx, -1));
+        duk_pop(ctx);
+        return strdup("{\"dates\":[]}");
     }
-    if (duk_pcall(ctx, 2) != 0) { duk_pop(ctx); return strdup("{\"dates\":[]}"); }
     return take_string(ctx);
 }
 
 /* ---------- 完整界面所需接口 ---------- */
+
+/* 月历/周历每天命中的节日统一编码成对象数组：
+ * { name, short, calendar, level, custom, type, icon, category, quiet }。
+ * 节气已由 jieQi 字段单独携带，这里只含节日/节庆。 */
 
 /* 取某月整月数据。每日历法由 Cal.info 逐日计算，一次取整月比逐日取快得多。 */
 char *engine_month_json(Engine *e, int year, int month) {
@@ -424,20 +394,22 @@ char *engine_month_json(Engine *e, int year, int month) {
     duk_context *ctx = e->ctx;
     if (push_fn(ctx,
         "(function(y, m){\n"
+        "  function pad(n){ return n < 10 ? '0' + n : '' + n; }\n"
         "  var first = new Date(y, m - 1, 1);\n"
         "  var last = new Date(y, m, 0);\n"
         "  var n = last.getDate();\n"
         "  var today = new Date();\n"
-        "  function pad(n){ return n < 10 ? '0' + n : '' + n; }\n"
         "  var out = [];\n"
         "  for (var d = 1; d <= n; d++) {\n"
         "    var dt = new Date(y, m - 1, d);\n"
         "    var info = Cal.info(dt);\n"
         "    var L = info.lunar, T = info.tibetan;\n"
-        "    var fs = Festivals.festivalsOn(info).map(function(f){\n"
+        "    var fs = __festMap(info, 'show').map(function(f){\n"
         "      return { name: f.name, short: f.short, calendar: f.calendar,\n"
-        "               level: f.level, custom: !!f.custom };\n"
+        "               level: f.level, custom: !!f.custom, type: f.type || '', icon: f.icon || '',\n"
+        "               category: f.category || '', quiet: !!f.quiet };\n"
         "    });\n"
+        "    var jqvis = L.jieQi && Festivals.jieqiVisible(L.jieQi);\n"
         "    out.push({\n"
         "      d: d,\n"
         "      weekday: dt.getDay(),\n"
@@ -452,7 +424,7 @@ char *engine_month_json(Engine *e, int year, int month) {
         "      tibetanDay: T ? T.day : 0,\n"
         "      tibetanShort: T ? (T.dayLabel) : '',\n"
         "      tibetanMonthTheme: T ? T.monthTheme : '',\n"
-        "      jieQi: L.jieQi || '',\n"
+        "      jieQi: jqvis ? L.jieQi : '',\n"
         "      festivals: fs\n"
         "    });\n"
         "  }\n"
@@ -491,10 +463,12 @@ char *engine_range_json(Engine *e, int year, int month, int day, int span) {
         "    var dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);\n"
         "    var info = Cal.info(dt);\n"
         "    var L = info.lunar, T = info.tibetan;\n"
-        "    var fs = Festivals.festivalsOn(info).map(function(f){\n"
+        "    var fs = __festMap(info, 'show').map(function(f){\n"
         "      return { name: f.name, short: f.short, calendar: f.calendar,\n"
-        "               level: f.level, custom: !!f.custom };\n"
+        "               level: f.level, custom: !!f.custom, type: f.type || '', icon: f.icon || '',\n"
+        "               category: f.category || '', quiet: !!f.quiet };\n"
         "    });\n"
+        "    var jqvis = L.jieQi && Festivals.jieqiVisible(L.jieQi);\n"
         "    out.push({\n"
         "      d: dt.getDate(),\n"
         "      month: dt.getMonth() + 1,\n"
@@ -510,7 +484,7 @@ char *engine_range_json(Engine *e, int year, int month, int day, int span) {
         "      tibetanDay: T ? T.day : 0,\n"
         "      tibetanShort: T ? (T.dayLabel) : '',\n"
         "      tibetanMonthTheme: T ? T.monthTheme : '',\n"
-        "      jieQi: L.jieQi || '',\n"
+        "      jieQi: jqvis ? L.jieQi : '',\n"
         "      festivals: fs\n"
         "    });\n"
         "  }\n"
@@ -533,7 +507,8 @@ char *engine_range_json(Engine *e, int year, int month, int day, int span) {
 }
 
 /* 今天到期需要提醒的节日。用 Festivals.upcoming 找 daysLeft==0 的命中项，
- * 把每条规则的提醒配置（时刻/语句/重复）透传出来供托盘定时器使用。 */
+ * 把每条规则的提醒配置（时刻/语句/重复）透传出来供托盘定时器使用。
+ * 节气也作为内置节日参与提醒（calendar=='jieqi'，标题用节气提醒）。 */
 char *engine_due_reminders_json(Engine *e) {
     if (!e) return strdup("[]");
     duk_context *ctx = e->ctx;
@@ -546,6 +521,7 @@ char *engine_due_reminders_json(Engine *e) {
         "  list.forEach(function(h){\n"
         "    if (h.daysLeft !== 0) return;\n"
         "    var r = h.rule;\n"
+        "    if (r.calendar === 'jieqi' && !Festivals.jieqiVisible(r.name)) return;\n"
         "    out.push({\n"
         "      id: r.id, name: r.name,\n"
         "      calendar: r.calendar || 'lunar',\n"
@@ -565,7 +541,7 @@ char *engine_due_reminders_json(Engine *e) {
     return take_string(ctx);
 }
 
-/* 取指定公历日的完整详情（不含近期节日，保证点击即出） */
+/* 取指定公历日的完整详情（不含近期节日，保证点击即出）。 */
 char *engine_day_json(Engine *e, const char *date_ymd) {
     if (!e) return strdup("{}");
     duk_context *ctx = e->ctx;
@@ -579,6 +555,7 @@ char *engine_day_json(Engine *e, const char *date_ymd) {
         "  var t = new Date();\n"
         "  var isToday = (dt.getFullYear()===t.getFullYear() && dt.getMonth()===t.getMonth() && dt.getDate()===t.getDate());\n"
         "  var fs = Festivals.festivalsOn(info);\n"
+        "  var jqvis = L.jieQi && Festivals.jieqiVisible(L.jieQi);\n"
         "  return JSON.stringify({\n"
         "    key: info.key,\n"
         "    solar: dt.getFullYear()+'年'+(dt.getMonth()+1)+'月'+dt.getDate()+'日',\n"
@@ -588,7 +565,7 @@ char *engine_day_json(Engine *e, const char *date_ymd) {
         "    lunarYear: (L.yearGanZhi||'')+(L.zodiac||'')+'年',\n"
         "    lunarMonthDay: L.monthLabel + L.dayLabel,\n"
         "    ganZhi: (L.yearGanZhi||'')+'年 · '+(L.monthGanZhi||'')+'月 · '+(L.dayGanZhi||'')+'日',\n"
-        "    jieQi: L.jieQi || '',\n"
+        "    jieQi: jqvis ? (L.jieQi || '') : '',\n"
         "    prevJieQi: L.prevJieQi ? (L.prevJieQi.name+'（'+(function(s){var q=s.split('-');return (+q[1])+'月'+(+q[2])+'日';})(L.prevJieQi.date)+'）') : '',\n"
         "    nextJieQi: L.nextJieQi ? (L.nextJieQi.name+'（'+(function(s){var q=s.split('-');return (+q[1])+'月'+(+q[2])+'日';})(L.nextJieQi.date)+'）') : '',\n"
         "    tibetanYear: T ? ((T.rabByung||'')+'绕迥'+(T.yearName||'')) : '',\n"
@@ -596,7 +573,8 @@ char *engine_day_json(Engine *e, const char *date_ymd) {
         "    tibetanFlags: T ? [T.monthLeap?'闰月':'', T.dayLeap?'闰日':'', T.dayMiss?'缺日':''].filter(Boolean).join(' · ') : '',\n"
         "    yi: info.yi || [], ji: info.ji || [],\n"
         "    chong: info.chong || '', sha: info.sha || '', wuXing: info.wuXing || '',\n"
-        "    festivals: fs.map(function(f){ return { name: f.name, calendar: f.calendar, level: f.level, custom: !!f.custom }; })\n"
+        "    festivals: fs.map(function(f){ return { name: f.name, calendar: f.calendar, level: f.level, custom: !!f.custom,\n"
+        "      type: f.type || '', icon: f.icon || '', intro: f.intro || '', category: f.category || '', quiet: !!f.quiet }; })\n"
         "  });\n"
         "})") != 0) {
         fprintf(stderr, "[engine] day 取数失败: %s\n", duk_safe_to_string(ctx, -1));
@@ -642,7 +620,8 @@ char *engine_cal_json(Engine *e, const char *date_ymd) {
 }
 
 /* 从 date_ymd 起 ahead 天内的节日（按 days 升序）。
- * 与 day_json 分开是因为它要逐日扫，跨度大时很贵。 */
+ * 与 day_json 分开是因为它要逐日扫，跨度大时很贵。
+ * 节气单独一行显示，这里排除；同一天重复节日只列一次。 */
 char *engine_upcoming_json(Engine *e, const char *date_ymd, int ahead) {
     if (!e) return strdup("[]");
     duk_context *ctx = e->ctx;
@@ -654,10 +633,11 @@ char *engine_upcoming_json(Engine *e, const char *date_ymd, int ahead) {
         "  for (var i = 0; i <= ahead; i++) {\n"
         "    var d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);\n"
         "    var info = Cal.info(d);\n"
-        "    Festivals.festivalsOn(info).forEach(function(f){\n"
+        "    __festMap(info, 'show').forEach(function(f){\n"
+        "      if (f.quiet) return;\n"
         "      out.push({ name: f.name, short: f.short, calendar: f.calendar,\n"
-        "                 level: f.level, custom: !!f.custom, days: i,\n"
-        "                 date: (d.getMonth()+1) + '/' + d.getDate() });\n"
+        "                 level: f.level, custom: !!f.custom, type: f.type || '',\n"
+        "                 days: i, date: (d.getMonth()+1) + '/' + d.getDate() });\n"
         "    });\n"
         "  }\n"
         "  out.sort(function(a, b){ return a.days - b.days; });\n"
@@ -677,7 +657,7 @@ char *engine_upcoming_json(Engine *e, const char *date_ymd, int ahead) {
     return take_string(ctx);
 }
 
-/* 内置节日列表（含启用状态与提醒配置）。
+/* 内置节日列表（含启用状态、提醒配置、分组、文字说明、规则匹配所需字段）。
  * 提醒配置：已单独配置过的取覆盖值，否则取规则自带 remindDays 与默认值；
  * customRemind 标记是否被用户改过（界面可显示「已自定义」并允许恢复默认）。 */
 char *engine_builtin_json(Engine *e) {
@@ -689,11 +669,15 @@ char *engine_builtin_json(Engine *e) {
         "  var out = Festivals.builtin.map(function(r){\n"
         "    var ov = Festivals.builtinRemind(r.id);\n"
         "    var eff = ov ? Object.assign({}, r, ov) : r;\n"
-        "    return {\n"
+        "    var d = Festivals.describe(r);\n"
+        "    var o = {\n"
         "      id: r.id, name: r.name, short: r.short || r.name,\n"
-        "      calendar: r.calendar, month: r.month, day: r.day,\n"
+        "      calendar: r.calendar, month: r.month || 0, day: r.day || 0,\n"
         "      level: r.level || 'minor',\n"
-        "      everyMonth: !!r.everyMonth,\n"
+        "      category: r.category || r.calendar || 'lunar',\n"
+        "      when: d.when || '', schedule: d.schedule || '',\n"
+        "      intro: r.intro || '',\n"
+        "      everyMonth: !!(r.everyMonth || r.month === 0),\n"
         "      lastDayFallback: !!r.lastDayFallback,\n"
         "      leap: (r.leap === true ? true : (r.leap === false ? false : null)),\n"
         "      disabled: dis.indexOf(r.id) >= 0,\n"
@@ -704,12 +688,51 @@ char *engine_builtin_json(Engine *e) {
         "      repeat: !!eff.repeat,\n"
         "      repeatMin: eff.repeatMin > 0 ? eff.repeatMin : 30\n"
         "    };\n"
+        "    if (r.days) o.days = r.days;\n"
+        "    if (r.daysSmall) o.daysSmall = r.daysSmall;\n"
+        "    if (r.months) o.months = r.months;\n"
+        "    if (r.byMonth) o.byMonth = r.byMonth;\n"
+        "    if (r.allDays) o.allDays = true;\n"
+        "    if (r.introByMonth) o.introByMonth = r.introByMonth;\n"
+        "    return o;\n"
         "  });\n"
         "  return JSON.stringify(out);\n"
         "})()") != 0) {
         fprintf(stderr, "[engine] builtin 取数失败: %s\n", duk_safe_to_string(ctx, -1));
         duk_pop(ctx);
         return strdup("[]");
+    }
+    return take_string(ctx);
+}
+
+/* 按内置节日 id + 临时提醒 patch 预览未来几次日期。
+ * 规则差异（按月多日/整月/小月回退/节气）全部交给 Festivals.preview，
+ * 弹窗改提醒天数时无需重新实现这些匹配逻辑。 */
+char *engine_builtin_preview_json(Engine *e, const char *id,
+                                  const char *patch_json, const char *from_ymd) {
+    if (!e || !id) return strdup("{\"dates\":[]}");
+    duk_context *ctx = e->ctx;
+    if (push_fn(ctx,
+        "(function(id, patchRaw, fromYmd){\n"
+        "  var patch = null;\n"
+        "  if (patchRaw) { try { patch = JSON.parse(patchRaw); } catch (err) { patch = null; } }\n"
+        "  var eff = Festivals.builtinEffective(id, patch);\n"
+        "  if (!eff) return JSON.stringify({ dates: [] });\n"
+        "  return JSON.stringify(Festivals.preview(eff, fromYmd || ''));\n"
+        "})") != 0) {
+        fprintf(stderr, "[engine] builtin preview 取数失败: %s\n", duk_safe_to_string(ctx, -1));
+        duk_pop(ctx);
+        return strdup("{\"dates\":[]}");
+    }
+    duk_push_string(ctx, id);
+    if (patch_json && patch_json[0]) duk_push_string(ctx, patch_json);
+    else duk_push_string(ctx, "");
+    if (from_ymd && from_ymd[0]) duk_push_string(ctx, from_ymd);
+    else duk_push_string(ctx, "");
+    if (duk_pcall(ctx, 3) != 0) {
+        fprintf(stderr, "[engine] builtin preview 失败: %s\n", duk_safe_to_string(ctx, -1));
+        duk_pop(ctx);
+        return strdup("{\"dates\":[]}");
     }
     return take_string(ctx);
 }
@@ -767,6 +790,7 @@ int engine_warm_slice(Engine *e, int year, int month, int day, int span) {
     duk_pop(ctx);
     return ok ? span : 0;
 }
+
 char *engine_import_json(Engine *e, const char *json_text) {
     if (!e) return strdup("引擎未初始化");
     duk_context *ctx = e->ctx;

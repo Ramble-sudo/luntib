@@ -33,6 +33,12 @@
     var lunarMonthNum = l.getMonth();           // 负数 = 闰月
     var lunarLeap = lunarMonthNum < 0;
     var lunarDay = l.getDay();
+    /* 本月天数（29 小月 / 30 大月）：十斋日、六斋日等按大小月有不同日期列表 */
+    var lunarMonthDays = 30;
+    try {
+      if (typeof LunarMonth !== 'undefined' && LunarMonth.fromYm)
+        lunarMonthDays = LunarMonth.fromYm(l.getYear(), lunarMonthNum).getDayCount();
+    } catch (e) { lunarMonthDays = 30; }
     var jieQi = l.getJieQi();
     var prevJq = l.getPrevJieQi(true);
     var nextJq = l.getNextJieQi(true);
@@ -54,6 +60,7 @@
         month: Math.abs(lunarMonthNum),
         leap: lunarLeap,
         day: lunarDay,
+        monthDays: lunarMonthDays,
         monthLabel: (lunarLeap ? '闰' : '') + LUNAR_MONTH[Math.abs(lunarMonthNum) - 1] + '月',
         dayLabel: l.getDayInChinese(),
         yearGanZhi: l.getYearInGanZhi(),

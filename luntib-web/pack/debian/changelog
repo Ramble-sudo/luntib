@@ -1,3 +1,10 @@
+luntib-web (1.6.0-1) unstable; urgency=medium
+
+  * 网页版同步：新增内置节日（二十四节气、汉传斋日/佛教节日、藏传殊胜日）、
+    自定义节日生日/纪念日类型与小图标、节日分组/搜索与弱化显示。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Tue, 22 Dec 2026 20:30:00 +0800
+
 luntib-web (1.5.1-1) unstable; urgency=medium
 
   * 跟随桌面版同步版本号，无网页功能改动。

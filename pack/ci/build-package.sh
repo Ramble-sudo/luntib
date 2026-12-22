@@ -2,9 +2,9 @@
 # build-package.sh —— CI 中构建单个原生包的统一入口
 #
 # 用法: ./pack/ci/build-package.sh <arch|deb|rpm|appimage> <desktop|web> <版本号>
-# 例:   ./pack/ci/build-package.sh arch desktop 1.5.1
-#       ./pack/ci/build-package.sh deb  web     1.5.1
-#       ./pack/ci/build-package.sh appimage desktop 1.5.1
+# 例:   ./pack/ci/build-package.sh arch desktop 1.6.0
+#       ./pack/ci/build-package.sh deb  web     1.6.0
+#       ./pack/ci/build-package.sh appimage desktop 1.6.0
 #
 # 产物统一放到 dist/ci/，文件名带版本，供上传步骤收集。
 # 在各发行版官方容器里运行（见 .github/workflows/build-packages.yml）。

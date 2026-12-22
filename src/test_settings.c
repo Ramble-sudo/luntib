@@ -71,9 +71,25 @@ static GtkWidget *find_notebook(GtkWidget *root) {
     return hit;
 }
 
+static GtkWidget *find_by_name(GtkWidget *root, const char *name) {
+    if (!root || !name) return NULL;
+    const char *n = gtk_widget_get_name(root);
+    if (n && strcmp(n, name) == 0) return root;
+    if (!GTK_IS_CONTAINER(root)) return NULL;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    GtkWidget *hit = NULL;
+    for (GList *i = ch; i && !hit; i = i->next)
+        hit = find_by_name(GTK_WIDGET(i->data), name);
+    g_list_free(ch);
+    return hit;
+}
+
 static GtkWidget *find_entry(GtkWidget *root) {
     if (!root) return NULL;
-    if (GTK_IS_ENTRY(root)) return root;
+    if (GTK_IS_ENTRY(root)) {
+        const char *n = gtk_widget_get_name(root);
+        return (n && strcmp(n, "festfont") == 0) ? root : NULL;
+    }
     if (!GTK_IS_CONTAINER(root)) return NULL;
     GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
     GtkWidget *hit = NULL;
@@ -327,6 +343,50 @@ int main(int argc, char **argv) {
         pump(2);
     }
     CHECK(TRUE, "设置对话框反复开关 5 次正常");
+
+    printf("\n[8] 视图切换窗口尺寸与节气配置\n");
+    {
+        GtkWidget *mw_win = mainwin_widget(mw);
+        gint w0 = 0, h0 = 0;
+        gtk_window_get_size(GTK_WINDOW(mw_win), &w0, &h0);
+        mainwin_set_mode(mw, MAINVIEW_WEEK); pump(6);
+        gint w1 = 0, h1 = 0;
+        gtk_window_get_size(GTK_WINDOW(mw_win), &w1, &h1);
+        mainwin_set_mode(mw, MAINVIEW_DAY); pump(6);
+        gint w2 = 0, h2 = 0;
+        gtk_window_get_size(GTK_WINDOW(mw_win), &w2, &h2);
+        mainwin_set_mode(mw, MAINVIEW_MONTH); pump(6);
+        gint w3 = 0, h3 = 0;
+        gtk_window_get_size(GTK_WINDOW(mw_win), &w3, &h3);
+        printf("     月/周/日/月宽度: %d / %d / %d / %d\n", w0, w1, w2, w3);
+        CHECK(w1 <= 1000 && w2 <= 1000 && w3 <= 1000,
+              "切到周历/日历不会把主窗撑宽（回归 1377px 问题）");
+        CHECK(w1 == w0 && w2 == w0 && w3 == w0, "各视图切换窗口宽度保持一致");
+
+        /* 设置对话框页1 的节气开关与 jieqi.json 联动 */
+        mainwin_open_settings(mw);
+        pump(3);
+        GtkWidget *sd = find_window("系统设置");
+        GtkWidget *jshow = sd ? find_by_name(sd, "jieqishow") : NULL;
+        CHECK(jshow != NULL, "系统设置含节气显示开关");
+        if (jshow) {
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(jshow), FALSE);
+            pump(3);
+            char *jp = g_build_filename(g_get_user_config_dir(), "luntib", "jieqi.json", NULL);
+            char *jt = NULL;
+            if (g_file_get_contents(jp, &jt, NULL, NULL)) {
+                Json *jj = json_parse(jt, NULL, 0);
+                CHECK(jj && !json_get_bool(jj, "show"), "关闭节气显示写入 jieqi.json");
+                if (jj) json_free(jj);
+                g_free(jt);
+            } else CHECK(0, "jieqi.json 未写入");
+            g_free(jp);
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(jshow), TRUE);
+            pump(3);
+        }
+        if (sd) gtk_widget_hide(sd);
+        pump(2);
+    }
 
     mainwin_destroy(mw);
     engine_free(e);
