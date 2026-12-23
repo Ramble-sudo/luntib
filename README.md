@@ -58,7 +58,7 @@
   待办事项一行），鼠标悬浮显示节日名称，不挤占历法日期文字
 - **周视图**：选中日所在周的 7 张日卡片，横向排开，节日显示**小图标 + 名称**
 - **日视图**：把单日的完整详情铺满主区
-- 顶栏 `‹ ›` 按当前视图翻动（月 / 周 / 日），`« »` 直接跳上/下一年（小号胶囊按钮，与翻月箭头样式不同），`T` 回今天；顶栏正中是金色莲花徽标，视图切换与详情栏折叠都收在右上角 `☰` 菜单里
+- 顶栏翻页全部为统一风格的 PNG 小图标：双尖角 `« »` 跳上/下一年、单尖角 `‹ ›` 按当前视图翻动、朱红三角 `◂ ▸` 逐日翻动，`T` 回今天；右上角从左到右依次是「浮窗 / Panel 显示」「显示项」「跳转日期」「☰ 菜单」图标
 - 农历行带「农·」、藏历行带「藏·」前缀 —— 不只是颜色区分，色弱用户也能分辨
 - 节气优先显示（如「农·大雪」），闰月标「闰」，初一显示月名
 - 今天有红框 + 右上角「今」字徽标，选中日是另一种描边；
@@ -110,7 +110,7 @@
   每条条目行与底部都有**「预览」**按钮，点一下就把该条提示语（按当前字体/字号/斜体）
   直接显示到**桌面浮窗**上（底部按钮展示当前周期会轮到的那条）；
   多行诗词**逐行左对齐**、不加整体引号；
-  **「导入文本…」** 支持粘贴或读 `.txt`，条目间用**独立一行 `--`** 分隔
+  **「导入文本…」** 支持粘贴或读 `.txt`，条目间用**独立一行 `---`** 分隔
   （条目内换行原样保留，适合整首诗词）；
   对话框底部还有**「编辑 JSON 文件…」**（用系统编辑器直接改 `quotes.json`）与
   「重新载入」，改完点一下即可生效
@@ -158,45 +158,45 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.7.3-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.7.3-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.7.4-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.7.4-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.7.3/luntib-1.7.3-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.7.3/luntib-1.7.3-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.7.4/luntib-1.7.4-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.7.4/luntib-1.7.4-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.7.3-x86_64.AppImage
-./luntib-1.7.3-x86_64.AppImage
+chmod +x luntib-1.7.4-x86_64.AppImage
+./luntib-1.7.4-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.7.3-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.7.3-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.7.3-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.7.4-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.7.4-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.7.4-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：发行版原生包（推荐，自动装依赖）
 
 原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、duktape 等依赖会自动装好**，
 并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
-`v1.7.3` 同时发布，可一起装。
+`v1.7.4` 同时发布，可一起装。
 
 | 发行版 | 安装命令 | 依赖怎么来 |
 | --- | --- | --- |
 | Arch / Manjaro | `yay -S luntib luntib-web` | PKGBUILD `depends` → pacman 自动装 |
-| Debian / Ubuntu | `sudo apt install ./luntib_1.7.3-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
-| Fedora | `sudo dnf install ./luntib-1.7.3-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
-| openSUSE | `sudo zypper install ./luntib-1.7.3-1.x86_64.rpm` | 同上 |
+| Debian / Ubuntu | `sudo apt install ./luntib_1.7.4-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
+| Fedora | `sudo dnf install ./luntib-1.7.4-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
+| openSUSE | `sudo zypper install ./luntib-1.7.4-1.x86_64.rpm` | 同上 |
 
 打包配方在 [`pack/`](pack/README.md)（含各发行版的构建步骤与 AUR 提交说明）。
 想要免安装、不动系统的用户仍可用上面的 AppImage / .run。
@@ -236,10 +236,12 @@ chmod +x luntib-1.7.3-x86_64.AppImage
 | 操作 | 效果 |
 | --- | --- |
 | 点日期格 | 右侧显示该日详情（周视图点卡片同理） |
-| `‹` `›` 或 `←` `→` | 按当前视图翻上一 / 下一单位（月 / 周 / 日） |
-| `«` `»` | 跳到上 / 下一年（月视图切同月，周/日视图平移一年） |
+| 顶栏单尖角 或 `←` `→` | 按当前视图翻上一 / 下一单位（月 / 周 / 日） |
+| 顶栏双尖角 | 跳到上 / 下一年（月视图切同月，周/日视图平移一年） |
+| 顶栏朱红三角 | 始终按天翻上一 / 下一日 |
 | `Page Up` `Page Down` | 同上 |
 | `T` 或 `Home` | 回到今天 |
+| 右上角「浮窗 / Panel」图标 | 显示 / 隐藏桌面挂件（浮窗），并为后续 Panel 组件预留开关 |
 | `☰ → 月/周/日视图` | 切换视图模式 |
 | `☰ → 显示详情栏` | 折叠 / 展开右侧详情（日视图下自动收起） |
 | `☰ → 系统设置 → 显示与历法` | 农历/藏历与 6 类节日显隐、月周日视图、详情栏开关、公历/农历/藏历字体字号颜色、当日详情独立字体字号 |
@@ -259,7 +261,8 @@ chmod +x luntib-1.7.3-x86_64.AppImage
   二十四节气、汉传佛教节日、汉传佛教每月斋日、藏传佛教殊胜日，月/周/日视图、当日详情与
   浮窗同步生效）；月 / 周 / 日视图、月/周视图是否显示右侧详情栏；
   公历 / 农历 / 藏历的字体、字号、颜色（留空即默认）；
-  当日详情独立字体与基准字号（仅右侧详情栏 / 日视图正文等比缩放，不影响月历格子，0=默认）
+  当日详情独立字体与基准字号（仅右侧详情栏 / 日视图正文等比缩放，不影响月历格子，0=默认）；
+  默认字号下月视图日号与详情正文同为 14.5px，农历/藏历/节气文字适度放大到 11~12px 以缩小落差
 - **主题与背景**：四套配色主题、背景纹样开关，图形组（自动轮换 / 一 / 二 / 三）、
   组内上一张 / 下一张、自定义图片、恢复自动轮换
 
@@ -468,7 +471,7 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
 - 首次运行会联网取 AppImage runtime 并缓存到 `build/runtime-x86_64`，之后离线可用；
   若下载被网络中断，可手动把 runtime 放到该路径后重跑 `./pack.sh`
 - `./pack.sh --no-deps` 不打包系统库，体积小很多，但目标机须自备 GTK3
-- 版本号走环境变量：`VER=1.7.3 ./pack.sh`
+- 版本号走环境变量：`VER=1.7.4 ./pack.sh`
 
 ### 目录
 
@@ -507,6 +510,7 @@ luntib/
 │   ├── luntib.svg        图标源文件（藏红底金色月牙 + 日轮）
 │   ├── birthday.png / memorial.png  自定义节日「生日 / 纪念日」小图标
 │   ├── jieqi.png / menu.png / view-week.png  节气/菜单/周视图顶栏图标
+│   ├── nav-*.png / panel.png  年月/月/日翻页与浮窗/Panel 控制顶栏图标
 │   ├── icons/            各尺寸应用图标（由 luntib.svg 导出）
 │   └── daily/            背景纹样 group1..3/p-1..8.svg（24 张）
 └── pack/

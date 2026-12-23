@@ -653,27 +653,27 @@ int main(int argc, char **argv) {
             quotes_free(q3);
         }
 
-        /* ---- 文本导入：独立一行 -- 分隔，条目内部换行保留 ---- */
+        /* ---- 文本导入：独立一行 --- 分隔，条目内部换行保留 ---- */
         {
             int gimp = quotes_group_add(q, "导入测试");
             CHECK(gimp >= 0, "能新建导入测试组");
             if (gimp >= 0) {
                 int n0 = quotes_item_count(q, gimp);
                 int a1 = quotes_import_text(q, gimp,
-                    "第一条\n--\n第二条\n--\n第三条");
-                CHECK(a1 == 3, "三条用独立 -- 分隔 → 导入 3 条");
+                    "第一条\n---\n第二条\n---\n第三条");
+                CHECK(a1 == 3, "三条用独立 --- 分隔 → 导入 3 条");
                 CHECK(quotes_item_count(q, gimp) == n0 + 3, "条目数增加 3");
 
                 int a2 = quotes_import_text(q, gimp,
-                    "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡\n--\n白日依山尽");
-                CHECK(a2 == 2, "多行诗词 + -- 分隔 → 导入 2 条");
+                    "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡\n---\n白日依山尽");
+                CHECK(a2 == 2, "多行诗词 + --- 分隔 → 导入 2 条");
                 CHECK(strcmp(quotes_item_get(q, gimp, n0 + 3),
                              "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡") == 0,
                       "诗词内部换行原样保留");
 
                 int a3 = quotes_import_text(q, gimp,
-                    "行内 -- 不是分隔符\n--\n破折号 —— 也不是\n--\n  --  \n  第三条前后空白  ");
-                CHECK(a3 == 3, "行内 -- / —— 不分割；带空白的独立 -- 仍分割");
+                    "行内 -- 不是分隔符\n---\n破折号 —— 也不是\n---\n  ---  \n  第三条前后空白  ");
+                CHECK(a3 == 3, "行内 -- / —— 不分割；带空白的独立 --- 仍分割");
                 CHECK(strstr(quotes_item_get(q, gimp, n0 + 5), "行内 --") != NULL,
                       "行内 -- 留在条目里");
                 CHECK(strcmp(quotes_item_get(q, gimp, n0 + 6),
@@ -681,13 +681,18 @@ int main(int argc, char **argv) {
                 CHECK(strcmp(quotes_item_get(q, gimp, n0 + 7),
                              "第三条前后空白") == 0, "条目首尾空白被清理");
 
+                int a3b = quotes_import_text(q, gimp, "甲\n--\n乙");
+                CHECK(a3b == 1, "独立一行 -- 不再是分隔符 → 导入 1 条");
+                CHECK(strcmp(quotes_item_get(q, gimp, n0 + 8), "甲\n--\n乙") == 0,
+                      "独立 -- 作为条目内部内容保留");
+
                 int a4 = quotes_import_text(q, gimp,
-                    "甲\r\n--\r\n乙\r\n\r\n--\r\n\r\n丙\r\n");
-                CHECK(a4 == 3, "CRLF 换行同样按独立 -- 分割");
-                CHECK(strchr(quotes_item_get(q, gimp, n0 + 8), '\r') == NULL,
+                    "甲\r\n---\r\n乙\r\n\r\n---\r\n\r\n丙\r\n");
+                CHECK(a4 == 3, "CRLF 换行同样按独立 --- 分割");
+                CHECK(strchr(quotes_item_get(q, gimp, n0 + 9), '\r') == NULL,
                       "CRLF 的 \\r 不会残留在条目里");
 
-                int a5 = quotes_import_text(q, gimp, "--\n\n--\n   \n--");
+                int a5 = quotes_import_text(q, gimp, "---\n\n---\n   \n---");
                 CHECK(a5 == 0, "只有分隔与空白 → 导入 0 条");
                 int a6 = quotes_import_text(q, gimp, "");
                 CHECK(a6 == 0, "空文本 → 导入 0 条");

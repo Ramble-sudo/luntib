@@ -569,6 +569,10 @@ static GtkWidget *last_live_widget(void) {
     return g_live_widgets ? (GtkWidget *)g_slist_last(g_live_widgets)->data : NULL;
 }
 
+GtkWidget *widget_last_window(void) {
+    return last_live_widget();
+}
+
 /* 退出回调：程序基于 GtkApplication 且持有 hold，单靠 gtk_main_quit()
  * 无法退出（主循环会继续跑）。由 tray.c 注册 g_application_quit(app)；
  * 测试/离屏渲染未注册时回退到 gtk_main_quit()。 */

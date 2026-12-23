@@ -14,6 +14,7 @@
 #include "festdlg.h"
 #include "json.h"
 #include "mainwin.h"
+#include "theme.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <stdio.h>
@@ -819,6 +820,63 @@ int main(int argc, char **argv) {
         CHECK(pv && strstr(pv, "2026-12-22") != NULL, "节气预览能算出 2026 冬至 12-22");
         free(pv);
     }
+
+        /* ---- 顶栏新图标与默认字号协调 ---- */
+        {
+            GList *rows = NULL;
+            collect_by_name(mainwin_widget(mw), "topbarrow", &rows);
+            CHECK(rows != NULL, "主窗口有顶栏行");
+            if (rows) {
+                GtkWidget *bar = (GtkWidget *)rows->data;
+                GList *ch = gtk_container_get_children(GTK_CONTAINER(bar));
+                int pos_display = -1, pos_panel = -1, idx = 0;
+                for (GList *i = ch; i; i = i->next, idx++) {
+                    const char *tip = gtk_widget_get_tooltip_text((GtkWidget *)i->data);
+                    if (tip && strstr(tip, "显示项（")) pos_display = idx;
+                    if (tip && strstr(tip, "浮窗 / Panel")) pos_panel = idx;
+                }
+                CHECK(pos_display >= 0, "顶栏有显示项图标");
+                CHECK(pos_panel >= 0 && pos_panel < pos_display,
+                      "浮窗/Panel 图标位于显示项图标左边");
+                g_list_free(ch);
+            }
+            g_list_free(rows);
+
+            GList *tops = NULL;
+            collect_by_name(mainwin_widget(mw), "topicon", &tops);
+            CHECK(tops != NULL && g_list_length(tops) >= 13,
+                  "顶栏图标统一为 topicon（含六个翻页图标）");
+            static const char *nav_tips[] = {
+                "上一年", "上一月", "上一日", "下一日", "下一月", "下一年"
+            };
+            int found = 0;
+            for (guint j = 0; j < G_N_ELEMENTS(nav_tips); j++) {
+                for (GList *i = tops; i; i = i->next) {
+                    const char *tip = gtk_widget_get_tooltip_text((GtkWidget *)i->data);
+                    if (tip && strcmp(tip, nav_tips[j]) == 0) {
+                        GtkWidget *img = gtk_button_get_image(GTK_BUTTON(i->data));
+                        if (img && GTK_IS_IMAGE(img) &&
+                            gtk_image_get_storage_type(GTK_IMAGE(img)) == GTK_IMAGE_PIXBUF) found++;
+                        break;
+                    }
+                }
+            }
+            CHECK(found == 6, "年/月/日六个翻页按钮均为 PNG 图标");
+            g_list_free(tops);
+
+            char *css = theme_make_css(theme_default());
+            CHECK(css && strstr(css, "#cellday { font-size: 14.5px;"),
+                  "月视图日号默认 14.5px");
+            CHECK(css && strstr(css, "#celllunar { font-size: 12px;"),
+                  "月视图农历默认 12px");
+            CHECK(css && strstr(css, "#celltib { font-size: 11.5px;"),
+                  "月视图藏历默认 11.5px");
+            CHECK(css && strstr(css,
+                  "#detail label, #daydetail label { font-family: 'Noto Serif CJK SC', serif;"
+                  "  font-size: 14.5px;"),
+                  "当日详情默认正文 14.5px（与月视图日号一致）");
+            g_free(css);
+        }
 
     mainwin_destroy(mw);
     engine_free(e);

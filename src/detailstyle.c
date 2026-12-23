@@ -139,10 +139,12 @@ char *detailstyle_make_css(DetailStyleModel *ds) {
     if (!ds->font[0] && ds->size <= 0) return g_strdup("");
 
     GString *s = g_string_new(NULL);
-    const char *fam = ds->font[0] ? ds->font : "'Noto Serif CJK SC', serif";
-    /* 统一给详情正文与标题设置字体族 */
-    g_string_append_printf(s, "#detail label, #daydetail label, #detailtitle { "
-                              "font-family: '%s', 'Noto Serif CJK SC', serif; }\n", fam);
+    /* 仅当用户显式设了字体时输出 font-family；留空沿用主题默认，
+     * 避免把带引号的默认字体族再嵌一层引号造成 CSS 解析错误。 */
+    if (ds->font[0])
+        g_string_append_printf(s, "#detail label, #daydetail label, #detailtitle { "
+                                  "font-family: '%s', 'Noto Serif CJK SC', serif; }\n",
+                               ds->font);
 
     if (ds->size > 0) {
         double k = (double)ds->size / DETAIL_BASE_SIZE;

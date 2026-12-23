@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.7.3
+Version:        1.7.4
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -60,6 +60,11 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Wed Dec 23 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.7.4-1
+- 月视图农历/藏历/节气文字默认字号适度放大，缩小与当日详情正文的默认字号差距；
+  顶栏年/月/日翻页改为统一风格 PNG 小图标；提示语导入分隔符改为独立一行 ---；
+  显示项图标左边新增「浮窗 / Panel」显示控制图标。
+
 * Wed Dec 23 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.7.3-1
 - 月视图三行小图标（农历节日/藏历节日/待办）统一左对齐与间距，消除行间错位。
 - 新增「当日详情」独立字体与字号设置，仅作用于右侧详情栏与日视图正文。

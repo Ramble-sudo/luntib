@@ -529,7 +529,7 @@ static void on_pick_text_file(GtkButton *b, gpointer data) {
     (void)b;
 }
 
-/* 弹出文本框让用户粘贴/输入批量文本，条目间用独立一行 "--" 分隔。
+/* 弹出文本框让用户粘贴/输入批量文本，条目间用独立一行 "---" 分隔。
  * 也支持读取一个 .txt 文件：选文件后内容直接填进文本框，可再编辑后确认。 */
 static void on_import_text(GtkButton *b, gpointer data) {
     (void)b;
@@ -553,7 +553,7 @@ static void on_import_text(GtkButton *b, gpointer data) {
 
     char hint[256];
     snprintf(hint, sizeof(hint),
-        "导入到组「%s」：条目之间用单独一行 -- 分隔；条目内部换行会保留（适合整首诗词）",
+        "导入到组「%s」：条目之间用单独一行 --- 分隔；条目内部换行会保留（适合整首诗词）",
         gname);
     GtkWidget *hl = gtk_label_new(hint);
     gtk_widget_set_name(hl, "qlabel");
@@ -949,15 +949,15 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     gtk_box_pack_start(GTK_BOX(addrow), badditem, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(right), addrow, FALSE, FALSE, 0);
 
-    /* 批量导入：文本框/文件，按独立一行 "--" 分隔条目 */
+    /* 批量导入：文本框/文件，按独立一行 "---" 分隔条目 */
     GtkWidget *improw = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     GtkWidget *bimp = gtk_button_new_with_label("导入文本…");
     gtk_widget_set_name(bimp, "mini");
     gtk_widget_set_tooltip_text(bimp,
-        "从文本或 .txt 文件批量导入到当前选中的组：条目之间用单独一行 -- 分隔");
+        "从文本或 .txt 文件批量导入到当前选中的组：条目之间用单独一行 --- 分隔");
     g_signal_connect(bimp, "clicked", G_CALLBACK(on_import_text), d);
     gtk_box_pack_start(GTK_BOX(improw), bimp, FALSE, FALSE, 0);
-    GtkWidget *imp_hint = gtk_label_new("条目间用单独一行 -- 分隔，条目内可多行（诗词）");
+    GtkWidget *imp_hint = gtk_label_new("条目间用单独一行 --- 分隔，条目内可多行（诗词）");
     gtk_widget_set_name(imp_hint, "qlabel");
     gtk_label_set_xalign(GTK_LABEL(imp_hint), 0.0);
     gtk_box_pack_start(GTK_BOX(improw), imp_hint, TRUE, TRUE, 0);

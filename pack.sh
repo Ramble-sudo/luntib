@@ -16,7 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP=Luntib
-VER=${VER:-1.7.3}
+VER=${VER:-1.7.4}
 ARCH=x86_64
 OUT="dist/luntib-${VER}-${ARCH}.AppImage"
 RUNTIME_CACHE="build/runtime-${ARCH}"
@@ -97,7 +97,10 @@ cp -r assets/icons "$APPDIR/usr/share/luntib/icons"
 # 顶栏图标（主界面从 share/luntib/ 读取）
 cp assets/logo.svg  "$APPDIR/usr/share/luntib/logo.svg"
 cp assets/today.png assets/view-month.png assets/view-week.png assets/view-day.png \
-   assets/jump.png assets/display.png assets/menu.png assets/jieqi.png assets/birthday.png assets/memorial.png "$APPDIR/usr/share/luntib/"
+   assets/jump.png assets/display.png assets/menu.png assets/jieqi.png assets/birthday.png assets/memorial.png \
+   assets/panel.png assets/nav-prev-year.png assets/nav-next-year.png \
+   assets/nav-prev-month.png assets/nav-next-month.png \
+   assets/nav-prev-day.png assets/nav-next-day.png "$APPDIR/usr/share/luntib/"
 
 # 背景纹样：只带 group1..3，跳过 _legacy / original-jpeg 这些源料
 mkdir -p "$APPDIR/usr/share/luntib/daily"

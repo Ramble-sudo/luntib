@@ -2,7 +2,7 @@
  *
  * 布局：
  *   ┌──────────────────────────────────────────────┐
- *   │ [日历]  « ‹ ◂ 2026年12月 ▸ › »      [☰]      │  顶栏
+ *   │ [今][月][周][日] «‹◂ 2026年12月 ▸›» [挂][显][跳][☰]     │  顶栏
  *   ├───────────────────────────┬──────────────────┤
  *   │  日 一 二 三 四 五 六      │  2026年12月15日  │
  *   │  ┌──┬──┬──┬──┬──┬──┬──┐   │  周二 · 今天     │
@@ -19,7 +19,7 @@
  * 交互：
  *   点击格子   切换选中日，只改样式类，不重建网格（重建会销毁信号源）
  *   双击格子   月历→周历→日历逐级下钻
- *   ‹/›        始终翻整月                 ◂/▸  按天翻   «/»  翻年
+ *   单尖角/红三角/双尖角  翻月 / 按天翻 / 翻年（均为统一风格 PNG 图标）
  *   ←/→        按当前视图单位翻动（周/日视图逐周/逐日）  T  回到今天
  *   关闭窗口   只隐藏，程序继续在托盘/挂件驻留
  */
@@ -65,6 +65,7 @@ struct MainWin {
     GtkWidget *view_day_btn;  /* 日历（日）视图切换图标 */
     GtkWidget *jump_btn;      /* 跳转到指定日期图标 */
     GtkWidget *display_btn;   /* 显示项显隐图标 */
+    GtkWidget *panel_btn;     /* 浮窗 / Panel 组件显隐图标（显示项左边） */
     gboolean show_todo;       /* 主界面三视图是否显示待办（需求5显示菜单控制） */
 
     int view_year;            /* 当前显示的年 */
@@ -2237,6 +2238,39 @@ static void on_display_btn(GtkButton *b, gpointer data) {
         GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
 }
 
+static void on_panel_widget_toggle(GtkCheckMenuItem *it, gpointer data) {
+    (void)data;
+    GtkWidget *w = widget_last_window();
+    if (!w) return;
+    if (gtk_check_menu_item_get_active(it)) widget_show(w);
+    else widget_hide(w);
+}
+
+/* 显示项左边的新图标：统一控制浮窗/Panel 组件的显示。
+ * 当前先接「显示桌面挂件（浮窗）」，与托盘菜单共用 widget_show/hide
+ * 并借 g_vis_cb 同步托盘勾选；后续 Panel 组件直接在本菜单追加开关即可。 */
+static void on_panel_btn(GtkButton *b, gpointer data) {
+    (void)data;
+    GtkWidget *menu = gtk_menu_new();
+    GtkWidget *w = widget_last_window();
+    gboolean vis = w && gtk_widget_get_visible(w);
+
+    GtkWidget *it = gtk_check_menu_item_new_with_label("显示桌面挂件（浮窗）");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), vis);
+    g_signal_connect(it, "toggled", G_CALLBACK(on_panel_widget_toggle), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+
+    GtkWidget *pit = gtk_check_menu_item_new_with_label("显示 Panel 组件（即将支持）");
+    gtk_widget_set_sensitive(pit, FALSE);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), pit);
+
+    gtk_widget_show_all(menu);
+    gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(b),
+        GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
+}
+
 static GtkWidget *build_hamburger_menu(MainWin *mw) {
     GtkWidget *menu = gtk_menu_new();
     GSList *group = NULL;
@@ -2393,29 +2427,28 @@ MainWin *mainwin_create(Engine *engine) {
     g_signal_connect(mw->view_day_btn, "clicked", G_CALLBACK(on_view_day_btn), mw);
     gtk_box_pack_start(GTK_BOX(top), mw->view_day_btn, FALSE, FALSE, 0);
 
-    /* 居中的导航组：年 «» / 月 ‹› / 日 ◂▸，标题夹在日的中间 */
+    /* 居中的导航组：年双尖角 / 月单尖角 / 日红三角，标题夹在日的中间。
+     * 六个翻页按钮统一走 NEW_ICON_BTN（18x18 PNG + topicon 圆角方形），
+     * 与回到今天、视图切换、跳转、显隐、汉堡菜单图标风格完全一致；
+     * 不再用 « ‹ ◂ ▸ › » 字形，避免字体度量导致的形态/大小不统一。 */
     GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     gtk_widget_set_name(nav, "navgroup");
     gtk_widget_set_halign(nav, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(nav, GTK_ALIGN_CENTER);
 
-    /* 上一年：双角号 «，小一号、带淡边框，与翻月的 ‹ › 明显区分 */
-    GtkWidget *yprev = gtk_button_new_with_label("«");
-    gtk_widget_set_name(yprev, "navyear");
-    gtk_widget_set_tooltip_text(yprev, "上一年");
+    GtkWidget *yprev = NULL, *prev = NULL, *dprev = NULL;
+    GtkWidget *dnext = NULL, *next = NULL, *ynext = NULL;
+
+    NEW_ICON_BTN(yprev, "nav-prev-year.png", "上一年", "«");
     g_signal_connect(yprev, "clicked", G_CALLBACK(on_prev_year), mw);
     gtk_box_pack_start(GTK_BOX(nav), yprev, FALSE, FALSE, 0);
 
-    GtkWidget *prev = gtk_button_new_with_label("‹");
-    gtk_widget_set_name(prev, "nav");
-    gtk_widget_set_tooltip_text(prev, "上一月");
+    NEW_ICON_BTN(prev, "nav-prev-month.png", "上一月", "‹");
     g_signal_connect(prev, "clicked", G_CALLBACK(on_prev), mw);
     gtk_box_pack_start(GTK_BOX(nav), prev, FALSE, FALSE, 0);
 
-    /* 上一日：始终按天移动，与按视图单位翻动的 ‹ › 不同 */
-    GtkWidget *dprev = gtk_button_new_with_label("◂");
-    gtk_widget_set_name(dprev, "navday");
-    gtk_widget_set_tooltip_text(dprev, "上一日");
+    /* 上一日：始终按天移动，与按视图单位翻动的单尖角不同（朱红三角） */
+    NEW_ICON_BTN(dprev, "nav-prev-day.png", "上一日", "◂");
     g_signal_connect(dprev, "clicked", G_CALLBACK(on_prev_day), mw);
     gtk_box_pack_start(GTK_BOX(nav), dprev, FALSE, FALSE, 0);
 
@@ -2423,30 +2456,25 @@ MainWin *mainwin_create(Engine *engine) {
     gtk_widget_set_name(mw->ym_label, "ymlabel");
     gtk_box_pack_start(GTK_BOX(nav), mw->ym_label, FALSE, FALSE, 0);
 
-    GtkWidget *dnext = gtk_button_new_with_label("▸");
-    gtk_widget_set_name(dnext, "navday");
-    gtk_widget_set_tooltip_text(dnext, "下一日");
+    NEW_ICON_BTN(dnext, "nav-next-day.png", "下一日", "▸");
     g_signal_connect(dnext, "clicked", G_CALLBACK(on_next_day), mw);
     gtk_box_pack_start(GTK_BOX(nav), dnext, FALSE, FALSE, 0);
 
-    GtkWidget *next = gtk_button_new_with_label("›");
-    gtk_widget_set_name(next, "nav");
-    gtk_widget_set_tooltip_text(next, "下一月");
+    NEW_ICON_BTN(next, "nav-next-month.png", "下一月", "›");
     g_signal_connect(next, "clicked", G_CALLBACK(on_next), mw);
     gtk_box_pack_start(GTK_BOX(nav), next, FALSE, FALSE, 0);
 
-    GtkWidget *ynext = gtk_button_new_with_label("»");
-    gtk_widget_set_name(ynext, "navyear");
-    gtk_widget_set_tooltip_text(ynext, "下一年");
+    NEW_ICON_BTN(ynext, "nav-next-year.png", "下一年", "»");
     g_signal_connect(ynext, "clicked", G_CALLBACK(on_next_year), mw);
     gtk_box_pack_start(GTK_BOX(nav), ynext, FALSE, FALSE, 0);
 
     /* 主 child 中间留弹簧撑开两端，导航组由 overlay 覆盖居中 */
     gtk_box_pack_start(GTK_BOX(top), gtk_label_new(""), TRUE, TRUE, 0);
 
-    /* 右侧：显示项显隐 / 跳转日期 / 汉堡菜单。
+    /* 右侧：浮窗/Panel 显隐 / 显示项显隐 / 跳转日期 / 汉堡菜单。
      * pack_end 的调用顺序与视觉左右相反（后调用的更靠左），
-     * 所以按 hamburger → jump → display 调用，得到视觉顺序 display, jump, hamburger。 */
+     * 所以按 hamburger → jump → display → panel 调用，
+     * 得到视觉顺序 panel, display, jump, hamburger。 */
 
     /* 右上角汉堡菜单：与其他顶栏按钮同样用 PNG 图标，尺寸形状严格一致。
      * 之前用「☰」字形，受字体度量影响会比其余图标按钮大一圈。 */
@@ -2475,10 +2503,15 @@ MainWin *mainwin_create(Engine *engine) {
     g_signal_connect(mw->jump_btn, "clicked", G_CALLBACK(on_jump_btn), mw);
     gtk_box_pack_end(GTK_BOX(top), mw->jump_btn, FALSE, FALSE, 0);
 
-    /* 显示图标（跳转左边、最靠近导航组） */
+    /* 显示图标（跳转左边） */
     NEW_ICON_BTN(mw->display_btn, "display.png", "显示项（农历/藏历/节日/待办）", "显");
     g_signal_connect(mw->display_btn, "clicked", G_CALLBACK(on_display_btn), mw);
     gtk_box_pack_end(GTK_BOX(top), mw->display_btn, FALSE, FALSE, 0);
+
+    /* 浮窗 / Panel 显示控制图标（显示项左边、最靠近导航组） */
+    NEW_ICON_BTN(mw->panel_btn, "panel.png", "浮窗 / Panel 组件显示", "挂");
+    g_signal_connect(mw->panel_btn, "clicked", G_CALLBACK(on_panel_btn), mw);
+    gtk_box_pack_end(GTK_BOX(top), mw->panel_btn, FALSE, FALSE, 0);
 
     /* 导航组作为 overlay 覆盖层：相对窗口严格居中，且保持可点击 */
     gtk_overlay_add_overlay(GTK_OVERLAY(topov), nav);
@@ -2761,7 +2794,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.7.3　·　MIT 许可");
+        "版本 1.7.4　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

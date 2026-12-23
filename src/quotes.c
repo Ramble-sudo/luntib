@@ -304,11 +304,11 @@ int quotes_import_text(Quotes *q, int gi, const char *text) {
         size_t rawlen = len;
         if (rawlen && p[rawlen - 1] == '\r') rawlen--;
 
-        /* 去掉行首尾空白后整行恰好是 "--" 才算分隔行 */
+        /* 去掉行首尾空白后整行恰好是 "---" 才算分隔行 */
         size_t a = 0, b = rawlen;
         while (a < b && (p[a] == ' ' || p[a] == '\t')) a++;
         while (b > a && (p[b - 1] == ' ' || p[b - 1] == '\t')) b--;
-        gboolean is_sep = (b - a == 2 && p[a] == '-' && p[a + 1] == '-');
+        gboolean is_sep = (b - a == 3 && p[a] == '-' && p[a + 1] == '-' && p[a + 2] == '-');
 
         if (is_sep) {
             import_flush(g, cur, &added);

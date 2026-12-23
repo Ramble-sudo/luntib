@@ -68,4 +68,8 @@ void widget_set_notify_cb(GtkWidget *win, WidgetNotifyFn fn, void *data);
  * 无存活浮窗时返回 FALSE。 */
 gboolean widget_open_todos_last(void);
 
+/* 取当前存活的最后一个浮窗窗口（主窗「浮窗/Panel」控制按钮用），
+ * 供判断显隐并调用 widget_show / widget_hide；无存活实例返回 NULL。 */
+GtkWidget *widget_last_window(void);
+
 #endif /* LUNAR_WIDGET_H */
