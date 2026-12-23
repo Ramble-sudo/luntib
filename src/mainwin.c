@@ -765,15 +765,16 @@ static void fill_cell(MainWin *mw, GtkWidget *btn, const Json *day, int todo_lev
     g_object_set_data_full(G_OBJECT(btn), "ymd",
                            g_strdup(json_get_str(day, "key")), g_free);
 
-    /* 月视图节日只显示小图标（跟在对应历法日期后、右对齐，悬浮显示名称）；
-     * 周视图保留「小图标 + 节日名称」。待办行位置与形态两视图均保持不变。 */
+    /* 月视图：所有节日/节气/待办一律以小图标显示在日期下方，独立成行
+     * （农历节日行、藏历节日行、待办行），不在历法日期行内右对齐，避免一行
+     * 内容过多把日期文字挤成省略号；周视图保留「小图标 + 节日名称」。 */
     gboolean month_mode = (mw->mode == MAINVIEW_MONTH);
     GtkWidget *lunar_icons = NULL, *tib_icons = NULL;
     if (month_mode) {
         lunar_icons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 1);
-        gtk_widget_set_name(lunar_icons, "cellfesticons");
+        gtk_widget_set_name(lunar_icons, "cellfesticonrow");
         tib_icons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 1);
-        gtk_widget_set_name(tib_icons, "cellfesticons");
+        gtk_widget_set_name(tib_icons, "cellfesticonrow");
     }
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -816,10 +817,6 @@ static void fill_cell(MainWin *mw, GtkWidget *btn, const Json *day, int todo_lev
         gtk_label_set_xalign(GTK_LABEL(ll), 0.0);
         gtk_label_set_ellipsize(GTK_LABEL(ll), PANGO_ELLIPSIZE_END);
         gtk_box_pack_start(GTK_BOX(lrow), ll, FALSE, FALSE, 0);
-        if (month_mode) {
-            gtk_box_pack_start(GTK_BOX(lrow), gtk_label_new(""), TRUE, TRUE, 0);
-            gtk_box_pack_end(GTK_BOX(lrow), lunar_icons, FALSE, FALSE, 0);
-        }
         gtk_box_pack_start(GTK_BOX(box), lrow, FALSE, FALSE, 0);
     }
 
@@ -864,10 +861,6 @@ static void fill_cell(MainWin *mw, GtkWidget *btn, const Json *day, int todo_lev
         gtk_label_set_xalign(GTK_LABEL(tl), 0.0);
         gtk_label_set_ellipsize(GTK_LABEL(tl), PANGO_ELLIPSIZE_END);
         gtk_box_pack_start(GTK_BOX(trow), tl, FALSE, FALSE, 0);
-        if (month_mode) {
-            gtk_box_pack_start(GTK_BOX(trow), gtk_label_new(""), TRUE, TRUE, 0);
-            gtk_box_pack_end(GTK_BOX(trow), tib_icons, FALSE, FALSE, 0);
-        }
         gtk_box_pack_start(GTK_BOX(box), trow, FALSE, FALSE, 0);
     }
 
@@ -953,12 +946,12 @@ static void fill_cell(MainWin *mw, GtkWidget *btn, const Json *day, int todo_lev
         }
     }
 
-    /* ---- 月视图：节日图标按历法归入对应日期行的右侧图标组 ----
-     * 农历节日（含汉传节日/斋日、自定义农历节日）跟在农历日期后；
-     * 藏历节日（含藏传殊胜日）跟在藏历日期后；节气归农历行。
-     * 悬浮图标显示节日名称，每行最多 4 枚避免挤压日期文字。 */
+    /* ---- 月视图：节日/节气图标按历法独立成行，排在日期下面 ----
+     * 农历节日（含汉传节日/斋日、节气、自定义农历节日）一行；
+     * 藏历节日（含藏传殊胜日）一行；待办事项另起一行（见下）。
+     * 悬浮图标显示节日名称，每行最多 5 枚以免撑宽格子。 */
     if (month_mode) {
-        const int max_ic = 4;
+        const int max_ic = 5;
         int lcnt = 0, tcnt = 0;
         if (mw->view.show_fest) {
             const Json *fs = json_get(day, "festivals");
@@ -990,32 +983,11 @@ static void fill_cell(MainWin *mw, GtkWidget *btn, const Json *day, int todo_lev
                                               kind_color(mw, FESTK_JIEQI), 12);
             add_month_cell_icon(lunar_icons, jpb, jq, &lcnt, max_ic);
         }
-        /* 若某个历法行被隐藏，把它那组图标落到另一行或单独右对齐一行 */
-        if (lunar_icons && !gtk_widget_get_parent(lunar_icons) &&
-            gtk_container_get_children(GTK_CONTAINER(lunar_icons))) {
-            /* 农历行未显示：并入藏历行，或新建右对齐行 */
-            if (gtk_widget_get_parent(tib_icons)) {
-                GList *kids = gtk_container_get_children(GTK_CONTAINER(lunar_icons));
-                for (GList *k = kids; k; k = k->next) {
-                    GtkWidget *iv = GTK_WIDGET(k->data);
-                    g_object_ref(iv);
-                    gtk_container_remove(GTK_CONTAINER(lunar_icons), iv);
-                    gtk_box_pack_end(GTK_BOX(tib_icons), iv, FALSE, FALSE, 0);
-                    g_object_unref(iv);
-                }
-                g_list_free(kids);
-            } else {
-                GtkWidget *ir = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-                gtk_box_pack_end(GTK_BOX(ir), lunar_icons, FALSE, FALSE, 0);
-                gtk_box_pack_start(GTK_BOX(box), ir, FALSE, FALSE, 0);
-            }
-        }
-        if (tib_icons && !gtk_widget_get_parent(tib_icons) &&
-            gtk_container_get_children(GTK_CONTAINER(tib_icons))) {
-            GtkWidget *ir = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-            gtk_box_pack_end(GTK_BOX(ir), tib_icons, FALSE, FALSE, 0);
-            gtk_box_pack_start(GTK_BOX(box), ir, FALSE, FALSE, 0);
-        }
+        /* 两组图标各自独立成行，排在日期下方（空行不占位） */
+        if (lunar_icons && gtk_container_get_children(GTK_CONTAINER(lunar_icons)))
+            gtk_box_pack_start(GTK_BOX(box), lunar_icons, FALSE, FALSE, 0);
+        if (tib_icons && gtk_container_get_children(GTK_CONTAINER(tib_icons)))
+            gtk_box_pack_start(GTK_BOX(box), tib_icons, FALSE, FALSE, 0);
     }
 
     /* ---- 待办图标行：月历仅图标、周历图标+标题 ---- */
@@ -2713,7 +2685,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.7.1　·　MIT 许可");
+        "版本 1.7.2　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

@@ -53,9 +53,9 @@
 
 **三种视图**
 
-- **月视图**：7 列网格，每格显示公历日 / 农历 / 藏历，节日只以**类别圆形小图标**
-  呈现，跟在对应历法日期后右对齐（农历节日随农历、藏历节日随藏历），鼠标悬浮显示
-  节日名称；待办事项在月视图同样只显示小图标、位置不变
+- **月视图**：7 列网格，每格显示公历日 / 农历 / 藏历，节日、节气与待办一律以
+  **类别圆形小图标**显示在日期下方，独立成行（农历节日一行、藏历节日一行、
+  待办事项一行），鼠标悬浮显示节日名称，不挤占历法日期文字
 - **周视图**：选中日所在周的 7 张日卡片，横向排开，节日显示**小图标 + 名称**
 - **日视图**：把单日的完整详情铺满主区
 - 顶栏 `‹ ›` 按当前视图翻动（月 / 周 / 日），`« »` 直接跳上/下一年（小号胶囊按钮，与翻月箭头样式不同），`T` 回今天；顶栏正中是金色莲花徽标，视图切换与详情栏折叠都收在右上角 `☰` 菜单里
@@ -63,8 +63,8 @@
 - 节气优先显示（如「农·大雪」），闰月标「闰」，初一显示月名
 - 今天有红框 + 右上角「今」字徽标，选中日是另一种描边；
   6 类节日各有独立圆形徽记并取对应类别的生效色（汉传节日紫色、藏传殊胜日蓝色、
-  节气绿色等），自定义生日/纪念日也带专属小图标；月视图图标右对齐不占正文行，
-  密集节日不再挤爆格子
+  节气绿色等），自定义生日/纪念日也带专属小图标；月视图图标各自独立成行排在
+  日期下方，密集节日不再挤爆格子
 
 **外观**
 
@@ -156,45 +156,45 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.7.1-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.7.1-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.7.2-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.7.2-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.7.1/luntib-1.7.1-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.7.1/luntib-1.7.1-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.7.2/luntib-1.7.2-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.7.2/luntib-1.7.2-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.7.1-x86_64.AppImage
-./luntib-1.7.1-x86_64.AppImage
+chmod +x luntib-1.7.2-x86_64.AppImage
+./luntib-1.7.2-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.7.1-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.7.1-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.7.1-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.7.2-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.7.2-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.7.2-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：发行版原生包（推荐，自动装依赖）
 
 原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、duktape 等依赖会自动装好**，
 并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
-`v1.7.1` 同时发布，可一起装。
+`v1.7.2` 同时发布，可一起装。
 
 | 发行版 | 安装命令 | 依赖怎么来 |
 | --- | --- | --- |
 | Arch / Manjaro | `yay -S luntib luntib-web` | PKGBUILD `depends` → pacman 自动装 |
-| Debian / Ubuntu | `sudo apt install ./luntib_1.7.1-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
-| Fedora | `sudo dnf install ./luntib-1.7.1-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
-| openSUSE | `sudo zypper install ./luntib-1.7.1-1.x86_64.rpm` | 同上 |
+| Debian / Ubuntu | `sudo apt install ./luntib_1.7.2-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
+| Fedora | `sudo dnf install ./luntib-1.7.2-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
+| openSUSE | `sudo zypper install ./luntib-1.7.2-1.x86_64.rpm` | 同上 |
 
 打包配方在 [`pack/`](pack/README.md)（含各发行版的构建步骤与 AUR 提交说明）。
 想要免安装、不动系统的用户仍可用上面的 AppImage / .run。
@@ -216,6 +216,8 @@ chmod +x luntib-1.7.1-x86_64.AppImage
 ```
 
 安装后可从应用菜单启动「藏汉双历」，或在挂件右键菜单勾选「开机自动启动」。
+若覆盖安装后 XFCE 应用菜单的图标未刷新，执行一次 `xfce4-panel --restart`
+（或重新登录）即可重建菜单缓存。
 
 ---
 
@@ -463,7 +465,7 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
 - 首次运行会联网取 AppImage runtime 并缓存到 `build/runtime-x86_64`，之后离线可用；
   若下载被网络中断，可手动把 runtime 放到该路径后重跑 `./pack.sh`
 - `./pack.sh --no-deps` 不打包系统库，体积小很多，但目标机须自备 GTK3
-- 版本号走环境变量：`VER=1.7.1 ./pack.sh`
+- 版本号走环境变量：`VER=1.7.2 ./pack.sh`
 
 ### 目录
 

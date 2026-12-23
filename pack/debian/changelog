@@ -1,4 +1,15 @@
-luntib (1.7.1-1) unstable; urgency=medium
+luntib (1.7.2-1) unstable; urgency=medium
+
+  * 修复已完成待办仍显示「已逾期 N 小时」的问题：已完成任务统一显示「已完成」，
+    浮窗限期文字同步弱化。
+  * 月视图所有节日、节气与待办一律改为日期下方的小图标行：农历节日一行、
+    藏历节日一行、待办事项一行，不再跟在历法日期后右对齐，避免撑破日期文字。
+  * 安装脚本在 XFCE 桌面下提示刷新应用菜单缓存（xfce4-panel --restart），
+    解决覆盖安装后应用菜单图标不更新的问题。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Wed, 23 Dec 2026 19:40:00 +0800
+
+luntib (1.7.2-1) unstable; urgency=medium
 
   * 修复「节日管理 → 类别管理」页「恢复默认 / 批量提醒… / 字体与颜色…」
     三个按钮点击无响应的问题（回调误把 NULL user_data 当控件读取）。

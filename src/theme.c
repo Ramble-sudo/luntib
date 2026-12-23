@@ -115,6 +115,8 @@ char *theme_make_css(const Theme *t) {
         "#jierow { margin-top: 1px; min-width: 0; }\n"
         "#celljieqi { font-size: 9.5px; }\n"
         "#celltib { font-size: 9.5px; color: %s; }\n"
+        "#cellfesticonrow { margin-top: 1px; min-width: 0; }\n"
+        "#cellfesticon { min-width: 0; }\n"
         "#cellfest { font-size: 9.5px; color: %s; }\n"
         "#cellfest.tib { color: %s; }\n"
         "#cellfest.cus { color: %s; }\n"
@@ -509,6 +511,7 @@ char *theme_make_widget_css(const Theme *t, gboolean composited) {
         "button#wtodotitle-recur { background: transparent; border: none; box-shadow: none;"
         "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: %s; }\n"
         "#wtododue { color: %s; font-size: 9.5px; padding-left: 16px; }\n"
+        "#wtododue.done { opacity: 0.55; }\n"
         "#wtodoempty { color: %s; font-size: 10.5px; padding: 1px 0 0 2px; }\n",
         bg, t->line,
         C_RED,

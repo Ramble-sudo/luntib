@@ -581,6 +581,8 @@ GPtrArray *todo_list_for_date(TodoStore *ts, const char *ymd, gboolean include_d
 
 char *todo_deadline_text(const TodoItem *it, int mode, int precision) {
     if (!it) return g_strdup("");
+    /* 已完成的任务不再计算倒计时/逾期，统一显示「已完成」 */
+    if (it->done) return g_strdup("已完成");
     if (it->type == TODO_RECURRING) {
         int fm = 0, fd = 0, tm = 0, td = 0;
         if (sscanf(it->from_md, "%d-%d", &fm, &fd) == 2 &&

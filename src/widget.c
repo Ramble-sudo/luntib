@@ -1427,6 +1427,8 @@ static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc) {
                                           tvc ? tvc->precision : 0);
             GtkWidget *dlab = gtk_label_new(dl ? dl : "");
             gtk_widget_set_name(dlab, "wtododue");
+            if (it->done)
+                gtk_style_context_add_class(gtk_widget_get_style_context(dlab), "done");
             gtk_label_set_xalign(GTK_LABEL(dlab), 0.0);
             gtk_label_set_ellipsize(GTK_LABEL(dlab), PANGO_ELLIPSIZE_END);
             gtk_label_set_max_width_chars(GTK_LABEL(dlab), 22);

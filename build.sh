@@ -226,6 +226,14 @@ install)
     echo "  可执行：$PREFIX/bin/luntib"
     echo "  桌面项：$PREFIX/share/applications/luntib.desktop"
     echo "  开机自启可从挂件右键菜单勾选。"
+    # XFCE 的应用菜单插件会缓存菜单与图标数据；覆盖安装新版后若菜单图标
+    # 未刷新，重启面板即可（仅提示，不替用户重启桌面，避免打断当前会话）。
+    if [ "$PREFIX" = "$HOME/.local" ] && \
+       [ -n "${XDG_CURRENT_DESKTOP:-}" ] && \
+       [[ "$XDG_CURRENT_DESKTOP" == *XFCE* ]] && \
+       command -v xfce4-panel >/dev/null 2>&1; then
+        echo "  提示：若应用菜单图标未更新，可执行 xfce4-panel --restart 刷新菜单缓存。"
+    fi
     ;;
 *)
     echo "用法: $0 [build|run|render|test|install|clean]" >&2

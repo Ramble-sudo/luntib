@@ -16,7 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP=Luntib
-VER=${VER:-1.7.1}
+VER=${VER:-1.7.2}
 ARCH=x86_64
 OUT="dist/luntib-${VER}-${ARCH}.AppImage"
 RUNTIME_CACHE="build/runtime-${ARCH}"

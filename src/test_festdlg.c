@@ -612,17 +612,28 @@ int main(int argc, char **argv) {
         CHECK(g_list_length(intros) == 0, "当日详情不显示节日说明（说明仅在内置节日页）");
         g_list_free(intros);
 
-        /* 月视图：仅显示节日小图标，跟在历法行日期后右对齐、悬浮显示名称 */
+        /* 月视图：仅显示节日小图标，按历法独立成行排在日期下方，悬浮显示名称 */
         {
-            GList *ics = NULL, *fnames = NULL;
+            GList *ics = NULL, *fnames = NULL, *irows = NULL;
             mainwin_set_mode(mw, MAINVIEW_MONTH);
             pump(8);
             collect_by_name(mainwin_widget(mw), "cellfesticon", &ics);
             collect_by_name(mainwin_widget(mw), "cellfest", &fnames);
+            collect_by_name(mainwin_widget(mw), "cellfesticonrow", &irows);
             CHECK(g_list_length(ics) > 0, "月视图节日以圆形小图标显示");
             CHECK(g_list_length(fnames) == 0, "月视图不显示节日文字行");
+            CHECK(g_list_length(irows) > 0, "月视图节日图标独立成行排在日期下方");
+            /* 图标行的父容器是 cellbox（与历法行平级），而不是 celllunar/celltib 行内 */
+            int in_cal_row = 0;
+            for (GList *r = irows; r; r = r->next) {
+                GtkWidget *par = gtk_widget_get_parent(GTK_WIDGET(r->data));
+                const char *pn = par ? gtk_widget_get_name(par) : "";
+                if (pn && strcmp(pn, "cellbox") != 0) in_cal_row++;
+            }
+            CHECK(in_cal_row == 0, "节日图标行不与农历/藏历日期文字挤在同一行");
             g_list_free(ics);
             g_list_free(fnames);
+            g_list_free(irows);
             /* 周视图：小图标 + 节日名称 */
             mainwin_set_mode(mw, MAINVIEW_WEEK);
             pump(8);

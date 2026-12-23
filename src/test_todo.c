@@ -261,6 +261,17 @@ int main(void) {
               "三类期限文字均可生成，循环含历法名");
         g_free(t1); g_free(t2); g_free(t3);
 
+        /* 已完成的过期任务不再计算倒计时/逾期，统一显示「已完成」 */
+        const TodoItem *done_it = todo_find_ptr(ts, id4);
+        if (done_it) {
+            char *d0 = todo_deadline_text(done_it, 0, 1);
+            char *d1 = todo_deadline_text(done_it, 1, 1);
+            CHECK(d0 && strcmp(d0, "已完成") == 0 &&
+                  d1 && strcmp(d1, "已完成") == 0,
+                  "已完成待办不显示「已逾期」，统一显示「已完成」");
+            g_free(d0); g_free(d1);
+        }
+
         /* 落盘 JSON 含类型字段 */
         char *txt = NULL;
         g_file_get_contents(path, &txt, NULL, NULL);
