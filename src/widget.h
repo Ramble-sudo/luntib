@@ -17,6 +17,9 @@ void widget_set_quit_cb(WidgetQuitFn fn, gpointer data);
 typedef void (*WidgetVisibilityFn)(gboolean visible, gpointer user_data);
 void widget_set_visibility_cb(WidgetVisibilityFn fn, gpointer data);
 
+/* 浮窗右键「浮窗配置…」的回调（由 tray 注册主窗的打开方法） */
+void widget_set_open_cfg_cb(WidgetOpenPanelFn fn, gpointer data);
+
 /* 用户主动隐藏挂件（浮窗右键「隐藏挂件」或托盘「显示桌面挂件」取消勾选）。
  * 会区分于「切工作区导致的自动隐藏」，并通知显隐回调。 */
 void widget_hide(GtkWidget *win);

@@ -11,6 +11,7 @@
 #include "quotes.h"
 #include "quotedlg.h"
 #include "feststyle.h"
+#include "widgetstyle.h"
 #include "iconstyle.h"
 #include "theme.h"
 #include "jieqi.h"
@@ -51,6 +52,9 @@ struct WidgetCtx {
     GtkWidget *jieqi_img;     /* 统一风格节气图标（颜色随类别设置） */
     GtkCssProvider *fest_css; /* 动态类别样式（字体/字号/颜色） */
     char *fest_css_text;      /* 上次生成的类别 CSS，变化时才换 provider */
+    WidgetStyleModel *wstyle; /* 浮窗组件独立样式（默认继承主界面） */
+    GtkCssProvider *wstyle_css;
+    char *wstyle_css_text;
     GtkCssProvider *theme_css;/* 浮窗主题样式（随主窗换肤） */
     char *theme_css_text;
     char theme_id[24];
@@ -518,6 +522,15 @@ void widget_set_visibility_cb(WidgetVisibilityFn fn, gpointer data) {
     g_vis_data = data;
 }
 
+/* 浮窗右键「浮窗配置…」回调 */
+static WidgetOpenPanelFn g_open_cfg_cb = NULL;
+static gpointer g_open_cfg_data = NULL;
+
+void widget_set_open_cfg_cb(WidgetOpenPanelFn fn, gpointer data) {
+    g_open_cfg_cb = fn;
+    g_open_cfg_data = data;
+}
+
 void widget_hide(GtkWidget *win) {
     struct WidgetCtx *ctx = win ? g_object_get_data(G_OBJECT(win), "ctx") : NULL;
     if (!ctx) return;
@@ -602,66 +615,75 @@ static char *json_get_str(const char *json, const char *key) {
     return out;
 }
 
-/* 取今日节日名列表，拼接成一行 */
-static void collect_today_festivals(const char *json, char *buf, size_t buflen) {
-    buf[0] = 0;
-    const char *p = strstr(json, "\"todayFestivals\"");
-    if (!p) return;
-    const char *end = strchr(p, ']');
-    if (!end) return;
-    const char *q = p;
-    int count = 0;
-    while ((q = strstr(q, "\"name\"")) && q < end) {
-        const char *c = q + 6;
-        while (*c && (*c == ':' || *c == ' ')) c++;
-        if (*c != '"') break;
-        c++;
-        char name[128];
-        size_t n = 0;
-        while (*c && *c != '"' && n < sizeof(name) - 1) {
-            if (*c == '\\' && c[1]) c++;
-            name[n++] = *c++;
-        }
-        name[n] = 0;
-        if (count > 0) strncat(buf, " · ", buflen - strlen(buf) - 1);
-        strncat(buf, name, buflen - strlen(buf) - 1);
-        count++;
-        q = c;
+/* 在一个 JSON 对象片段里读字符串字段（简单扫描，避免为浮窗再解析整份 JSON） */
+static void scan_json_str(const char *s, const char *e, const char *key,
+                          char *out, size_t n) {
+    out[0] = 0;
+    if (n < 2) return;
+    char pat[48];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *c = strstr(s, pat);
+    if (!c || c >= e) return;
+    c += strlen(pat);
+    while (c < e && (*c == ':' || *c == ' ')) c++;
+    if (c >= e || *c != '"') return;
+    c++;
+    size_t k = 0;
+    while (c < e && *c && *c != '"' && k + 1 < n) {
+        if (*c == '\\' && c[1] && c + 1 < e) c++;
+        out[k++] = *c++;
     }
+    out[k] = 0;
 }
 
-/* 从 todayFestivals / upcoming 的第一条里读出类别，用于统一风格小图标。
- * 这几个字段在 engine_panel_json 里都是对象数组，直接按字符串扫描即可，
- * 避免为取一个类别再解析一遍完整 JSON。 */
-static int first_fest_kind(const char *json, const char *field) {
-    char key[64];
-    snprintf(key, sizeof(key), "\"%s\"", field);
-    const char *p = strstr(json, key);
-    if (!p) return FESTK_FEST_LUNAR;
-    const char *o = strchr(p, '{');
-    if (!o) o = strchr(p, '[');
-    if (!o) return FESTK_FEST_LUNAR;
-    const char *e = strchr(o, '}');
-    if (!e) e = o + strlen(o);
-    char cal[32] = "", cat[32] = "", ic[32] = "";
-    const char *c = strstr(o, "\"calendar\"");
-    if (c && c < e) {
-        c = strchr(c, ':'); if (c) { c++; while (*c==' '||*c=='\"') c++;
-            int n=0; while (*c && *c!='\"' && n<31) cal[n++]=*c++; cal[n]=0; }
-    }
-    c = strstr(o, "\"category\"");
-    if (c && c < e) {
-        c = strchr(c, ':'); if (c) { c++; while (*c==' '||*c=='\"') c++;
-            int n=0; while (*c && *c!='\"' && n<31) cat[n++]=*c++; cat[n]=0; }
-    }
-    c = strstr(o, "\"icon\"");
-    if (c && c < e) {
-        c = strchr(c, ':'); if (c) { c++; while (*c==' '||*c=='\"') c++;
-            int n=0; while (*c && *c!='\"' && n<31) ic[n++]=*c++; ic[n]=0; }
-    }
-    int ck = iconstyle_icon_kind(ic[0] ? ic : NULL, NULL);
+/* 从节日对象里取图标类别（自定义生日/纪念日返回 ICONK_*） */
+static int fest_obj_kind(const char *o, const char *e) {
+    char cal[32] = "", cat[32] = "", ic[32] = "", tp[32] = "";
+    scan_json_str(o, e, "calendar", cal, sizeof(cal));
+    scan_json_str(o, e, "category", cat, sizeof(cat));
+    scan_json_str(o, e, "icon", ic, sizeof(ic));
+    scan_json_str(o, e, "type", tp, sizeof(tp));
+    int ck = iconstyle_icon_kind(ic[0] ? ic : NULL, tp[0] ? tp : NULL);
     if (ck != FESTK_COUNT) return ck;
     return (int)iconstyle_kind_for_fest(cal, cat, 0);
+}
+
+/* 该节日对象是否允许在浮窗显示（按 feststyle.json 的类别显示开关过滤） */
+static gboolean widget_fest_visible(const char *o, const char *e,
+                                    FestStyleModel *fest) {
+    int k = fest_obj_kind(o, e);
+    return k >= FESTK_COUNT || feststyle_kind_visible(fest, (FestKind)k);
+}
+
+/* 取今日节日名列表（跳过被类别开关隐藏的节日），并给出第一个可见节日的图标类别 */
+static void collect_today_festivals(const char *json, FestStyleModel *fest,
+                                    char *buf, size_t buflen, int *first_kind) {
+    buf[0] = 0;
+    if (first_kind) *first_kind = FESTK_COUNT;
+    const char *p = strstr(json, "\"todayFestivals\"");
+    if (!p) return;
+    const char *arr = strchr(p, '[');
+    if (!arr) return;
+    const char *end = strchr(arr, ']');
+    if (!end) return;
+    const char *q = arr;
+    int count = 0;
+    while ((q = strchr(q, '{')) && q < end) {
+        const char *e = strchr(q, '}');
+        if (!e || e > end) break;
+        if (!widget_fest_visible(q, e, fest)) { q = e + 1; continue; }
+        char name[128];
+        scan_json_str(q, e, "name", name, sizeof(name));
+        if (name[0]) {
+            if (count > 0 && buflen > strlen(buf) + 1)
+                strncat(buf, " · ", buflen - strlen(buf) - 1);
+            if (buflen > strlen(buf) + 1)
+                strncat(buf, name, buflen - strlen(buf) - 1);
+            if (count == 0 && first_kind) *first_kind = fest_obj_kind(q, e);
+            count++;
+        }
+        q = e + 1;
+    }
 }
 
 /* 类别当前生效色（节气兼容 jieqi.json 的旧版自定义色） */
@@ -688,30 +710,34 @@ static void set_fest_icon(struct WidgetCtx *ctx, int k) {
     } else gtk_widget_hide(ctx->fest_icon);
 }
 
-/* 最近的一个节日，用于没有今日节日时提示 */
-static void first_upcoming(const char *json, char *buf, size_t buflen) {
+/* 最近的一个可见节日，用于没有今日节日时提示 */
+static void first_upcoming(const char *json, FestStyleModel *fest,
+                           char *buf, size_t buflen, int *first_kind) {
     buf[0] = 0;
+    if (first_kind) *first_kind = FESTK_COUNT;
     const char *p = strstr(json, "\"upcoming\"");
     if (!p) return;
-    const char *n = strstr(p, "\"name\"");
-    if (!n) return;
-    const char *c = n + 6;
-    while (*c && (*c == ':' || *c == ' ')) c++;
-    if (*c != '"') return;
-    c++;
-    char name[128];
-    size_t k = 0;
-    while (*c && *c != '"' && k < sizeof(name) - 1) {
-        if (*c == '\\' && c[1]) c++;
-        name[k++] = *c++;
+    const char *arr = strchr(p, '[');
+    if (!arr) return;
+    const char *end = strchr(arr, ']');
+    if (!end) return;
+    const char *q = arr;
+    while ((q = strchr(q, '{')) && q < end) {
+        const char *e = strchr(q, '}');
+        if (!e || e > end) break;
+        if (!widget_fest_visible(q, e, fest)) { q = e + 1; continue; }
+        char name[128];
+        scan_json_str(q, e, "name", name, sizeof(name));
+        if (!name[0]) { q = e + 1; continue; }
+        char dstr[16] = "";
+        scan_json_str(q, e, "days", dstr, sizeof(dstr));
+        int days = dstr[0] ? atoi(dstr) : -1;
+        if (days == 0)       snprintf(buf, buflen, "%s（今天）", name);
+        else if (days > 0)   snprintf(buf, buflen, "%s（%d天后）", name, days);
+        else                 snprintf(buf, buflen, "%s", name);
+        if (first_kind) *first_kind = fest_obj_kind(q, e);
+        return;
     }
-    name[k] = 0;
-    int days = -1;
-    const char *d = strstr(c, "\"days\"");
-    if (d) { d += 6; while (*d && (*d == ':' || *d == ' ')) d++; days = atoi(d); }
-    if (days == 0)       snprintf(buf, buflen, "%s（今天）", name);
-    else if (days > 0)   snprintf(buf, buflen, "%s（%d天后）", name, days);
-    else                 snprintf(buf, buflen, "%s", name);
 }
 
 /* ---------- 提示语样式与周期 ---------- */
@@ -833,6 +859,33 @@ static void apply_fest_style(struct WidgetCtx *ctx) {
     ctx->fest_css = p;
 }
 
+/* 浮窗组件独立样式：只覆盖已配置组件（widgetstyle.json），
+ * 未配置组件自动继承 feststyle 的主界面样式。优先级 +4 高于 feststyle +3。 */
+static void apply_widget_style(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->window || !ctx->wstyle) return;
+    char *css = widgetstyle_make_css(ctx->wstyle);
+    if (ctx->wstyle_css_text && strcmp(ctx->wstyle_css_text, css) == 0) {
+        g_free(css);
+        return;
+    }
+    g_free(ctx->wstyle_css_text);
+    ctx->wstyle_css_text = css;
+
+    GdkScreen *scr = gtk_widget_get_screen(ctx->window);
+    if (ctx->wstyle_css) {
+        if (scr) gtk_style_context_remove_provider_for_screen(scr,
+            GTK_STYLE_PROVIDER(ctx->wstyle_css));
+        g_object_unref(ctx->wstyle_css);
+        ctx->wstyle_css = NULL;
+    }
+    if (!scr || !css[0]) return;
+    GtkCssProvider *p = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(p, css, -1, NULL);
+    gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 4);
+    ctx->wstyle_css = p;
+}
+
 /* 浮窗主题：与主窗 / 对话框一样可换肤，替换 provider 即时生效。 */
 static void apply_widget_theme(struct WidgetCtx *ctx, const char *id,
                                gboolean composited) {
@@ -862,6 +915,7 @@ static void apply_widget_theme(struct WidgetCtx *ctx, const char *id,
     ctx->theme_css = p;
     /* 主题 ink 变了，类别默认色也要跟着重算 */
     apply_fest_style(ctx);
+    apply_widget_style(ctx);
 }
 
 /* 主窗换主题时调用：所有存活的浮窗一起换肤并重算类别色/图标色。 */
@@ -985,28 +1039,30 @@ void widget_refresh(GtkWidget *win) {
     if (ctx->lab_tibetan) gtk_widget_set_visible(ctx->lab_tibetan, SHOW(TODOVIEW_SHOW_TIBETAN));
 
     char fest[512];
-    collect_today_festivals(json, fest, sizeof(fest));
+    int fkind = FESTK_COUNT;
+    collect_today_festivals(json, ctx->fest, fest, sizeof(fest), &fkind);
     gboolean has_fest = FALSE;
     if (fest[0]) {
         gtk_label_set_text(GTK_LABEL(ctx->lab_fest), fest);
         gtk_widget_set_name(ctx->lab_fest, "wfest");
-        set_fest_icon(ctx, first_fest_kind(json, "todayFestivals"));
+        set_fest_icon(ctx, fkind);
         has_fest = TRUE;
     } else {
         char nx[256];
-        first_upcoming(json, nx, sizeof(nx));
+        first_upcoming(json, ctx->fest, nx, sizeof(nx), &fkind);
         if (nx[0]) {
             gtk_label_set_text(GTK_LABEL(ctx->lab_fest), nx);
             gtk_widget_set_name(ctx->lab_fest, "wfestnear");
-            set_fest_icon(ctx, first_fest_kind(json, "upcoming"));
+            set_fest_icon(ctx, fkind);
             has_fest = TRUE;
         }
     }
-    /* 二十四节气：独立一类，带专属小图标，受 jieqi.json 的 show / color 控制 */
+    /* 二十四节气：独立一类，受「显示与历法」类别开关与 jieqi.json 兼容性控制 */
     const JieqiCfg *jcfg = jieqi_get(ctx->jieqi);
     const char *jq = json_get_str(json, "jieQi");
     gboolean has_jieqi = FALSE;
-    if (ctx->jieqi_row && jq[0] && (!jcfg || jcfg->show)) {
+    if (ctx->jieqi_row && jq[0] && (!jcfg || jcfg->show) &&
+        feststyle_kind_visible(ctx->fest, FESTK_JIEQI)) {
         const char *jcol = widget_kind_color(ctx, FESTK_JIEQI);
         GdkPixbuf *jpb = iconstyle_pixbuf(FESTK_JIEQI, jcol, 12);
         if (jpb) gtk_image_set_from_pixbuf(GTK_IMAGE(ctx->jieqi_img), jpb);
@@ -1040,6 +1096,7 @@ void widget_refresh(GtkWidget *win) {
     /* 节日样式：设置对话框在别处改了 feststyle.json 就重载并换 CSS
      * （apply_fest_style 内的 feststyle_get 已做 mtime 检测与样式缓存比对） */
     apply_fest_style(ctx);
+    apply_widget_style(ctx);
 
     /* 提示语：同一时段内 quotes_pick 稳定，刷新不会乱跳。 */
     if (ctx->quotes) quotes_reload_if_changed(ctx->quotes);
@@ -1697,6 +1754,13 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_todo_manage), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
+    if (g_open_cfg_cb) {
+        it = gtk_menu_item_new_with_label("浮窗配置…");
+        g_signal_connect_swapped(it, "activate", G_CALLBACK(g_open_cfg_cb),
+                                 g_open_cfg_data);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+    }
+
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
     it = gtk_menu_item_new_with_label("关闭（退出程序）");
@@ -1936,6 +2000,17 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
     }
     g_free(ctx->theme_css_text);
     ctx->theme_css_text = NULL;
+    if (ctx->wstyle_css) {
+        GdkScreen *scr = ctx->window ? gtk_widget_get_screen(ctx->window) : NULL;
+        if (scr && gdk_screen_get_default() == scr)
+            gtk_style_context_remove_provider_for_screen(scr,
+                GTK_STYLE_PROVIDER(ctx->wstyle_css));
+        g_object_unref(ctx->wstyle_css);
+        ctx->wstyle_css = NULL;
+    }
+    g_free(ctx->wstyle_css_text);
+    ctx->wstyle_css_text = NULL;
+    if (ctx->wstyle) { widgetstyle_free(ctx->wstyle); ctx->wstyle = NULL; }
     if (ctx->fest) { feststyle_free(ctx->fest); ctx->fest = NULL; }
     if (ctx->jieqi) { jieqi_free(ctx->jieqi); ctx->jieqi = NULL; }
     g_free(ctx->preview_text);
@@ -1972,6 +2047,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     ctx->desktop_hidden = FALSE;
     ctx->quotes = quotes_new(quotes_default_path());
     ctx->fest = feststyle_new(NULL);
+    ctx->wstyle = widgetstyle_new(NULL);
     ctx->jieqi = jieqi_new(NULL);
     ctx->todos = todo_new(NULL);
     ctx->tv = todoview_new(NULL);

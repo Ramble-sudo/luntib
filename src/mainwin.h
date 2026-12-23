@@ -35,6 +35,9 @@ void mainwin_show(MainWin *mw);
 /* 重新取数刷新（节日/配置变更后调用）。 */
 void mainwin_refresh(MainWin *mw);
 
+/* 样式/类别显示配置变更后调用：重载 feststyle CSS、图标缓存、详情栏与浮窗。 */
+void mainwin_style_changed(MainWin *mw);
+
 /* 跳转到某个月份（供外部定位）。 */
 void mainwin_goto(MainWin *mw, int year, int month);
 
@@ -72,6 +75,9 @@ gboolean mainwin_get_detail_visible(MainWin *mw);
 
 /* 打开统一「系统设置」对话框（多 TAB）。重复调用只置前。 */
 void mainwin_open_settings(MainWin *mw);
+
+/* 打开独立的「浮窗（挂件）配置」对话框。重复调用只置前。 */
+void mainwin_open_widget_cfg(MainWin *mw);
 
 /* 打开"关于"对话框。 */
 void mainwin_open_about(MainWin *mw);

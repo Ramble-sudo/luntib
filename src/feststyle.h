@@ -75,6 +75,14 @@ void feststyle_set_rule(FestStyleModel *fs, FestKind k, const FestStyle *style);
 void feststyle_reset_rule(FestStyleModel *fs, FestKind k);
 void feststyle_reset_all(FestStyleModel *fs);
 
+/* ---- 按类别显示开关（保存在同一份 feststyle.json 的 styles.<kind>.visible） ----
+ * 缺省 TRUE；FALSE 表示在月/周/日视图、当日详情与浮窗里隐藏该类别。
+ * 「显示与历法」页用这两个接口控制各类别的显示/隐藏。 */
+gboolean feststyle_kind_visible(FestStyleModel *fs, FestKind k);
+void feststyle_set_kind_visible(FestStyleModel *fs, FestKind k, gboolean visible);
+/* 当前类别是否同时设置了样式或隐藏（用于判断「已自定义」） */
+gboolean feststyle_kind_configured(FestStyleModel *fs, FestKind k);
+
 /* 生成统一覆盖 CSS：每个类别一条规则，颜色默认也输出以消除各视图色差。
  * 调用方以 APPLICATION+3 优先级加到 screen 上即可覆盖主题样式。 */
 char *feststyle_make_css(FestStyleModel *fs, const Theme *t);

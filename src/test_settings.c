@@ -2,9 +2,9 @@
  *
  * 覆盖：
  *   1. 主窗口菜单入口能懒创建设置对话框
- *   2. 对话框是 GtkNotebook，含四页（显示与历法 / 主题与背景 / 节日字体与颜色 / 待办事项显示）
- *   3. 四个分页的关键控件存在、可切换
- *   4. 节日字体/颜色改动写入 feststyle.json，关闭重开后仍保持
+ *   2. 对话框是 GtkNotebook，含两页（显示与历法 / 主题与背景）
+ *   3. 两个分页的关键控件存在、可切换
+ *   4. 公历/农历/藏历字体颜色与 6 类节日显隐写入 feststyle.json，关闭重开后仍保持
  *   5. 显示开关/主题改动写回 view.json
  *   6. 背景纹样组/组内翻张/自定义纹样写回 view.json 并可回读
  *   7. 反复开关对话框不崩溃（隐藏复用）
@@ -14,6 +14,7 @@
 #include "engine.h"
 #include "mainwin.h"
 #include "feststyle.h"
+#include "widgetstyle.h"
 #include "iconstyle.h"
 #include "json.h"
 #include <gtk/gtk.h>
@@ -85,31 +86,43 @@ static GtkWidget *find_by_name(GtkWidget *root, const char *name) {
     return hit;
 }
 
-static GtkWidget *find_entry(GtkWidget *root) {
+/* 按 name + 行标记递归查找（GtkGrid 子节点顺序与显示顺序相反，不能取第一个） */
+static GtkWidget *find_by_data(GtkWidget *root, const char *name,
+                               const char *key, int row) {
     if (!root) return NULL;
-    if (GTK_IS_ENTRY(root)) {
-        const char *n = gtk_widget_get_name(root);
-        return (n && strcmp(n, "festfont") == 0) ? root : NULL;
-    }
+    const char *n = gtk_widget_get_name(root);
+    if ((!name || (n && strcmp(n, name) == 0)) &&
+        GPOINTER_TO_INT(g_object_get_data(G_OBJECT(root), key)) == row)
+        return root;
     if (!GTK_IS_CONTAINER(root)) return NULL;
     GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
     GtkWidget *hit = NULL;
     for (GList *i = ch; i && !hit; i = i->next)
-        hit = find_entry(GTK_WIDGET(i->data));
+        hit = find_by_data(GTK_WIDGET(i->data), name, key, row);
+    g_list_free(ch);
+    return hit;
+}
+
+static GtkWidget *find_entry(GtkWidget *root) {
+    return find_by_data(root, "calfont", "calrow", 0);
+}
+
+static GtkWidget *find_spin_by_row(GtkWidget *root, const char *key, int row) {
+    if (!root) return NULL;
+    if (GTK_IS_SPIN_BUTTON(root) &&
+        GPOINTER_TO_INT(g_object_get_data(G_OBJECT(root), key)) == row)
+        return root;
+    if (!GTK_IS_CONTAINER(root)) return NULL;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    GtkWidget *hit = NULL;
+    for (GList *i = ch; i && !hit; i = i->next)
+        hit = find_spin_by_row(GTK_WIDGET(i->data), key, row);
     g_list_free(ch);
     return hit;
 }
 
 static GtkWidget *find_spin(GtkWidget *root) {
-    if (!root) return NULL;
-    if (GTK_IS_SPIN_BUTTON(root)) return root;
-    if (!GTK_IS_CONTAINER(root)) return NULL;
-    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
-    GtkWidget *hit = NULL;
-    for (GList *i = ch; i && !hit; i = i->next)
-        hit = find_spin(GTK_WIDGET(i->data));
-    g_list_free(ch);
-    return hit;
+    return find_spin_by_row(root, "calrow", 0);
 }
 
 int main(int argc, char **argv) {
@@ -140,46 +153,46 @@ int main(int argc, char **argv) {
     if (nb) {
         int np = gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb));
         printf("     页数: %d\n", np);
-        CHECK(np == 4, "共 4 个分页");
-        if (np >= 4) {
+        CHECK(np == 2, "共 2 个分页（节日样式已移至节日管理，浮窗样式独立成页）");
+        if (np >= 2) {
             GtkWidget *l0 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
                                gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 0));
             GtkWidget *l1 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
                                gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 1));
-            GtkWidget *l2 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
-                               gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 2));
             const char *t0 = gtk_label_get_text(GTK_LABEL(l0));
             const char *t1 = gtk_label_get_text(GTK_LABEL(l1));
-            const char *t2 = gtk_label_get_text(GTK_LABEL(l2));
             CHECK(strcmp(t0, "显示与历法") == 0, "第 1 页标题为『显示与历法』");
             CHECK(strcmp(t1, "主题与背景") == 0, "第 2 页标题为『主题与背景』");
-            CHECK(strcmp(t2, "节日字体与颜色") == 0, "第 3 页标题为『节日字体与颜色』");
-            GtkWidget *l3 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
-                               gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 3));
-            const char *t3 = gtk_label_get_text(GTK_LABEL(l3));
-            CHECK(strcmp(t3, "待办事项显示") == 0, "第 4 页标题为『待办事项显示』");
 
             /* 逐页切换不崩溃 */
             for (int i = 0; i < np; i++) {
                 gtk_notebook_set_current_page(GTK_NOTEBOOK(nb), i);
                 pump(2);
             }
-            CHECK(TRUE, "四个分页依次切换正常");
+            CHECK(TRUE, "两个分页依次切换正常");
+            const char *vis_ids[] = {"festlunar", "festtibetan", "jieqi",
+                                     "festhan", "festhanfast", "festtibspecial"};
+            int nv = 0;
+            for (int i = 0; i < 6; i++) {
+                char vn[40];
+                snprintf(vn, sizeof(vn), "vis_%s", vis_ids[i]);
+                if (find_by_name(win, vn)) nv++;
+            }
+            CHECK(nv == 6, "6 类节日显示开关齐全");
         }
     }
 
-    printf("\n[3] 节日字体/颜色设置写盘\n");
-    /* 切到第 3 页 */
-    if (nb) gtk_notebook_set_current_page(GTK_NOTEBOOK(nb), 2);
+    printf("\n[3] 公历/农历/藏历 字体字号颜色按类别写盘\n");
+    if (nb) gtk_notebook_set_current_page(GTK_NOTEBOOK(nb), 0);
     pump(3);
     GtkWidget *entry = find_entry(win);
     GtkWidget *spin = find_spin(win);
-    CHECK(entry != NULL, "字体输入框存在");
-    CHECK(spin != NULL, "字号输入框存在");
-    GList *previews = NULL;
-    collect(win, "sfpreview", &previews);
-    CHECK(previews != NULL, "节日样式预览标签存在");
-    g_list_free(previews);
+    CHECK(entry != NULL, "公历字体输入框存在");
+    CHECK(spin != NULL, "公历字号输入框存在");
+    GList *calfonts = NULL;
+    collect(win, "calfont", &calfonts);
+    CHECK(g_list_length(calfonts) == 3, "公历/农历/藏历共 3 行字体设置");
+    g_list_free(calfonts);
 
     if (entry && spin) {
         gtk_entry_set_text(GTK_ENTRY(entry), "KaiTi");
@@ -194,9 +207,10 @@ int main(int argc, char **argv) {
             Json *j = json_parse(txt, NULL, 0);
             CHECK(j != NULL, "feststyle.json 是合法 JSON");
             if (j) {
-                CHECK(strcmp(json_get_str(j, "font"), "KaiTi") == 0,
-                      "字体写入为 KaiTi");
-                CHECK(json_get_int(j, "size") == 20, "字号写入为 20");
+                CHECK(strcmp(json_get_str(j, "styles.solar.font"), "KaiTi") == 0,
+                      "公历字体写入 styles.solar.font");
+                CHECK(json_get_int(j, "styles.solar.size") == 20,
+                      "公历字号写入 styles.solar.size");
                 json_free(j);
             }
             g_free(txt);
@@ -364,23 +378,34 @@ int main(int argc, char **argv) {
               "切到周历/日历不会把主窗撑宽（回归 1377px 问题）");
         CHECK(w1 == w0 && w2 == w0 && w3 == w0, "各视图切换窗口宽度保持一致");
 
-        /* 设置对话框页1 的节气开关与 jieqi.json 联动 */
+        /* 显示与历法页的节气类别开关与 feststyle.json / jieqi.json 联动 */
         mainwin_open_settings(mw);
         pump(3);
         GtkWidget *sd = find_window("系统设置");
-        GtkWidget *jshow = sd ? find_by_name(sd, "jieqishow") : NULL;
-        CHECK(jshow != NULL, "系统设置含节气显示开关");
+        GtkWidget *jshow = sd ? find_by_name(sd, "vis_jieqi") : NULL;
+        CHECK(jshow != NULL, "显示与历法含节气类别显示开关");
         if (jshow) {
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(jshow), FALSE);
             pump(3);
-            char *jp = g_build_filename(g_get_user_config_dir(), "luntib", "jieqi.json", NULL);
+            char *jp = g_build_filename(g_get_user_config_dir(), "luntib", "feststyle.json", NULL);
             char *jt = NULL;
             if (g_file_get_contents(jp, &jt, NULL, NULL)) {
                 Json *jj = json_parse(jt, NULL, 0);
-                CHECK(jj && !json_get_bool(jj, "show"), "关闭节气显示写入 jieqi.json");
+                CHECK(jj && json_get(jj, "styles.jieqi") &&
+                      !json_get_bool(jj, "styles.jieqi.visible"),
+                      "关闭节气显示写入 styles.jieqi.visible=false");
                 if (jj) json_free(jj);
                 g_free(jt);
-            } else CHECK(0, "jieqi.json 未写入");
+            } else CHECK(0, "feststyle.json 未写入");
+            g_free(jp);
+            jp = g_build_filename(g_get_user_config_dir(), "luntib", "jieqi.json", NULL);
+            jt = NULL;
+            if (g_file_get_contents(jp, &jt, NULL, NULL)) {
+                Json *jj = json_parse(jt, NULL, 0);
+                CHECK(jj && !json_get_bool(jj, "show"), "节气显示同步写入 jieqi.json");
+                if (jj) json_free(jj);
+                g_free(jt);
+            }
             g_free(jp);
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(jshow), TRUE);
             pump(3);
@@ -389,78 +414,72 @@ int main(int argc, char **argv) {
         pump(2);
     }
 
-    printf("\n[9] 按类别设置字体与颜色\n");
+    printf("\n[9] 类别管理页与独立浮窗配置页\n");
     {
-        mainwin_open_settings(mw);
-        pump(3);
-        GtkWidget *sd = find_window("系统设置");
-        GtkWidget *combo = sd ? find_by_name(sd, "festkindcombo") : NULL;
-        CHECK(combo != NULL && GTK_IS_COMBO_BOX(combo), "页3 有类别下拉");
-        if (combo) {
-            CHECK(gtk_combo_box_get_active(GTK_COMBO_BOX(combo)) == 0,
-                  "默认选中「全部类别」（兼容旧版全局样式）");
-            int n = gtk_tree_model_iter_n_children(
-                gtk_combo_box_get_model(GTK_COMBO_BOX(combo)), NULL);
-            CHECK(n == FESTK_COUNT + 1, "下拉共 13 类 + 全部类别");
-
-            /* 先记下当前全局字体，稍后验证类别设置没有污染它 */
-            char gfont[64] = "";
-            {
-                char *gp = g_build_filename(g_get_user_config_dir(), "luntib",
-                                            "feststyle.json", NULL);
-                char *gt = NULL;
-                if (g_file_get_contents(gp, &gt, NULL, NULL) && gt) {
-                    Json *gj = json_parse(gt, NULL, 0);
-                    if (gj) { snprintf(gfont, sizeof(gfont), "%s",
-                                       json_get_str(gj, "font")); json_free(gj); }
-                    g_free(gt);
-                }
-                g_free(gp);
-            }
-            /* 选「二十四节气」并填入字体/字号/颜色，应写入 styles.jieqi */
-            gtk_combo_box_set_active(GTK_COMBO_BOX(combo), FESTK_JIEQI + 1);
-            pump(3);
-            GtkWidget *ent = find_entry(sd);
-            GtkWidget *sp = find_spin(sd);
-            if (ent && sp) {
-                gtk_entry_set_text(GTK_ENTRY(ent), "KaiTi");
-                gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), 18);
+        /* 节日管理：4 页，第 3 页「类别管理」以图标+文字直观列出 6 类 */
+        mainwin_open_festivals(mw);
+        pump(4);
+        GtkWidget *fd = find_window("节日管理");
+        CHECK(fd != NULL, "节日管理窗口已创建");
+        if (fd) {
+            GtkWidget *nb2 = find_notebook(fd);
+            CHECK(nb2 && gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb2)) == 4,
+                  "节日管理共 4 页（新增类别管理）");
+            if (nb2 && gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb2)) >= 3) {
+                GtkWidget *l2 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb2),
+                                   gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb2), 2));
+                CHECK(l2 && strcmp(gtk_label_get_text(GTK_LABEL(l2)), "类别管理") == 0,
+                      "第 3 页标题为『类别管理』");
+                gtk_notebook_set_current_page(GTK_NOTEBOOK(nb2), 2);
                 pump(3);
-                char *fp = g_build_filename(g_get_user_config_dir(), "luntib",
-                                            "feststyle.json", NULL);
-                char *txt = NULL;
-                if (g_file_get_contents(fp, &txt, NULL, NULL) && txt) {
-                    Json *j = json_parse(txt, NULL, 0);
-                    CHECK(j != NULL, "类别样式配置是合法 JSON");
-                    if (j) {
-                        const Json *sty = json_get(j, "styles");
-                        CHECK(sty != NULL, "写入 styles 对象");
-                        const char *p2 = json_get_str(j, "styles.jieqi.font");
-                        CHECK(strcmp(p2, "KaiTi") == 0,
-                              "节气类别字体写入 styles.jieqi.font");
-                        CHECK(json_get_int(j, "styles.jieqi.size") == 18,
-                              "节气类别字号写入 styles.jieqi.size");
-                        CHECK(strcmp(json_get_str(j, "font"), gfont) == 0,
-                              "类别设置不影响旧版全局字段");
-                        json_free(j);
-                    }
-                    g_free(txt);
-                } else CHECK(0, "feststyle.json 未写入类别样式");
-                g_free(fp);
+                GList *cards = NULL, *previews = NULL;
+                collect(fd, "catcard", &cards);
+                collect(fd, "catpreview", &previews);
+                CHECK(g_list_length(cards) == 6, "类别管理列出 6 个类别卡片");
+                CHECK(g_list_length(previews) == 6, "每个类别都有实时样式预览");
+                g_list_free(cards);
+                g_list_free(previews);
             }
-            /* 切回全部类别不应把类别样式带过来 */
-            gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
-            pump(3);
-            GtkWidget *e0 = find_entry(sd);
-            CHECK(e0 && strcmp(gtk_entry_get_text(GTK_ENTRY(e0)), gfont) == 0,
-                  "切回全部类别后表单回到全局样式");
+            gtk_widget_hide(fd);
         }
-        if (sd) gtk_widget_hide(sd);
-        /* 清理类别配置，避免影响后续测试 */
-        char *fp2 = g_build_filename(g_get_user_config_dir(), "luntib",
-                                     "feststyle.json", NULL);
-        g_file_set_contents(fp2, "{\"font\":\"\",\"size\":0,\"color\":\"\"}\n", -1, NULL);
-        g_free(fp2);
+
+        /* 独立浮窗配置页：11 个组件独立字体/字号/颜色 + 9 个显示开关 */
+        mainwin_open_widget_cfg(mw);
+        pump(4);
+        GtkWidget *wd = find_window("浮窗（挂件）配置");
+        CHECK(wd != NULL, "独立浮窗（挂件）配置窗口已创建");
+        if (wd) {
+            GList *wfonts = NULL;
+            collect(wd, "wstylefont", &wfonts);
+            CHECK(g_list_length(wfonts) >= 11,
+                  "浮窗配置含 11 个组件独立字体输入框");
+            g_list_free(wfonts);
+            /* 精确定位浮窗公历组件（wk=0），避免命中主界面扩展样式行 */
+            GtkWidget *ws = find_by_data(wd, "wstylefont", "wk", WIDGETK_SOLAR);
+            CHECK(ws != NULL, "浮窗公历组件字体输入框存在");
+            if (ws) {
+                gtk_entry_set_text(GTK_ENTRY(ws), "KaiTi");
+                pump(3);
+                char *wp = g_build_filename(g_get_user_config_dir(), "luntib",
+                                            "widgetstyle.json", NULL);
+                char *txt = NULL;
+                if (g_file_get_contents(wp, &txt, NULL, NULL) && txt) {
+                    Json *j = json_parse(txt, NULL, 0);
+                    CHECK(j && strcmp(json_get_str(j, "styles.solar.font"), "KaiTi") == 0,
+                          "浮窗公历组件独立字体写入 widgetstyle.json");
+                    if (j) json_free(j);
+                    g_free(txt);
+                } else CHECK(0, "widgetstyle.json 未写入");
+                g_free(wp);
+            }
+            gtk_widget_hide(wd);
+        }
+
+        /* 清理测试写入的浮窗样式 */
+        char *wp2 = g_build_filename(g_get_user_config_dir(), "luntib",
+                                     "widgetstyle.json", NULL);
+        g_file_set_contents(wp2, "{\"styles\":{}}\n", -1, NULL);
+        g_free(wp2);
     }
 
     mainwin_destroy(mw);

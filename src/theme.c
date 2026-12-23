@@ -448,6 +448,13 @@ char *theme_make_dialog_css(const Theme *t) {
         t->card, t->line, C_RED, C_RED_SOFT,
         t->ink, t->card2, t->paper2, t->ink,
         t->paper2, t->ink, t->line, C_GOLD);
+    /* 类别管理卡片与预览：沿用主题纸色/描边，随主题换肤 */
+    g_string_append_printf(s,
+        "#catcard { background: %s; border: 1px solid %s;"
+        "  border-radius: 8px; padding: 10px; }\n"
+        "#catpreview { font-size: 12px; color: %s; }\n"
+        "#catdlgpreview { font-size: 14px; font-weight: bold; }\n",
+        t->card, t->line, t->ink2);
     return g_string_free(s, FALSE);
 }
 

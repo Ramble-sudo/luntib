@@ -18,6 +18,7 @@
 #include "mainwin.h"
 #include "json.h"
 #include "theme.h"
+#include "feststyle.h"
 #include "iconstyle.h"
 #include <gtk/gtk.h>
 #include <limits.h>
@@ -74,6 +75,11 @@ struct FestDlg {
     /* 内置节日页：搜索框 + 当前过滤词（按名称/说明/类别过滤） */
     GtkWidget *b_search;
     char b_query[64];
+
+    /* 类别管理页：按类别集中配置字体/颜色/小图标/提醒/介绍 */
+    FestStyleModel *fest;
+    GtkWidget *cat_list;
+    GtkWidget *nb;                 /* 便于从内置节日分组头跳到类别管理页 */
 
     FestDlg **owner_ptr;       /* 宿主保存本对象的字段地址，销毁时置 NULL */
     gboolean destroying;       /* 防止 destroy 重入 */
@@ -501,6 +507,21 @@ static const BGroup B_GROUPS[] = {
 };
 #define B_GROUP_N (int)(sizeof(B_GROUPS) / sizeof(B_GROUPS[0]))
 
+/* 6 个内置节日分组 ↔ feststyle 的 6 个类别一一对应 */
+static const FestKind B_GROUP_KIND[B_GROUP_N] = {
+    FESTK_FEST_LUNAR, FESTK_FEST_TIBETAN, FESTK_JIEQI,
+    FESTK_FEST_HAN,   FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL
+};
+
+static const char *cat_effective_color(FestDlg *d, int g) {
+    const Theme *t = theme_by_id(d->theme[0] ? d->theme : theme_saved_id());
+    return feststyle_kind_color(d->fest, B_GROUP_KIND[g], t);
+}
+
+static GdkPixbuf *cat_icon_pixbuf(FestDlg *d, int g, int size) {
+    return iconstyle_pixbuf(B_GROUP_KIND[g], cat_effective_color(d, g), size);
+}
+
 /* 某条内置规则属于哪个分组 */
 static const char *builtin_group_key(const Json *r) {
     const char *cat = json_get_str(r, "category");
@@ -562,6 +583,9 @@ static gboolean builtin_matches(const Json *r, const char *query) {
     return hit;
 }
 
+static void render_category_page(FestDlg *d);
+static void on_cat_style(GtkButton *b, gpointer data);
+
 static void on_b_search_changed(GtkEditable *e, gpointer data) {
     FestDlg *d = (FestDlg *)data;
     if (!d) return;
@@ -593,8 +617,12 @@ static void render_builtin_list(FestDlg *d) {
         }
         if (cnt == 0) { g_free(idx); continue; }
 
-        /* 分组头：标题 + 条数（+ 说明） */
+        /* 分组头：类别圆形徽记 + 标题 + 条数（+ 说明）+ 类别样式快捷入口 */
         GtkWidget *grow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GdkPixbuf *gpb = cat_icon_pixbuf(d, g, 16);
+        if (gpb) gtk_box_pack_start(GTK_BOX(grow),
+                                    gtk_image_new_from_pixbuf(gpb), FALSE, FALSE, 0);
+        GdkPixbuf *row_pb = cat_icon_pixbuf(d, g, 12);
         GtkWidget *gh = gtk_label_new(B_GROUPS[g].title);
         gtk_widget_set_name(gh, "grouphead");
         gtk_label_set_xalign(GTK_LABEL(gh), 0.0);
@@ -610,6 +638,13 @@ static void render_builtin_list(FestDlg *d) {
             gtk_label_set_ellipsize(GTK_LABEL(ghint), PANGO_ELLIPSIZE_END);
             gtk_box_pack_start(GTK_BOX(grow), ghint, TRUE, TRUE, 0);
         }
+        GtkWidget *csb = gtk_button_new_with_label("类别样式…");
+        gtk_widget_set_name(csb, "mini");
+        gtk_widget_set_tooltip_text(csb, "设置该类别的字体、颜色与小图标（与文字同色）");
+        g_object_set_data(G_OBJECT(csb), "dlg", d);
+        g_object_set_data(G_OBJECT(csb), "cgroup", GINT_TO_POINTER(g));
+        g_signal_connect(csb, "clicked", G_CALLBACK(on_cat_style), NULL);
+        gtk_box_pack_end(GTK_BOX(grow), csb, FALSE, FALSE, 0);
         gtk_widget_set_margin_top(grow, 8);
         gtk_box_pack_start(GTK_BOX(d->builtin_list), grow, FALSE, FALSE, 0);
 
@@ -633,6 +668,9 @@ static void render_builtin_list(FestDlg *d) {
                                    g_strdup(json_get_str(r, "id")), g_free);
             g_signal_connect(cb, "toggled", G_CALLBACK(on_builtin_toggle), NULL);
             gtk_box_pack_start(GTK_BOX(row), cb, FALSE, FALSE, 0);
+            if (row_pb) gtk_box_pack_start(GTK_BOX(row),
+                                           gtk_image_new_from_pixbuf(row_pb),
+                                           FALSE, FALSE, 0);
 
             /* 名称 + 日期：放在一个水平盒里，名称可收缩省略，避免撑宽窗口 */
             GtkWidget *nm = gtk_label_new(json_get_str(r, "name"));
@@ -708,6 +746,7 @@ static void render_builtin_list(FestDlg *d) {
 static void refresh_all_lists(FestDlg *d) {
     render_custom_list(d);
     render_builtin_list(d);
+    render_category_page(d);
 }
 
 /* ---------- 内置节日开关 ---------- */
@@ -745,14 +784,15 @@ typedef struct {
     char name[128];
 } BuiltinRemindUI;
 
-/* 按控件当前值组装提醒 patch（remindDays/remindTime/remindMsg/repeat/repeatMin）。
- * 一个提前天数都没勾时输出空数组 []，表示「不提醒」——节气与斋日默认
- * 不提醒，用户也可能主动把某个内置节日的提醒关掉。 */
-static char *builtin_patch_json(const BuiltinRemindUI *ui) {
+/* 从一组提醒控件组装 patch（remindDays/remindTime/remindMsg/repeat/repeatMin）。
+ * 一个提前天数都没勾时输出空数组 []，表示「不提醒」；单个节日与整类批量提醒共用。 */
+static char *remind_patch_from_widgets(GtkWidget *const remind[REMIND_N],
+                                       GtkWidget *rtime, GtkWidget *rmsg,
+                                       GtkWidget *repeat, GtkWidget *rmin) {
     GString *rd = g_string_new("[");
     int first = 1;
     for (int i = 0; i < REMIND_N; i++) {
-        if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->remind[i])))
+        if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(remind[i])))
             continue;
         if (!first) g_string_append_c(rd, ',');
         g_string_append_printf(rd, "%d", REMIND_CHOICES[i]);
@@ -760,19 +800,19 @@ static char *builtin_patch_json(const BuiltinRemindUI *ui) {
     }
     g_string_append_c(rd, ']');
 
-    const char *rt_raw = gtk_entry_get_text(GTK_ENTRY(ui->rtime));
+    const char *rt_raw = gtk_entry_get_text(GTK_ENTRY(rtime));
     char rt[8] = "08:00";
     int rh = 0, rmi = 0;
     if (sscanf(rt_raw ? rt_raw : "", "%d:%d", &rh, &rmi) == 2 &&
         rh >= 0 && rh <= 23 && rmi >= 0 && rmi <= 59)
         snprintf(rt, sizeof(rt), "%02d:%02d", rh, rmi);
 
-    const char *msg_raw = gtk_entry_get_text(GTK_ENTRY(ui->rmsg));
+    const char *msg_raw = gtk_entry_get_text(GTK_ENTRY(rmsg));
     char *msg_esc = json_escape(msg_raw ? msg_raw : "");
     if (!msg_esc) { g_string_free(rd, TRUE); return NULL; }
 
-    int rep = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->repeat)) ? 1 : 0;
-    int rmin_val = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->rmin));
+    int rep = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(repeat)) ? 1 : 0;
+    int rmin_val = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(rmin));
     if (rmin_val < 1) rmin_val = 30;
 
     char *out = g_strdup_printf(
@@ -782,6 +822,11 @@ static char *builtin_patch_json(const BuiltinRemindUI *ui) {
     free(msg_esc);
     g_string_free(rd, TRUE);
     return out;
+}
+
+static char *builtin_patch_json(const BuiltinRemindUI *ui) {
+    return remind_patch_from_widgets(ui->remind, ui->rtime, ui->rmsg,
+                                     ui->repeat, ui->rmin);
 }
 
 static void builtin_preview_update(BuiltinRemindUI *ui, Engine *e) {
@@ -1110,6 +1155,479 @@ static void on_builtin_remind(GtkButton *b, gpointer data) {
 /* ---------- 保存 / 编辑 / 删除 ---------- */
 
 /* 弹出简单提示。模态会嵌套事件循环，故销毁放在返回后 */
+/* ---------- 类别管理页：按类别集中配置字体/颜色/小图标/提醒/介绍 ---------- */
+
+typedef struct {
+    GtkWidget *remind[REMIND_N];
+    GtkWidget *rtime;
+    GtkWidget *rmsg;
+    GtkWidget *repeat;
+    GtkWidget *rmin;
+} RemindFields;
+
+/* 收集指定分组下所有内置节日的 id（调用方 g_strfreev） */
+static char **cat_ids_for_group(Engine *e, int g) {
+    char *js = engine_builtin_json(e);
+    Json *arr = json_parse(js, NULL, 0);
+    free(js);
+    GPtrArray *ids = g_ptr_array_new();
+    for (int i = 0; i < json_len(arr); i++) {
+        const Json *r = json_at(arr, i);
+        if (r && strcmp(builtin_group_key(r), B_GROUPS[g].key) == 0) {
+            const char *id = json_get_str(r, "id");
+            if (id[0]) g_ptr_array_add(ids, g_strdup(id));
+        }
+    }
+    g_ptr_array_add(ids, NULL);
+    if (arr) json_free(arr);
+    return (char **)g_ptr_array_free(ids, FALSE);
+}
+
+/* 类别字体/颜色编辑弹窗的实时预览 */
+typedef struct {
+    FestDlg *d;
+    int group;
+    GtkWidget *icon;
+    GtkWidget *preview;
+    GtkCssProvider *css;
+    GtkWidget *font;
+    GtkWidget *size;
+    GtkWidget *color_ck;
+    GtkWidget *color;
+} CatStyleUI;
+
+static void cat_style_preview(CatStyleUI *ui) {
+    if (!ui || !ui->preview) return;
+    const char *col = NULL;
+    char hex[16] = "";
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->color_ck))) {
+        GdkRGBA rgba;
+        gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(ui->color), &rgba);
+        snprintf(hex, sizeof(hex), "#%02x%02x%02x",
+                 (int)(rgba.red * 255.0 + 0.5),
+                 (int)(rgba.green * 255.0 + 0.5),
+                 (int)(rgba.blue * 255.0 + 0.5));
+        col = hex;
+    } else {
+        col = cat_effective_color(ui->d, ui->group);
+    }
+    GdkPixbuf *pb = iconstyle_pixbuf(B_GROUP_KIND[ui->group], col, 24);
+    if (pb) gtk_image_set_from_pixbuf(GTK_IMAGE(ui->icon), pb);
+
+    char fam[96] = "";
+    feststyle_sanitize_font(gtk_entry_get_text(GTK_ENTRY(ui->font)), fam, sizeof(fam));
+    int sz = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->size));
+
+    GString *css = g_string_new(NULL);
+    g_string_append_printf(css, "#catdlgpreview { color: %s; font-weight: bold; ", col);
+    if (fam[0])
+        g_string_append_printf(css, "font-family: '%s','Noto Serif CJK SC',serif; ", fam);
+    if (sz > 0) g_string_append_printf(css, "font-size: %dpx; ", sz);
+    g_string_append(css, "}\n");
+    GtkStyleContext *sc = gtk_widget_get_style_context(ui->preview);
+    if (ui->css) {
+        gtk_style_context_remove_provider(sc, GTK_STYLE_PROVIDER(ui->css));
+        g_object_unref(ui->css);
+    }
+    ui->css = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(ui->css, css->str, -1, NULL);
+    gtk_style_context_add_provider(sc, GTK_STYLE_PROVIDER(ui->css),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 5);
+    g_string_free(css, TRUE);
+
+    const char *sample = B_GROUPS[ui->group].title;
+    gchar *pm = g_markup_printf_escaped("%s　<span size='small'>（该类别文字与图标预览）</span>", sample);
+    gtk_label_set_markup(GTK_LABEL(ui->preview), pm);
+    g_free(pm);
+}
+
+static void on_cat_style_field(GtkWidget *w, gpointer data) {
+    (void)w;
+    cat_style_preview((CatStyleUI *)data);
+}
+
+static void on_cat_style_color_ck(GtkWidget *w, gpointer data) {
+    CatStyleUI *ui = (CatStyleUI *)data;
+    gtk_widget_set_sensitive(ui->color,
+        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w)));
+    cat_style_preview(ui);
+}
+
+/* 打开某类别的字体/字号/颜色编辑弹窗 */
+static void on_cat_style(GtkButton *b, gpointer data) {
+    (void)b;
+    FestDlg *d = data ? (FestDlg *)g_object_get_data(G_OBJECT(data), "dlg")
+                      : NULL;
+    int g = data ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(data), "cgroup")) : 0;
+    if (!d || g < 0 || g >= B_GROUP_N) return;
+    FestKind k = B_GROUP_KIND[g];
+
+    GtkWidget *dlg = gtk_dialog_new_with_buttons(
+        B_GROUPS[g].title,
+        d->win ? GTK_WINDOW(d->win) : NULL,
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        "恢复默认", GTK_RESPONSE_REJECT,
+        "取消", GTK_RESPONSE_CANCEL,
+        "保存", GTK_RESPONSE_OK, NULL);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 420, -1);
+    GtkWidget *vb = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    gtk_container_set_border_width(GTK_CONTAINER(vb), 14);
+
+    CatStyleUI ui;
+    memset(&ui, 0, sizeof(ui));
+    ui.d = d;
+    ui.group = g;
+
+    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    ui.icon = gtk_image_new();
+    gtk_box_pack_start(GTK_BOX(top), ui.icon, FALSE, FALSE, 0);
+    GtkWidget *ttl = gtk_label_new(B_GROUPS[g].title);
+    gtk_widget_set_name(ttl, "formtitle");
+    gtk_label_set_xalign(GTK_LABEL(ttl), 0.0);
+    gtk_box_pack_start(GTK_BOX(top), ttl, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vb), top, FALSE, FALSE, 6);
+
+    ui.preview = gtk_label_new("");
+    gtk_widget_set_name(ui.preview, "catdlgpreview");
+    gtk_label_set_xalign(GTK_LABEL(ui.preview), 0.0);
+    gtk_box_pack_start(GTK_BOX(vb), ui.preview, FALSE, FALSE, 8);
+
+    GtkWidget *fr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *fl = gtk_label_new("字体");
+    gtk_widget_set_name(fl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(fr), fl, FALSE, FALSE, 0);
+    ui.font = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(ui.font), "留空 = 默认字体");
+    gtk_entry_set_width_chars(GTK_ENTRY(ui.font), 20);
+    g_signal_connect(ui.font, "changed", G_CALLBACK(on_cat_style_field), &ui);
+    gtk_box_pack_start(GTK_BOX(fr), ui.font, FALSE, FALSE, 0);
+    GtkWidget *sl = gtk_label_new("字号");
+    gtk_widget_set_name(sl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(fr), sl, FALSE, FALSE, 6);
+    ui.size = gtk_spin_button_new_with_range(0, 48, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(ui.size), 3);
+    g_signal_connect(ui.size, "value-changed", G_CALLBACK(on_cat_style_field), &ui);
+    gtk_box_pack_start(GTK_BOX(fr), ui.size, FALSE, FALSE, 0);
+    GtkWidget *px = gtk_label_new("px（0 = 默认）");
+    gtk_widget_set_name(px, "qlabel");
+    gtk_box_pack_start(GTK_BOX(fr), px, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vb), fr, FALSE, FALSE, 4);
+
+    GtkWidget *cr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    ui.color_ck = gtk_check_button_new_with_label("自定义颜色（留空 = 类别默认语义色）");
+    g_signal_connect(ui.color_ck, "toggled", G_CALLBACK(on_cat_style_color_ck), &ui);
+    gtk_box_pack_start(GTK_BOX(cr), ui.color_ck, FALSE, FALSE, 0);
+    GdkRGBA def = {0.35, 0.30, 0.25, 1.0};
+    ui.color = gtk_color_button_new_with_rgba(&def);
+    g_signal_connect(ui.color, "color-set", G_CALLBACK(on_cat_style_field), &ui);
+    gtk_box_pack_start(GTK_BOX(cr), ui.color, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vb), cr, FALSE, FALSE, 4);
+
+    const FestStyle *st = feststyle_rule(d->fest, k);
+    gtk_entry_set_text(GTK_ENTRY(ui.font), st->font[0] ? st->font : "");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui.size), st->size);
+    gboolean custom = st->color[0] ? TRUE : FALSE;
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.color_ck), custom);
+    if (custom) {
+        GdkRGBA rgba;
+        if (gdk_rgba_parse(&rgba, st->color))
+            gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(ui.color), &rgba);
+    }
+    gtk_widget_set_sensitive(ui.color, custom);
+    cat_style_preview(&ui);
+    gtk_widget_show_all(dlg);
+
+    int resp = gtk_dialog_run(GTK_DIALOG(dlg));
+    if (resp == GTK_RESPONSE_OK) {
+        FestStyle ns;
+        memset(&ns, 0, sizeof(ns));
+        snprintf(ns.font, sizeof(ns.font), "%s",
+                 gtk_entry_get_text(GTK_ENTRY(ui.font)));
+        ns.size = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui.size));
+        if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.color_ck))) {
+            GdkRGBA rgba;
+            gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(ui.color), &rgba);
+            snprintf(ns.color, sizeof(ns.color), "#%02x%02x%02x",
+                     (int)(rgba.red * 255.0 + 0.5),
+                     (int)(rgba.green * 255.0 + 0.5),
+                     (int)(rgba.blue * 255.0 + 0.5));
+        }
+        feststyle_set_rule(d->fest, k, &ns);
+    } else if (resp == GTK_RESPONSE_REJECT) {
+        feststyle_reset_rule(d->fest, k);
+    }
+    if (ui.css) {
+        gtk_style_context_remove_provider(gtk_widget_get_style_context(ui.preview),
+                                          GTK_STYLE_PROVIDER(ui.css));
+        g_object_unref(ui.css);
+    }
+    gtk_widget_destroy(dlg);
+    if (resp == GTK_RESPONSE_OK || resp == GTK_RESPONSE_REJECT) {
+        render_category_page(d);
+        refresh_all_lists(d);
+        mainwin_style_changed(d->host);
+    }
+}
+
+/* 批量配置某类别所有内置节日的提醒 */
+static void on_cat_remind(GtkButton *b, gpointer data) {
+    (void)b;
+    FestDlg *d = data ? (FestDlg *)g_object_get_data(G_OBJECT(data), "dlg")
+                      : NULL;
+    int g = data ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(data), "cgroup")) : 0;
+    if (!d || g < 0 || g >= B_GROUP_N) return;
+    Engine *e = mainwin_engine(d->host);
+    char **ids = cat_ids_for_group(e, g);
+    int n = 0;
+    while (ids && ids[n]) n++;
+    if (!n) { g_strfreev(ids); return; }
+
+    char title[160];
+    snprintf(title, sizeof(title), "批量配置提醒 — %s（共 %d 项）",
+             B_GROUPS[g].title, n);
+    GtkWidget *dlg = gtk_dialog_new_with_buttons(
+        title, d->win ? GTK_WINDOW(d->win) : NULL,
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        "恢复该类默认提醒", GTK_RESPONSE_REJECT,
+        "取消", GTK_RESPONSE_CANCEL,
+        "应用到全部", GTK_RESPONSE_OK, NULL);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 460, -1);
+    GtkWidget *vb = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    gtk_container_set_border_width(GTK_CONTAINER(vb), 14);
+
+    GtkWidget *tip = gtk_label_new(
+        "将统一设置本类别所有内置节日的提前天数、提醒时刻、语句与重复；\n"
+        "之后仍可在「内置节日」里对单个节日单独调整。");
+    gtk_widget_set_name(tip, "festdesc");
+    gtk_label_set_xalign(GTK_LABEL(tip), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(tip), TRUE);
+    gtk_box_pack_start(GTK_BOX(vb), tip, FALSE, FALSE, 6);
+
+    RemindFields f;
+    memset(&f, 0, sizeof(f));
+    GtkWidget *rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    static const char *rlabels[] = {"当天", "1天", "3天", "7天", "15天", "30天"};
+    for (int i = 0; i < REMIND_N; i++) {
+        f.remind[i] = gtk_check_button_new_with_label(rlabels[i]);
+        gtk_box_pack_start(GTK_BOX(rrow), f.remind[i], FALSE, FALSE, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(vb), rrow, FALSE, FALSE, 4);
+
+    GtkWidget *trow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *tl = gtk_label_new("提醒时刻");
+    gtk_widget_set_name(tl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(trow), tl, FALSE, FALSE, 0);
+    f.rtime = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(f.rtime), 6);
+    gtk_box_pack_start(GTK_BOX(trow), f.rtime, FALSE, FALSE, 0);
+    GtkWidget *ml = gtk_label_new("语句");
+    gtk_widget_set_name(ml, "qlabel");
+    gtk_box_pack_start(GTK_BOX(trow), ml, FALSE, FALSE, 4);
+    f.rmsg = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(f.rmsg), 20);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(f.rmsg), "留空用默认");
+    gtk_box_pack_start(GTK_BOX(trow), f.rmsg, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(vb), trow, FALSE, FALSE, 4);
+
+    GtkWidget *rprow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    f.repeat = gtk_check_button_new_with_label("重复提醒");
+    gtk_box_pack_start(GTK_BOX(rprow), f.repeat, FALSE, FALSE, 0);
+    GtkWidget *rl2 = gtk_label_new("间隔(分)");
+    gtk_widget_set_name(rl2, "qlabel");
+    gtk_box_pack_start(GTK_BOX(rprow), rl2, FALSE, FALSE, 0);
+    f.rmin = gtk_spin_button_new_with_range(5, 240, 5);
+    gtk_box_pack_start(GTK_BOX(rprow), f.rmin, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vb), rprow, FALSE, FALSE, 4);
+
+    /* 用本类别第一条规则做初始值 */
+    char *js = engine_builtin_json(e);
+    Json *arr = json_parse(js, NULL, 0);
+    free(js);
+    const Json *sample = NULL;
+    for (int i = 0; i < json_len(arr); i++) {
+        const Json *r = json_at(arr, i);
+        if (r && strcmp(builtin_group_key(r), B_GROUPS[g].key) == 0) {
+            sample = r;
+            break;
+        }
+    }
+    if (sample) {
+        const Json *rd = json_get(sample, "remindDays");
+        for (int i = 0; i < REMIND_N; i++) {
+            gboolean on = FALSE;
+            for (int j = 0; j < json_len(rd); j++)
+                if ((int)json_num_value(json_at(rd, j)) == REMIND_CHOICES[i])
+                    on = TRUE;
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(f.remind[i]), on);
+        }
+        const char *rt = json_get_str(sample, "remindTime");
+        gtk_entry_set_text(GTK_ENTRY(f.rtime), rt[0] ? rt : "08:00");
+        gtk_entry_set_text(GTK_ENTRY(f.rmsg), json_get_str(sample, "remindMsg"));
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(f.repeat),
+                                     json_get_bool(sample, "repeat"));
+        int rmin = json_get_int(sample, "repeatMin");
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(f.rmin), rmin >= 5 ? rmin : 30);
+    } else {
+        gtk_entry_set_text(GTK_ENTRY(f.rtime), "08:00");
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(f.rmin), 30);
+    }
+    if (arr) json_free(arr);
+    gtk_widget_show_all(dlg);
+
+    int resp = gtk_dialog_run(GTK_DIALOG(dlg));
+    char *patch = NULL;
+    if (resp == GTK_RESPONSE_OK)
+        patch = remind_patch_from_widgets(f.remind, f.rtime, f.rmsg, f.repeat, f.rmin);
+    gtk_widget_destroy(dlg);
+
+    if (resp == GTK_RESPONSE_OK || resp == GTK_RESPONSE_REJECT) {
+        for (int i = 0; ids && ids[i]; i++)
+            engine_builtin_set_remind(e, ids[i], patch);
+        free(patch);
+        refresh_all_lists(d);
+        render_category_page(d);
+        notify_host(d);
+    }
+    g_strfreev(ids);
+}
+
+/* 恢复某类别的字体/颜色/显隐设置 */
+static void on_cat_reset(GtkButton *b, gpointer data) {
+    (void)b;
+    FestDlg *d = data ? (FestDlg *)g_object_get_data(G_OBJECT(data), "dlg")
+                      : NULL;
+    int g = data ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(data), "cgroup")) : 0;
+    if (!d || g < 0 || g >= B_GROUP_N) return;
+    feststyle_reset_rule(d->fest, B_GROUP_KIND[g]);
+    render_category_page(d);
+    refresh_all_lists(d);
+    mainwin_style_changed(d->host);
+}
+
+/* 渲染「类别管理」页：图标 + 类别名 + 实时字体/颜色预览 + 提醒摘要 + 介绍 */
+static void render_category_page(FestDlg *d) {
+    if (!d || !d->cat_list) return;
+    mainwin_clear_box(d->cat_list);
+
+    char *js = engine_builtin_json(mainwin_engine(d->host));
+    Json *arr = json_parse(js, NULL, 0);
+    free(js);
+
+    const Theme *t = theme_by_id(d->theme[0] ? d->theme : theme_saved_id());
+    for (int g = 0; g < B_GROUP_N; g++) {
+        int cnt = 0, customized = 0;
+        const Json *sample = NULL;
+        const char *intro = NULL;
+        for (int i = 0; i < json_len(arr); i++) {
+            const Json *r = json_at(arr, i);
+            if (!r || strcmp(builtin_group_key(r), B_GROUPS[g].key) != 0) continue;
+            cnt++;
+            if (json_get_bool(r, "customRemind")) customized++;
+            if (!sample) {
+                sample = r;
+                const char *iv = json_get_str(r, "introByMonth");
+                intro = (iv && iv[0]) ? iv : json_get_str(r, "intro");
+            }
+        }
+        if (!cnt) continue;
+
+        FestKind k = B_GROUP_KIND[g];
+        const char *col = feststyle_kind_color(d->fest, k, t);
+        const FestStyle *st = feststyle_rule(d->fest, k);
+        char label[160];
+        snprintf(label, sizeof(label), "（%d 项 · 已自定义提醒 %d 项）", cnt, customized);
+
+        GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+        gtk_widget_set_name(card, "catcard");
+        gtk_widget_set_margin_top(card, 6);
+        gtk_widget_set_margin_bottom(card, 6);
+        gtk_widget_set_margin_start(card, 4);
+        gtk_widget_set_margin_end(card, 4);
+
+        /* 头行：类别徽记 + 名称 + 按钮组 */
+        GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GdkPixbuf *pb = cat_icon_pixbuf(d, g, 24);
+        if (pb) gtk_box_pack_start(GTK_BOX(head),
+                                   gtk_image_new_from_pixbuf(pb), FALSE, FALSE, 0);
+        gchar *cm = g_markup_printf_escaped(
+            "<span foreground='%s' weight='bold'>%s</span>", col, B_GROUPS[g].title);
+        GtkWidget *nm = gtk_label_new(NULL);
+        gtk_widget_set_name(nm, "grouphead");
+        gtk_label_set_markup(GTK_LABEL(nm), cm);
+        g_free(cm);
+        gtk_box_pack_start(GTK_BOX(head), nm, FALSE, FALSE, 0);
+        GtkWidget *cl = gtk_label_new(label);
+        gtk_widget_set_name(cl, "count");
+        gtk_box_pack_start(GTK_BOX(head), cl, FALSE, FALSE, 0);
+
+        GtkWidget *sb = gtk_button_new_with_label("字体与颜色…");
+        gtk_widget_set_name(sb, "mini");
+        g_object_set_data(G_OBJECT(sb), "dlg", d);
+        g_object_set_data(G_OBJECT(sb), "cgroup", GINT_TO_POINTER(g));
+        g_signal_connect(sb, "clicked", G_CALLBACK(on_cat_style), NULL);
+        gtk_box_pack_end(GTK_BOX(head), sb, FALSE, FALSE, 0);
+
+        GtkWidget *rb = gtk_button_new_with_label("批量提醒…");
+        gtk_widget_set_name(rb, "mini");
+        g_object_set_data(G_OBJECT(rb), "dlg", d);
+        g_object_set_data(G_OBJECT(rb), "cgroup", GINT_TO_POINTER(g));
+        g_signal_connect(rb, "clicked", G_CALLBACK(on_cat_remind), NULL);
+        gtk_box_pack_end(GTK_BOX(head), rb, FALSE, FALSE, 0);
+
+        GtkWidget *rs = gtk_button_new_with_label("恢复默认");
+        gtk_widget_set_name(rs, "mini");
+        g_object_set_data(G_OBJECT(rs), "dlg", d);
+        g_object_set_data(G_OBJECT(rs), "cgroup", GINT_TO_POINTER(g));
+        g_signal_connect(rs, "clicked", G_CALLBACK(on_cat_reset), NULL);
+        gtk_box_pack_end(GTK_BOX(head), rs, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(card), head, FALSE, FALSE, 0);
+
+        /* 实时样式预览（用该类当前生效字体、字号、颜色） */
+        char fam[96] = "";
+        if (st && st->font[0]) feststyle_sanitize_font(st->font, fam, sizeof(fam));
+        int sz = (st && st->size > 0) ? st->size : 13;
+        GtkWidget *pv = gtk_label_new(NULL);
+        gtk_widget_set_name(pv, "catpreview");
+        gtk_label_set_xalign(GTK_LABEL(pv), 0.0);
+        gchar *pm = g_markup_printf_escaped(
+            "<span foreground='%s' font_family='%s' size='%d'>◆ %s　%s</span>",
+            col, fam[0] ? fam : "Noto Serif CJK SC", sz * 1024,
+            B_GROUPS[g].title, B_GROUPS[g].hint);
+        gtk_label_set_markup(GTK_LABEL(pv), pm);
+        g_free(pm);
+        gtk_box_pack_start(GTK_BOX(card), pv, FALSE, FALSE, 0);
+
+        /* 默认提醒摘要 + 代表节日介绍 */
+        char rinfo[256] = "";
+        if (sample) {
+            char *rsum = builtin_remind_summary(sample);
+            snprintf(rinfo, sizeof(rinfo), "默认提醒：%s", rsum);
+            g_free(rsum);
+        }
+        if (intro && intro[0]) {
+            char buf[512];
+            snprintf(buf, sizeof(buf), "%s　·　%s：%s",
+                     rinfo, json_get_str(sample, "name"), intro);
+            GtkWidget *il = gtk_label_new(buf);
+            gtk_widget_set_name(il, "festintro");
+            gtk_label_set_xalign(GTK_LABEL(il), 0.0);
+            gtk_label_set_line_wrap(GTK_LABEL(il), TRUE);
+            gtk_label_set_lines(GTK_LABEL(il), 2);
+            gtk_label_set_ellipsize(GTK_LABEL(il), PANGO_ELLIPSIZE_END);
+            gtk_label_set_max_width_chars(GTK_LABEL(il), 68);
+            gtk_box_pack_start(GTK_BOX(card), il, FALSE, FALSE, 0);
+        } else if (rinfo[0]) {
+            GtkWidget *il = gtk_label_new(rinfo);
+            gtk_widget_set_name(il, "festdesc");
+            gtk_label_set_xalign(GTK_LABEL(il), 0.0);
+            gtk_box_pack_start(GTK_BOX(card), il, FALSE, FALSE, 0);
+        }
+        gtk_box_pack_start(GTK_BOX(d->cat_list), card, FALSE, FALSE, 0);
+    }
+    if (arr) json_free(arr);
+    gtk_widget_show_all(d->cat_list);
+}
+
 static void info_dialog(FestDlg *d, GtkMessageType type, const char *text) {
     GtkWidget *dlg = gtk_message_dialog_new(GTK_WINDOW(d->win),
         GTK_DIALOG_MODAL, type, GTK_BUTTONS_OK, "%s", text);
@@ -1391,6 +1909,7 @@ static gboolean on_win_delete(GtkWidget *w, GdkEvent *e, gpointer data) {
 FestDlg *festdlg_create(MainWin *host) {
     FestDlg *d = g_new0(FestDlg, 1);
     d->host = host;
+    d->fest = feststyle_new(NULL);
 
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     d->win = win;
@@ -1420,6 +1939,7 @@ FestDlg *festdlg_create(MainWin *host) {
     gtk_container_add(GTK_CONTAINER(win), root);
 
     GtkWidget *nb = gtk_notebook_new();
+    d->nb = nb;
     gtk_box_pack_start(GTK_BOX(root), nb, TRUE, TRUE, 0);
 
     /* ===== 页1：自定义节日 ===== */
@@ -1668,7 +2188,31 @@ FestDlg *festdlg_create(MainWin *host) {
     gtk_notebook_append_page(GTK_NOTEBOOK(nb), p2,
                              gtk_label_new("内置节日"));
 
-    /* ===== 页3：配置 ===== */
+    /* ===== 页3：类别管理 ===== */
+    GtkWidget *pcat = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *chint = gtk_label_new(
+        "按类别集中管理字体、颜色、小图标、提醒与节日介绍；图标与对应文字同色，一眼对应。\n"
+        "颜色留空 = 类别默认语义色（随主题变化）；提醒可逐项设置，也可按类别批量应用。");
+    gtk_widget_set_name(chint, "festdesc");
+    gtk_label_set_xalign(GTK_LABEL(chint), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(chint), TRUE);
+    gtk_widget_set_margin_start(chint, 12);
+    gtk_widget_set_margin_end(chint, 12);
+    gtk_widget_set_margin_top(chint, 10);
+    gtk_widget_set_margin_bottom(chint, 6);
+    gtk_box_pack_start(GTK_BOX(pcat), chint, FALSE, FALSE, 0);
+    GtkWidget *csw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(csw),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    GtkWidget *clist = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_container_set_border_width(GTK_CONTAINER(clist), 12);
+    d->cat_list = clist;
+    gtk_container_add(GTK_CONTAINER(csw), clist);
+    gtk_box_pack_start(GTK_BOX(pcat), csw, TRUE, TRUE, 0);
+    gtk_notebook_append_page(GTK_NOTEBOOK(nb), pcat,
+                             gtk_label_new("类别管理"));
+
+    /* ===== 页4：配置 ===== */
     GtkWidget *p3 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_container_set_border_width(GTK_CONTAINER(p3), 20);
     GtkWidget *hint = gtk_label_new(
@@ -1729,6 +2273,7 @@ void festdlg_destroy(FestDlg *d) {
         d->css = NULL;
     }
     if (d->win) gtk_widget_destroy(d->win);
+    if (d->fest) { feststyle_free(d->fest); d->fest = NULL; }
     if (d->owner_ptr) *d->owner_ptr = NULL;
     g_free(d);
 }

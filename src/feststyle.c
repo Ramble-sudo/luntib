@@ -79,7 +79,8 @@ struct FestStyleModel {
     char *path;
     FestStyle style;                 /* 全局兜底（旧三字段） */
     FestStyle rules[FESTK_COUNT];   /* 各类别自定义 */
-    gboolean has[FESTK_COUNT];      /* styles 里是否显式存在 */
+    gboolean has[FESTK_COUNT];      /* styles 里是否显式写了字体/字号/颜色 */
+    gboolean hidden[FESTK_COUNT];   /* 类别显示开关：TRUE=隐藏（visible:false） */
     gint64 mtime;
 };
 
@@ -147,6 +148,7 @@ static void model_from_json(FestStyleModel *fs, const char *txt) {
     memset(&fs->style, 0, sizeof(fs->style));
     memset(fs->rules, 0, sizeof(fs->rules));
     memset(fs->has, 0, sizeof(fs->has));
+    memset(fs->hidden, 0, sizeof(fs->hidden));
     if (!txt) return;
     Json *root = json_parse(txt, NULL, 0);
     if (!root) return;
@@ -160,15 +162,20 @@ static void model_from_json(FestStyleModel *fs, const char *txt) {
         if (k >= FESTK_COUNT || !v) continue;
         style_from_json(v, &fs->rules[k]);
         fs->has[k] = TRUE;
+        /* visible 可独立存在（只隐藏类别而不改字体/颜色） */
+        if (json_get(v, "visible"))
+            fs->hidden[k] = json_get_bool(v, "visible") ? FALSE : TRUE;
     }
     json_free(root);
 }
 
-static void append_rule_json(GString *b, const FestStyle *st) {
+static void append_rule_json(GString *b, const FestStyle *st, gboolean hidden) {
     char *font = json_escape(st->font[0] ? st->font : "");
     char *color = json_escape(st->color[0] ? st->color : "");
-    g_string_append_printf(b, "{\"font\":\"%s\",\"size\":%d,\"color\":\"%s\"}",
+    g_string_append_printf(b, "{\"font\":\"%s\",\"size\":%d,\"color\":\"%s\"",
                            font ? font : "", st->size, color ? color : "");
+    if (hidden) g_string_append(b, ",\"visible\":false");
+    g_string_append(b, "}");
     g_free(font);
     g_free(color);
 }
@@ -182,16 +189,16 @@ static void model_save(FestStyleModel *fs) {
     g_free(font);
     g_free(color);
     int n = 0;
-    for (int i = 0; i < FESTK_COUNT; i++) if (fs->has[i]) n++;
+    for (int i = 0; i < FESTK_COUNT; i++) if (fs->has[i] || fs->hidden[i]) n++;
     if (n) {
         g_string_append(b, ",\"styles\":{");
         int first = 1;
         for (int i = 0; i < FESTK_COUNT; i++) {
-            if (!fs->has[i]) continue;
+            if (!fs->has[i] && !fs->hidden[i]) continue;
             if (!first) g_string_append(b, ",");
             first = 0;
             g_string_append_printf(b, "\"%s\":", g_kinds[i].id);
-            append_rule_json(b, &fs->rules[i]);
+            append_rule_json(b, &fs->rules[i], fs->hidden[i]);
         }
         g_string_append(b, "}");
     }
@@ -210,6 +217,7 @@ static void model_reload(FestStyleModel *fs) {
         memset(&fs->style, 0, sizeof(fs->style));
         memset(fs->rules, 0, sizeof(fs->rules));
         memset(fs->has, 0, sizeof(fs->has));
+        memset(fs->hidden, 0, sizeof(fs->hidden));
     }
     fs->mtime = file_mtime(fs->path);
 }
@@ -285,8 +293,9 @@ void feststyle_set_rule(FestStyleModel *fs, FestKind k, const FestStyle *style) 
 }
 
 void feststyle_reset_rule(FestStyleModel *fs, FestKind k) {
-    if (!fs || k < 0 || k >= FESTK_COUNT || !fs->has[k]) return;
+    if (!fs || k < 0 || k >= FESTK_COUNT || (!fs->has[k] && !fs->hidden[k])) return;
     fs->has[k] = FALSE;
+    fs->hidden[k] = FALSE;
     memset(&fs->rules[k], 0, sizeof(fs->rules[k]));
     model_save(fs);
 }
@@ -296,7 +305,29 @@ void feststyle_reset_all(FestStyleModel *fs) {
     memset(&fs->style, 0, sizeof(fs->style));
     memset(fs->rules, 0, sizeof(fs->rules));
     memset(fs->has, 0, sizeof(fs->has));
+    memset(fs->hidden, 0, sizeof(fs->hidden));
     model_save(fs);
+}
+
+gboolean feststyle_kind_visible(FestStyleModel *fs, FestKind k) {
+    if (!fs || k < 0 || k >= FESTK_COUNT) return TRUE;
+    feststyle_reload_if_changed(fs);
+    return !fs->hidden[k];
+}
+
+void feststyle_set_kind_visible(FestStyleModel *fs, FestKind k, gboolean visible) {
+    if (!fs || k < 0 || k >= FESTK_COUNT) return;
+    feststyle_reload_if_changed(fs);
+    gboolean hidden = visible ? FALSE : TRUE;
+    if (fs->hidden[k] == hidden) return;
+    fs->hidden[k] = hidden;
+    model_save(fs);
+}
+
+gboolean feststyle_kind_configured(FestStyleModel *fs, FestKind k) {
+    if (!fs || k < 0 || k >= FESTK_COUNT) return FALSE;
+    feststyle_reload_if_changed(fs);
+    return fs->has[k] || fs->hidden[k];
 }
 
 const char *feststyle_kind_color(FestStyleModel *fs, FestKind k, const Theme *t) {

@@ -137,6 +137,12 @@ static void open_festivals(void) {
     mainwin_open_festivals(g_mainwin);
 }
 
+static void open_widget_cfg(gpointer data) {
+    (void)data;
+    ensure_mainwin();
+    mainwin_open_widget_cfg(g_mainwin);
+}
+
 /* 挂件双击 / 右键"查看详情"都开主窗口 */
 static void widget_open_cb(gpointer user_data) {
     (void)user_data;
@@ -266,6 +272,10 @@ static GtkWidget *build_menu(GApplication *app) {
 
     item = gtk_menu_item_new_with_label("待办事项");
     g_signal_connect(item, "activate", G_CALLBACK(on_menu_todos), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+
+    item = gtk_menu_item_new_with_label("浮窗配置…");
+    g_signal_connect_swapped(item, "activate", G_CALLBACK(open_widget_cfg), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
@@ -624,6 +634,8 @@ static void on_startup(GApplication *app, gpointer data) {
     widget_set_quit_cb(widget_quit_cb, app);
     /* 浮窗显隐与托盘菜单「显示桌面挂件」双向同步 */
     widget_set_visibility_cb(on_widget_visibility, NULL);
+    /* 浮窗右键「浮窗配置…」复用主窗的独立配置页 */
+    widget_set_open_cfg_cb((WidgetOpenPanelFn)open_widget_cfg, NULL);
     /* 待办提醒走与节日提醒相同的桌面通知通道 */
     widget_set_notify_cb(g_widget, on_widget_notify, NULL);
 

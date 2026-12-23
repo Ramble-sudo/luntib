@@ -6,6 +6,7 @@
 #include "quotes.h"
 #include "quotedlg.h"
 #include "feststyle.h"
+#include "widgetstyle.h"
 #include "iconstyle.h"
 #include "theme.h"
 #include "todo.h"
@@ -81,6 +82,10 @@ static GtkWidget *find_by_name(GtkWidget *w, const char *name) {
 }
 
 int main(int argc, char **argv) {
+    /* 隔离配置（须在 gtk_init 之前，GLib 会缓存 config dir），
+     * 避免与真实桌面实例的 widget.pos / quotes.json 互相干扰 */
+    g_setenv("XDG_CONFIG_HOME", "/tmp/luntib-widget-test", TRUE);
+    g_mkdir_with_parents("/tmp/luntib-widget-test/luntib", 0700);
     gtk_init(&argc, &argv);
 
     printf("\n[1] 位置记忆 —— 默认定位于主屏右上角\n");
@@ -966,6 +971,56 @@ int main(int argc, char **argv) {
                   "换肤后浮窗背景为淡青（蓝/绿分量不低于红）");
         }
         widget_refresh_theme("warm");
+    }
+
+    printf("\n[R] 浮窗组件独立样式与按类别显示开关\n");
+    {
+        CHECK(WIDGETK_COUNT == 11, "浮窗共 11 个可独立配置的组件");
+        WidgetStyleModel *ws = widgetstyle_new(NULL);
+        CHECK(ws != NULL, "浮窗样式模型创建成功");
+        if (ws) {
+            char *css0 = widgetstyle_make_css(ws);
+            CHECK(css0 && !css0[0], "默认无覆盖 CSS（与主界面相同）");
+            g_free(css0);
+            FestStyle st = {"KaiTi", 15, "#112233"};
+            widgetstyle_set_rule(ws, WIDGETK_SOLAR, &st);
+            FestStyle sep = {"", 0, "#445566"};
+            widgetstyle_set_rule(ws, WIDGETK_SEP, &sep);
+            char *css = widgetstyle_make_css(ws);
+            CHECK(css && strstr(css, "#wsolar") != NULL &&
+                  strstr(css, "font-size: 15px") != NULL &&
+                  strstr(css, "#112233") != NULL,
+                  "公历组件独立字体/字号/颜色生成覆盖 CSS");
+            CHECK(css && strstr(css, "#wsep") != NULL &&
+                  strstr(css, "background: #445566") != NULL,
+                  "分隔线自定义颜色用 background 着色");
+            g_free(css);
+            const FestStyle *r = widgetstyle_rule(ws, WIDGETK_SOLAR);
+            CHECK(r && strcmp(r->font, "KaiTi") == 0 && r->size == 15,
+                  "组件样式读回一致");
+            widgetstyle_reset_rule(ws, WIDGETK_SOLAR);
+            CHECK(!widgetstyle_kind_configured(ws, WIDGETK_SOLAR),
+                  "单组件恢复默认后回到继承主界面");
+            widgetstyle_reset_all(ws);
+            char *css1 = widgetstyle_make_css(ws);
+            CHECK(css1 && !css1[0], "全部恢复默认后无覆盖 CSS");
+            g_free(css1);
+            widgetstyle_free(ws);
+        }
+        FestStyleModel *fs = feststyle_new(NULL);
+        CHECK(fs != NULL && feststyle_kind_visible(fs, FESTK_JIEQI),
+              "类别显示开关默认全部开启");
+        feststyle_set_kind_visible(fs, FESTK_JIEQI, FALSE);
+        FestStyleModel *fs2 = feststyle_new(NULL);
+        CHECK(!feststyle_kind_visible(fs2, FESTK_JIEQI),
+              "隐藏类别落盘后新实例读回为隐藏");
+        CHECK(feststyle_kind_visible(fs2, FESTK_FEST_HAN),
+              "隐藏单个类别不影响其他类别");
+        CHECK(feststyle_kind_configured(fs2, FESTK_JIEQI),
+              "隐藏类别被标记为已自定义");
+        feststyle_set_kind_visible(fs, FESTK_JIEQI, TRUE);
+        feststyle_free(fs);
+        feststyle_free(fs2);
     }
 
     g_unlink(pos_file());

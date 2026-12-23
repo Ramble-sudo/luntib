@@ -435,7 +435,7 @@ int main(int argc, char **argv) {
         g_free(vp);
     }
 
-    printf("\n[9] 系统设置「待办事项显示」TAB\n");
+    printf("\n[9] 独立「浮窗（挂件）配置」页面\n");
     {
         mainwin_open_settings(mw);
         pump(6);
@@ -446,9 +446,19 @@ int main(int argc, char **argv) {
             CHECK(nb != NULL, "设置对话框有 Notebook");
             if (nb) {
                 gint pages = gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb));
-                CHECK(pages == 4, "系统设置共 4 个 TAB（含待办事项显示）");
+                CHECK(pages == 2, "系统设置精简为 2 个 TAB（显示与历法 / 主题与背景）");
             }
             gtk_widget_hide(sd);   /* 由主窗口持有，交给 mainwin_destroy 释放 */
+            pump(3);
+        }
+        mainwin_open_widget_cfg(mw);
+        pump(6);
+        GtkWidget *wd = find_window("浮窗（挂件）配置");
+        CHECK(wd != NULL, "独立浮窗配置对话框已创建");
+        if (wd) {
+            GtkWidget *wf = find_named(wd, "wstylefont");
+            CHECK(wf != NULL, "浮窗配置含组件独立字体设置");
+            gtk_widget_hide(wd);
             pump(3);
         }
     }

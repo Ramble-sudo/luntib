@@ -149,6 +149,15 @@ int main(int argc, char **argv) {
             pump(10);
             snprintf(path, sizeof(path), "%s-fest-builtin.png", prefix);
             dump_widget(fest, path, 1);
+            if (gtk_notebook_get_n_pages(GTK_NOTEBOOK(nbp)) >= 3) {
+                gtk_notebook_set_current_page(GTK_NOTEBOOK(nbp), 2);
+                pump(8);
+                gtk_window_set_default_size(GTK_WINDOW(fest), 760, 640);
+                gtk_widget_queue_resize(fest);
+                pump(10);
+                snprintf(path, sizeof(path), "%s-fest-cat.png", prefix);
+                dump_widget(fest, path, 1);
+            }
             gtk_notebook_set_current_page(GTK_NOTEBOOK(nbp), 0);
             pump(4);
         }
@@ -304,8 +313,9 @@ int main(int argc, char **argv) {
             }
             g_list_free(stack);
         }
-        const char *tabs[] = {"display", "theme", "fest"};
-        for (int i = 0; i < 3 && nb; i++) {
+        const char *tabs[] = {"display", "theme"};
+        int np = nb ? gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb)) : 0;
+        for (int i = 0; i < np && i < 2; i++) {
             gtk_notebook_set_current_page(GTK_NOTEBOOK(nb), i);
             pump(6);
             snprintf(path, sizeof(path), "%s-settings-%s.png", prefix, tabs[i]);
@@ -315,6 +325,30 @@ int main(int argc, char **argv) {
         settingsdlg_destroy(sd);
         feststyle_free(fs);
         g_free(fp);
+    }
+
+    /* ---- 10c) 独立「浮窗（挂件）配置」窗口 ---- */
+    {
+        mainwin_open_widget_cfg(mw);
+        pump(8);
+        GtkWidget *wd = NULL;
+        GList *wins = gtk_window_list_toplevels();
+        for (GList *i = wins; i; i = i->next) {
+            GtkWidget *t = GTK_WIDGET(i->data);
+            if (!gtk_widget_get_visible(t)) continue;
+            const char *title = gtk_window_get_title(GTK_WINDOW(t));
+            if (title && strcmp(title, "浮窗（挂件）配置") == 0) { wd = t; break; }
+        }
+        g_list_free(wins);
+        if (wd) {
+            gtk_window_set_default_size(GTK_WINDOW(wd), 760, 640);
+            gtk_widget_queue_resize(wd);
+            pump(10);
+            snprintf(path, sizeof(path), "%s-widgetcfg.png", prefix);
+            dump_widget(wd, path, 1);
+        } else {
+            fprintf(stderr, "没找到浮窗（挂件）配置窗口\n");
+        }
     }
 
     /* ---- 11) 回归：周/日视图后切回月视图，月历不能是空白 ----
