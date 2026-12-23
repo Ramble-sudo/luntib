@@ -14,6 +14,7 @@
 #include "engine.h"
 #include "mainwin.h"
 #include "feststyle.h"
+#include "iconstyle.h"
 #include "json.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
@@ -386,6 +387,80 @@ int main(int argc, char **argv) {
         }
         if (sd) gtk_widget_hide(sd);
         pump(2);
+    }
+
+    printf("\n[9] 按类别设置字体与颜色\n");
+    {
+        mainwin_open_settings(mw);
+        pump(3);
+        GtkWidget *sd = find_window("系统设置");
+        GtkWidget *combo = sd ? find_by_name(sd, "festkindcombo") : NULL;
+        CHECK(combo != NULL && GTK_IS_COMBO_BOX(combo), "页3 有类别下拉");
+        if (combo) {
+            CHECK(gtk_combo_box_get_active(GTK_COMBO_BOX(combo)) == 0,
+                  "默认选中「全部类别」（兼容旧版全局样式）");
+            int n = gtk_tree_model_iter_n_children(
+                gtk_combo_box_get_model(GTK_COMBO_BOX(combo)), NULL);
+            CHECK(n == FESTK_COUNT + 1, "下拉共 13 类 + 全部类别");
+
+            /* 先记下当前全局字体，稍后验证类别设置没有污染它 */
+            char gfont[64] = "";
+            {
+                char *gp = g_build_filename(g_get_user_config_dir(), "luntib",
+                                            "feststyle.json", NULL);
+                char *gt = NULL;
+                if (g_file_get_contents(gp, &gt, NULL, NULL) && gt) {
+                    Json *gj = json_parse(gt, NULL, 0);
+                    if (gj) { snprintf(gfont, sizeof(gfont), "%s",
+                                       json_get_str(gj, "font")); json_free(gj); }
+                    g_free(gt);
+                }
+                g_free(gp);
+            }
+            /* 选「二十四节气」并填入字体/字号/颜色，应写入 styles.jieqi */
+            gtk_combo_box_set_active(GTK_COMBO_BOX(combo), FESTK_JIEQI + 1);
+            pump(3);
+            GtkWidget *ent = find_entry(sd);
+            GtkWidget *sp = find_spin(sd);
+            if (ent && sp) {
+                gtk_entry_set_text(GTK_ENTRY(ent), "KaiTi");
+                gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), 18);
+                pump(3);
+                char *fp = g_build_filename(g_get_user_config_dir(), "luntib",
+                                            "feststyle.json", NULL);
+                char *txt = NULL;
+                if (g_file_get_contents(fp, &txt, NULL, NULL) && txt) {
+                    Json *j = json_parse(txt, NULL, 0);
+                    CHECK(j != NULL, "类别样式配置是合法 JSON");
+                    if (j) {
+                        const Json *sty = json_get(j, "styles");
+                        CHECK(sty != NULL, "写入 styles 对象");
+                        const char *p2 = json_get_str(j, "styles.jieqi.font");
+                        CHECK(strcmp(p2, "KaiTi") == 0,
+                              "节气类别字体写入 styles.jieqi.font");
+                        CHECK(json_get_int(j, "styles.jieqi.size") == 18,
+                              "节气类别字号写入 styles.jieqi.size");
+                        CHECK(strcmp(json_get_str(j, "font"), gfont) == 0,
+                              "类别设置不影响旧版全局字段");
+                        json_free(j);
+                    }
+                    g_free(txt);
+                } else CHECK(0, "feststyle.json 未写入类别样式");
+                g_free(fp);
+            }
+            /* 切回全部类别不应把类别样式带过来 */
+            gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
+            pump(3);
+            GtkWidget *e0 = find_entry(sd);
+            CHECK(e0 && strcmp(gtk_entry_get_text(GTK_ENTRY(e0)), gfont) == 0,
+                  "切回全部类别后表单回到全局样式");
+        }
+        if (sd) gtk_widget_hide(sd);
+        /* 清理类别配置，避免影响后续测试 */
+        char *fp2 = g_build_filename(g_get_user_config_dir(), "luntib",
+                                     "feststyle.json", NULL);
+        g_file_set_contents(fp2, "{\"font\":\"\",\"size\":0,\"color\":\"\"}\n", -1, NULL);
+        g_free(fp2);
     }
 
     mainwin_destroy(mw);

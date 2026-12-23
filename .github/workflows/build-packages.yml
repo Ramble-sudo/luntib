@@ -16,7 +16,7 @@ name: 构建原生包
 on:
   push:
     tags:
-      - 'v*'            # 例如 v1.6.0；tag 名即版本，去掉前导 v
+      - 'v*'            # 例如 v1.6.1；tag 名即版本，去掉前导 v
   workflow_dispatch:    # 手动重跑，使用当前 ref 的源码
     inputs:
       version:

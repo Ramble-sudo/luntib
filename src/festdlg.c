@@ -18,6 +18,7 @@
 #include "mainwin.h"
 #include "json.h"
 #include "theme.h"
+#include "iconstyle.h"
 #include <gtk/gtk.h>
 #include <limits.h>
 #include <stdio.h>
@@ -83,19 +84,12 @@ struct FestDlg {
 
 /* ---------- 小工具 ---------- */
 
-/* 取自定义类型对应的小图标（birthday.png / memorial.png，缩放到 18px）。
- * 资源缺失时返回 NULL，界面退化为纯文字标签。 */
+/* 自定义类型图标：与其它类别一样用统一圆底徽记，颜色随类型语义色。 */
 static GdkPixbuf *type_icon_pixbuf(FestDlg *d, const char *type) {
-    if (!d || !d->host) return NULL;
-    const char *dir = mainwin_asset_dir(d->host);
-    if (!dir || !dir[0]) return NULL;
-    gboolean mem = type && strcmp(type, "memorial") == 0;
-    char *fp = g_build_filename(dir, mem ? "memorial.png" : "birthday.png", NULL);
-    GdkPixbuf *pb = NULL;
-    if (g_file_test(fp, G_FILE_TEST_EXISTS))
-        pb = gdk_pixbuf_new_from_file_at_size(fp, 18, 18, NULL);
-    g_free(fp);
-    return pb;
+    (void)d;
+    int k = iconstyle_icon_kind(NULL, type);
+    if (k == FESTK_COUNT) k = ICONK_BIRTHDAY;
+    return iconstyle_pixbuf(k, iconstyle_custom_color(NULL, type), 18);
 }
 
 /* 设置表单里的类型图标预览 */
@@ -106,7 +100,6 @@ static void form_update_type_icon(FestDlg *d) {
     GdkPixbuf *pb = type_icon_pixbuf(d, type);
     if (pb) {
         gtk_image_set_from_pixbuf(GTK_IMAGE(d->f_icon), pb);
-        g_object_unref(pb);
         gtk_widget_show(d->f_icon);
     } else {
         gtk_widget_hide(d->f_icon);

@@ -166,7 +166,7 @@ char *theme_make_css(const Theme *t) {
         "#dfest { color: %s; font-size: 13.5px; }\n"
         "#dfest.tib { color: %s; }\n"
         "#dfest.cus { color: %s; }\n"
-        "#dfestintro { color: %s; font-size: 12px; line-height: 1.35; }\n"
+        "#dfestintro { color: %s; font-size: 12px; }\n"
         "#dquiet.quiet { opacity: 0.6; }\n"
         "scrollbar { background: transparent; }\n"
         "scrollbar slider { background: rgba(150,135,110,0.32);"
@@ -253,6 +253,36 @@ char *theme_make_css(const Theme *t) {
         C_BLUE,
         C_GREEN,
         t->ink3);              /* #dfestintro */
+
+    /* ---- 三视图共通：周/日视图与月历用同一套底色、格子与类别配色 ----
+     * 单独追加，避免打乱上面主样式表的实参数组顺序。 */
+    g_string_append_printf(s,
+        "#weekview, #dayview, #weekgrid { background: transparent; }\n"
+        "#weekheadlabel { font-family: 'Noto Serif CJK SC', serif;"
+        "  font-size: 11.5px; color: %s; letter-spacing: 2px; padding: 2px 0; }\n"
+        "#weekheadlabel.we { color: %s; }\n"
+        "#celljieqi { color: %s; }\n"
+        "#cellfest.flunar { color: %s; }\n"
+        "#cellfest.ftibetan, #cellfest.ftibspecial { color: %s; }\n"
+        "#cellfest.fhan, #cellfest.fhanfast { color: %s; }\n"
+        "#cellfest.jieqi { color: %s; }\n"
+        "#dfest.flunar { color: %s; }\n"
+        "#dfest.ftibetan, #dfest.ftibspecial { color: %s; }\n"
+        "#dfest.fhan, #dfest.fhanfast { color: %s; }\n"
+        "#dfest.jieqi { color: %s; }\n"
+        "#dlunar { color: %s; }\n"
+        "#dtib { color: %s; }\n"
+        "#djieqi { color: %s; }\n"
+        "#wfest.flunar { color: %s; }\n"
+        "#wfest.ftibetan, #wfest.ftibspecial { color: %s; }\n"
+        "#wfest.fhan, #wfest.fhanfast { color: %s; }\n"
+        "#wfest.jieqi { color: %s; }\n",
+        t->ink2, C_RED,
+        C_GREEN,
+        C_GOLD, C_BLUE, C_PURPLE, C_GREEN,
+        C_GOLD, C_BLUE, C_PURPLE, C_GREEN,
+        t->ink2, C_BLUE, C_GREEN,
+        C_GOLD, C_BLUE, C_PURPLE, C_GREEN);
 
     return g_string_free(s, FALSE);
 }
@@ -341,7 +371,7 @@ char *theme_make_dialog_css(const Theme *t) {
         "#festname { font-size: 13px; color: %s; font-weight: bold; }\n"
         "#festname.quiet { opacity: 0.62; font-weight: normal; font-style: italic; }\n"
         "#festdesc { font-size: 11px; color: %s; }\n"
-        "#festintro { color: %s; font-size: 11px; line-height: 1.35; }\n"
+        "#festintro { color: %s; font-size: 11px; }\n"
         "#grouphead { font-size: 11.5px; color: %s; font-weight: bold;"
         "  letter-spacing: 1px; }\n"
         "#empty { color: %s; font-size: 12px; }\n"
@@ -418,5 +448,79 @@ char *theme_make_dialog_css(const Theme *t) {
         t->card, t->line, C_RED, C_RED_SOFT,
         t->ink, t->card2, t->paper2, t->ink,
         t->paper2, t->ink, t->line, C_GOLD);
+    return g_string_free(s, FALSE);
+}
+
+/* 桌面挂件（浮窗）主题样式：与 theme_make_css / theme_make_dialog_css 用同一套
+ * Theme 字段，切主题时重新生成即可让浮窗和主窗、对话框一起换肤。 */
+char *theme_make_widget_css(const Theme *t, gboolean composited) {
+    if (!t) t = theme_default();
+    int pr = 0xfa, pg = 0xf7, pb = 0xf1;
+    if (sscanf(t->paper, "#%02x%02x%02x", &pr, &pg, &pb) != 3) {
+        pr = 0xfa; pg = 0xf7; pb = 0xf1;
+    }
+    char bg[48];
+    if (composited) snprintf(bg, sizeof(bg), "rgba(%d,%d,%d,0.94)", pr, pg, pb);
+    else snprintf(bg, sizeof(bg), "%s", t->paper);
+
+    GString *s = g_string_new(NULL);
+    g_string_append_printf(s,
+        "#widget { background: %s; border: 1px solid %s;"
+        "  border-radius: 10px; box-shadow: 0 3px 14px rgba(60,45,25,0.16); }\n"
+        "#inner { padding: 9px 13px 9px 10px; }\n"
+        "#accent { background: %s; border-radius: 2px; }\n"
+        "#widget label, #widget #wsep { font-family: 'Noto Serif CJK SC', serif; }\n"
+        "#wsolar { color: %s; font-size: 13px; font-weight: bold; }\n"
+        "#wlunar { color: %s; font-size: 12px; }\n"
+        "#wtibetan { color: %s; font-size: 12px; }\n"
+        "#wsep { background: %s; min-height: 1px; }\n"
+        "#wfest { color: %s; font-size: 11px; padding-top: 1px; }\n"
+        "#wfestnear { color: %s; font-size: 11px; padding-top: 1px; }\n"
+        "#wjieqiraw { min-width: 0; }\n"
+        "#wjieqi { color: %s; font-size: 11px; padding-top: 1px; }\n"
+        "#wquote { color: %s; font-size: 10.5px; font-style: italic;"
+        "  padding-top: 2px; }\n"
+        "#wtodohdr { color: %s; font-size: 11px; font-weight: bold; }\n"
+        "#wtodocount { color: %s; font-size: 10px; padding-left: 4px; }\n"
+        "#wtodocount.all { color: %s; }\n"
+        "button#wtodoadd { background: transparent; border: 1px solid %s;"
+        "  border-radius: 6px; box-shadow: none; padding: 0 6px; min-height: 16px;"
+        "  min-width: 0; font-size: 10px; color: %s; }\n"
+        "button#wtodoadd:hover { background: %s; border-color: %s; color: %s; }\n"
+        "button#wtodocheck { background: %s; border: 1px solid %s;"
+        "  border-radius: 4px; box-shadow: none; padding: 0; min-height: 14px;"
+        "  min-width: 14px; font-size: 10px; color: %s; }\n"
+        "button#wtodocheck:hover { border-color: %s; }\n"
+        "button#wtodocheck.done { background: %s; border-color: %s;"
+        "  color: #ffffff; }\n"
+        "button#wtodotitle { background: transparent; border: none; box-shadow: none;"
+        "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: %s; }\n"
+        "button#wtodotitle:hover { color: %s; }\n"
+        "button#wtodotitle.done { color: %s; }\n"
+        "button#wtodotitle-long { background: transparent; border: none; box-shadow: none;"
+        "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: %s; }\n"
+        "button#wtodotitle-recur { background: transparent; border: none; box-shadow: none;"
+        "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: %s; }\n"
+        "#wtododue { color: %s; font-size: 9.5px; padding-left: 16px; }\n"
+        "#wtodoempty { color: %s; font-size: 10.5px; padding: 1px 0 0 2px; }\n",
+        bg, t->line,
+        C_RED,
+        t->ink,
+        C_RED,                 /* #wlunar（会被 feststyle 类别色覆盖） */
+        C_BLUE,
+        t->line,
+        C_GOLD, t->ink3,
+        C_GREEN,
+        t->ink3,
+        t->ink2, t->ink3,
+        C_GREEN,
+        t->line, t->ink3,
+        t->card2, C_RED, C_RED,
+        t->card, t->line, t->card,
+        C_RED,
+        C_GREEN, C_GREEN,
+        t->ink, C_RED, t->ink3,
+        C_BLUE, C_PURPLE,
+        C_RED, t->ink3);
     return g_string_free(s, FALSE);
 }

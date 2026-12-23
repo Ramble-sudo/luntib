@@ -6,6 +6,9 @@
 #include "quotes.h"
 #include "quotedlg.h"
 #include "feststyle.h"
+#include "iconstyle.h"
+#include "theme.h"
+#include "todo.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #ifdef GDK_WINDOWING_X11
@@ -860,6 +863,109 @@ int main(int argc, char **argv) {
             g_free(txt);
         }
         gtk_widget_destroy(ws);
+    }
+
+    /* ========== 类别字体/颜色、统一图标、浮窗主题 ========== */
+    printf("\n[Q] 13 类样式 / 统一图标 / 浮窗换肤\n");
+    {
+        CHECK(FESTK_COUNT == 13, "共 13 个可独立设置的类别");
+        int named = 1;
+        for (int i = 0; i < FESTK_COUNT; i++)
+            if (!feststyle_kind_name((FestKind)i)[0] ||
+                !feststyle_kind_id((FestKind)i)[0]) named = 0;
+        CHECK(named, "每个类别都有 id 与中文名");
+        CHECK(feststyle_kind_by_id("festhanfast") == FESTK_FEST_HANFAST &&
+              feststyle_kind_by_id("nope") == FESTK_COUNT,
+              "类别 id 反查正确，未知 id 返回 FESTK_COUNT");
+
+        char *fp = feststyle_default_path();
+        g_unlink(fp);
+        FestStyleModel *fs = feststyle_new(fp);
+        char *css = feststyle_make_css(fs, theme_by_id("warm"));
+        CHECK(css && strstr(css, "#cellfest.flunar") != NULL &&
+              strstr(css, "#wjieqi") != NULL && strstr(css, "#wquote") != NULL &&
+              strstr(css, "#celltodo.daily") != NULL &&
+              strstr(css, "#dlunar") != NULL,
+              "统一 CSS 覆盖月历/详情/浮窗/待办各类别控件");
+        g_free(css);
+
+        FestStyle st;
+        memset(&st, 0, sizeof(st));
+        snprintf(st.color, sizeof(st.color), "#123456");
+        st.size = 17;
+        snprintf(st.font, sizeof(st.font), "KaiTi");
+        feststyle_set_rule(fs, FESTK_FEST_HAN, &st);
+        const FestStyle *r = feststyle_rule(fs, FESTK_FEST_HAN);
+        CHECK(strcmp(r->color, "#123456") == 0 && r->size == 17 &&
+              strcmp(r->font, "KaiTi") == 0, "单类样式写入后可读回");
+        CHECK(strcmp(feststyle_kind_color(fs, FESTK_FEST_HAN, theme_by_id("warm")),
+                     "#123456") == 0, "生效色取该类别自定义色");
+        css = feststyle_make_css(fs, theme_by_id("warm"));
+        CHECK(css && strstr(css, "color: #123456") != NULL &&
+              strstr(css, "font-size: 17px") != NULL,
+              "统一 CSS 输出该类别颜色与字号");
+        g_free(css);
+        /* 未配置的类别回退到全局三字段（旧格式兼容） */
+        FestStyle glob;
+        memset(&glob, 0, sizeof(glob));
+        snprintf(glob.color, sizeof(glob.color), "#00ff00");
+        feststyle_set(fs, &glob);
+        CHECK(strcmp(feststyle_rule(fs, FESTK_FEST_LUNAR)->color, "#00ff00") == 0,
+              "未单独配置的类别回退到旧版全局样式");
+        feststyle_reset_rule(fs, FESTK_FEST_HAN);
+        CHECK(strcmp(feststyle_rule(fs, FESTK_FEST_HAN)->color, "#00ff00") == 0,
+              "单类恢复默认后回到全局兜底");
+        feststyle_reset_all(fs);
+        feststyle_free(fs);
+        g_unlink(fp);
+        g_free(fp);
+
+        /* 统一风格图标：同类别同色同尺寸命中缓存，换色重画，尺寸正确 */
+        GdkPixbuf *a = iconstyle_pixbuf(FESTK_JIEQI, "#4c7256", 12);
+        GdkPixbuf *a2 = iconstyle_pixbuf(FESTK_JIEQI, "#4c7256", 12);
+        CHECK(a != NULL && a == a2, "相同类别/颜色/尺寸命中图标缓存");
+        CHECK(a && gdk_pixbuf_get_width(a) == 12 && gdk_pixbuf_get_height(a) == 12 &&
+              gdk_pixbuf_get_has_alpha(a), "图标为 12x12 带透明通道");
+        GdkPixbuf *b = iconstyle_pixbuf(FESTK_JIEQI, "#ff0000", 12);
+        CHECK(b && b != a, "换颜色会重画为新图标");
+        CHECK(iconstyle_pixbuf(FESTK_FEST_HAN, "#4c7256", 12) != a,
+              "不同类别的图标不同（内部符号有别）");
+        CHECK(strcmp(iconstyle_kind_class(FESTK_FEST_HAN), "fhan") == 0 &&
+              iconstyle_kind_for_fest("lunar", "jieqi", 0) == FESTK_JIEQI &&
+              iconstyle_kind_for_fest("tibetan", "tibspecial", 0) == FESTK_FEST_TIBSPECIAL &&
+              iconstyle_kind_for_todo(TODO_RECURRING) == FESTK_TODO_RECURRING,
+              "类别→CSS class / 节日类别 / 待办类别映射正确");
+        iconstyle_clear_cache();
+        CHECK(iconstyle_pixbuf(FESTK_JIEQI, "#4c7256", 12) != a,
+              "清缓存后按当前颜色重新绘制");
+
+        /* 浮窗主题 CSS 与主题字段一致，不再写死暖黄 */
+        char *cw = theme_make_widget_css(theme_by_id("warm"), TRUE);
+        char *cc = theme_make_widget_css(theme_by_id("cyan"), TRUE);
+        char *cg = theme_make_widget_css(theme_by_id("green"), FALSE);
+        CHECK(cw && strstr(cw, "rgba(250,247,241,0.94)") != NULL,
+              "淡黄主题浮窗底色取自 Theme.paper");
+        CHECK(cc && strstr(cc, "rgba(240,247,247,0.94)") != NULL,
+              "淡青主题浮窗底色随之变化");
+        CHECK(cg && strstr(cg, "#f2f7f1") != NULL,
+              "无合成器时用实底纸色");
+        g_free(cw); g_free(cc); g_free(cg);
+
+        /* 主窗换主题时浮窗同步换肤：#widget 背景色应变成淡青纸色 */
+        GtkWidget *wroot = find_by_name(w, "widget");
+        CHECK(wroot != NULL, "找到浮窗根容器 #widget");
+        widget_refresh_theme("cyan");
+        pump();
+        if (wroot) {
+            GdkRGBA bg;
+            gtk_style_context_get_background_color(
+                gtk_widget_get_style_context(wroot), GTK_STATE_FLAG_NORMAL, &bg);
+            printf("     浮窗背景: #%02x%02x%02x\n",
+                   (int)(bg.red*255+0.5), (int)(bg.green*255+0.5), (int)(bg.blue*255+0.5));
+            CHECK(bg.blue >= bg.red && bg.green >= bg.red,
+                  "换肤后浮窗背景为淡青（蓝/绿分量不低于红）");
+        }
+        widget_refresh_theme("warm");
     }
 
     g_unlink(pos_file());

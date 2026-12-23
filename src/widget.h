@@ -48,6 +48,10 @@ void widget_preview_quote_text(const char *text);
 /* 刷新最后一个浮窗实例（清掉预览态、按周期重新取提示语）。 */
 void widget_refresh_last(void);
 
+/* 主窗切换主题时调用：所有浮窗同步换肤并重算类别色/图标色。
+ * id 传 NULL 时读 view.json 里已保存的主题。 */
+void widget_refresh_theme(const char *id);
+
 /* 桌面通知回调的返回值：FALSE 表示通知没发出去（例如 libnotify 尚未
  * 初始化），调用方据此决定是否保留当天的提醒标记、稍后重试。
  * TRUE 表示已交给通知服务（即便守护进程不在，也算尽力送达）。 */

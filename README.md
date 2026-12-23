@@ -65,10 +65,17 @@
 **外观**
 
 - **四套纸张配色**：淡黄 / 淡绿 / 淡青 / 淡紫，`☰ → 系统设置 → 主题与背景` 即时切换，
-  **主界面、节日管理、提示语管理、系统设置同时换肤**（对话框随当前主题）
-- **自定义节日字体与颜色**：`☰ → 系统设置 → 节日字体与颜色` 可设节日文字的字体族、
-  字号与颜色，带**实时预览**；留空 / 0 沿用主题默认。设置同时作用于
-  **桌面浮窗节日行、月历格子节日文字、右侧详情栏**三处
+  **主界面（月/周/日三视图）、桌面浮窗、节日管理、提示语管理、系统设置、待办窗口
+  同时换肤**；周历与日视图也铺上与月历一致的纸张底色和背景纹样
+- **13 类字体与颜色可分别设置**：`☰ → 系统设置 → 节日字体与颜色` 顶部选类别，
+  可分别设公历、农历、藏历、农历传统节日、藏历传统节日、二十四节气、汉传佛教节日、
+  汉传佛教每月斋日、藏传佛教殊胜日、单日待办、长期待办、循环待办、挂件提示语的
+  **字体族 / 字号 / 颜色**，带实时预览与「单类恢复默认」「全部类别恢复默认」；
+  同一类别在月历、周历、日视图、详情栏与浮窗中颜色与字体一致。
+  「全部类别」为旧版统一设置（兼容原 `feststyle.json`），作为未单独配置类别的兜底
+- **统一风格小图标**：6 类节日、3 类待办以及生日/纪念日都用同一套
+  **圆形徽记 + 内部几何符号**现画图标，只有符号形状不同；颜色始终取对应类别的生效色
+  （自定义后图标与文字一起变色）
 - **语义色恒定**：农历红、藏历蓝、节日金、节气绿 —— 换配色不会认不出历法
 - **背景纹样可挑选**：24 张藏式线描纹样（3 组 × 8 张）默认按日期轮换，
   也可指定图形组（图案组一/二/三）、组内上一张/下一张翻看，
@@ -143,45 +150,45 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.6.0-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.6.0-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.6.1-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.6.1-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.6.0/luntib-1.6.0-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.6.0/luntib-1.6.0-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.6.1/luntib-1.6.1-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.6.1/luntib-1.6.1-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.6.0-x86_64.AppImage
-./luntib-1.6.0-x86_64.AppImage
+chmod +x luntib-1.6.1-x86_64.AppImage
+./luntib-1.6.1-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.6.0-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.6.0-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.6.0-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.6.1-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.6.1-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.6.1-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：发行版原生包（推荐，自动装依赖）
 
 原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、duktape 等依赖会自动装好**，
 并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
-`v1.6.0` 同时发布，可一起装。
+`v1.6.1` 同时发布，可一起装。
 
 | 发行版 | 安装命令 | 依赖怎么来 |
 | --- | --- | --- |
 | Arch / Manjaro | `yay -S luntib luntib-web` | PKGBUILD `depends` → pacman 自动装 |
-| Debian / Ubuntu | `sudo apt install ./luntib_1.6.0-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
-| Fedora | `sudo dnf install ./luntib-1.6.0-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
-| openSUSE | `sudo zypper install ./luntib-1.6.0-1.x86_64.rpm` | 同上 |
+| Debian / Ubuntu | `sudo apt install ./luntib_1.6.1-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
+| Fedora | `sudo dnf install ./luntib-1.6.1-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
+| openSUSE | `sudo zypper install ./luntib-1.6.1-1.x86_64.rpm` | 同上 |
 
 打包配方在 [`pack/`](pack/README.md)（含各发行版的构建步骤与 AUR 提交说明）。
 想要免安装、不动系统的用户仍可用上面的 AppImage / .run。
@@ -437,7 +444,7 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
 - 首次运行会联网取 AppImage runtime 并缓存到 `build/runtime-x86_64`，之后离线可用；
   若下载被网络中断，可手动把 runtime 放到该路径后重跑 `./pack.sh`
 - `./pack.sh --no-deps` 不打包系统库，体积小很多，但目标机须自备 GTK3
-- 版本号走环境变量：`VER=1.6.0 ./pack.sh`
+- 版本号走环境变量：`VER=1.6.1 ./pack.sh`
 
 ### 目录
 
@@ -451,6 +458,8 @@ luntib/
 │   ├── theme.c/.h        四套纸张配色（生成 CSS）
 │   ├── bg.c/.h           每日轮换背景纹样（cairo 绘制 SVG）
 │   ├── festdlg.c/.h      节日管理对话框（自定义/内置/导入导出，内置分组与搜索）
+│   ├── feststyle.c/.h    13 类字体/字号/颜色配置 + 统一覆盖 CSS 生成
+│   ├── iconstyle.c/.h    统一风格圆形徽记小图标（cairo 现画 + 缓存）
 │   ├── jieqi.c/.h        二十四节气独立配置（jieqi.json，旧版兼容）
 │   ├── widget.c/.h       桌面挂件（置顶/工作区/隐藏/提示语）
 │   ├── quotes.c/.h       提示语系统（多组多语言，按时段轮换）

@@ -33,6 +33,7 @@
 #include "todoview.h"
 #include "quotes.h"
 #include "feststyle.h"
+#include "iconstyle.h"
 #include "jieqi.h"
 #include "bg.h"
 #include "widget.h"
@@ -96,9 +97,6 @@ struct MainWin {
     gboolean show_detail;     /* 右侧详情栏是否展开 */
     BgSet *bg;                /* 背景纹样素材集（懒加载） */
     JieqiModel *jieqi;        /* 二十四节气显示/提醒/颜色配置 */
-    GdkPixbuf *jieqi_icon;    /* 节气专属小图标（格子与详情共用，缩放到 12px） */
-    GdkPixbuf *icon_birthday; /* 自定义「生日」小图标（格子与详情共用） */
-    GdkPixbuf *icon_memorial; /* 自定义「纪念日」小图标（格子与详情共用） */
     GtkCssProvider *css;      /* 当前主题的样式表，切主题时替换 */
     GtkCssProvider *fest_css; /* 节日字体/颜色覆盖样式（高优先级） */
     char *asset_dir;          /* 资源根目录，用于找 daily/ 背景图 */
@@ -170,7 +168,7 @@ static void add_sep(GtkWidget *box) {
 
 /* 一行"键 值" */
 static void add_kv(GtkWidget *box, const char *key, const char *val,
-                   const char *color) {
+                   const char *color, const char *vname) {
     if (!val || !*val) return;
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 
@@ -192,6 +190,7 @@ static void add_kv(GtkWidget *box, const char *key, const char *val,
     gtk_label_set_xalign(GTK_LABEL(v), 0.0);
     gtk_label_set_line_wrap(GTK_LABEL(v), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(v), 20);
+    if (vname) gtk_widget_set_name(v, vname);
 
     gtk_box_pack_start(GTK_BOX(row), k, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), v, TRUE, TRUE, 0);
@@ -222,9 +221,10 @@ static void add_jieqi_kv(MainWin *mw, GtkWidget *box, const char *key,
                          const char *val, const char *color) {
     if (!val || !*val) return;
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    if (mw->jieqi_icon)
+    GdkPixbuf *jpb = iconstyle_pixbuf(FESTK_JIEQI, color, 14);
+    if (jpb)
         gtk_box_pack_start(GTK_BOX(row),
-                           gtk_image_new_from_pixbuf(mw->jieqi_icon), FALSE, FALSE, 0);
+                           gtk_image_new_from_pixbuf(jpb), FALSE, FALSE, 0);
     GtkWidget *k = gtk_label_new(key);
     gtk_widget_set_name(k, "dkey");
     gtk_widget_set_size_request(k, 40, -1);
@@ -235,38 +235,23 @@ static void add_jieqi_kv(MainWin *mw, GtkWidget *box, const char *key,
     gchar *m = g_markup_printf_escaped("<span foreground='%s'>%s</span>", color, val);
     gtk_label_set_markup(GTK_LABEL(v), m);
     g_free(m);
+    gtk_widget_set_name(v, "djieqi");
     gtk_label_set_xalign(GTK_LABEL(v), 0.0);
     gtk_box_pack_start(GTK_BOX(row), v, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 1);
 }
 
-/* 按节日类别/自定义类型取对应的小图标（迟到加载兜底） */
-static GdkPixbuf *fest_icon_pixbuf(MainWin *mw, const char *icon) {
-    if (!mw || !icon || !icon[0]) return NULL;
-    if (strcmp(icon, "birthday") == 0 || strcmp(icon, "memorial") == 0) {
-        gboolean mem = strcmp(icon, "memorial") == 0;
-        GdkPixbuf **slot = mem ? &mw->icon_memorial : &mw->icon_birthday;
-        if (!*slot && mw->asset_dir) {
-            char *fp = g_build_filename(mw->asset_dir,
-                mem ? "memorial.png" : "birthday.png", NULL);
-            *slot = gdk_pixbuf_new_from_file_at_size(fp, 12, 12, NULL);
-            g_free(fp);
-        }
-        return *slot;
+/* 某类别当前生效色：优先该类别自定义色，其次默认语义色（随主题 ink 变化）。
+ * 节气额外兼容 jieqi.json 里的旧版自定义颜色，避免老配置突然失效。 */
+static const char *kind_color(MainWin *mw, FestKind k) {
+    const Theme *t = theme_by_id(mw->view.theme);
+    const char *c = feststyle_kind_color(mw->fest, k, t);
+    if (k == FESTK_JIEQI) {
+        const FestStyle *r = feststyle_rule(mw->fest, k);
+        const JieqiCfg *jc = jieqi_get(mw->jieqi);
+        if (jc && jc->color[0] && (!r || !r->color[0])) c = jc->color;
     }
-    return NULL;
-}
-
-/* 按类别取详情节日行语义色（与月历格子/分类一致） */
-static const char *fest_category_color(const char *cal, const char *category,
-                                       int custom, const char *type) {
-    if (custom)
-        return (type && strcmp(type, "memorial") == 0) ? "#2f5d84" : "#ad3b2c";
-    if (category && strcmp(category, "tibspecial") == 0) return "#2f5d84";
-    if (category && (strcmp(category, "han") == 0 || strcmp(category, "hanfast") == 0)) return "#7a4a8a";
-    if (cal && strcmp(cal, "tibetan") == 0) return "#2f5d84";
-    if (cal && strcmp(cal, "jieqi") == 0) return "#3f7a4e";
-    return "#ad3b2c";
+    return c;
 }
 
 /* 详情节日行的分类标签文字 */
@@ -286,10 +271,10 @@ static const char *fest_category_tag(const char *cal, const char *category,
     return "农历";
 }
 
-/* 详情区的一个节日条目：可选小图标 + ◆ 名称 + 分类标签 + 说明行。
- * 自定义节日继续套用 feststyle.json 的字体/颜色/字号（覆盖语义色）。 */
-static void add_detail_fest(MainWin *mw, GtkWidget *box, const Json *f,
-                            const FestStyle *fst, const char *fam) {
+/* 详情区的一个节日条目：统一风格小图标 + 名称 + 分类标签 + 说明行。
+ * 颜色、字体、字号全部按该节日所属类别取（自定义节日用全局兜底样式），
+ * 与月历/周历/日视图/浮窗保持一致。 */
+static void add_detail_fest(MainWin *mw, GtkWidget *box, const Json *f) {
     const char *name = json_get_str(f, "name");
     const char *cal = json_get_str(f, "calendar");
     const char *category = json_get_str(f, "category");
@@ -299,16 +284,22 @@ static void add_detail_fest(MainWin *mw, GtkWidget *box, const Json *f,
     int custom = json_get_int(f, "custom");
     int quiet = json_get_int(f, "quiet");
 
-    const char *color = fest_category_color(cal, category, custom, type);
+    FestKind kind = iconstyle_kind_for_fest(cal, category, custom);
+    int ik = custom ? iconstyle_icon_kind(icon, type) : FESTK_COUNT;
+    const char *color = custom ? iconstyle_custom_color(icon, type)
+                               : kind_color(mw, kind);
     const char *tag = fest_category_tag(cal, category, custom, type);
+    const FestStyle *rst = custom ? feststyle_get(mw->fest)
+                                  : feststyle_rule(mw->fest, kind);
+    if (custom && rst && rst->color[0]) color = rst->color;
+    char fam[96] = "";
+    if (rst && rst->font[0]) feststyle_sanitize_font(rst->font, fam, sizeof(fam));
 
-    /* 自定义节日字体/颜色：覆盖语义色，并按需加 font-family/size */
-    if (fst && fst->color[0]) color = fst->color;
     GString *open = g_string_new(NULL);
     g_string_append_printf(open, "<span foreground='%s' weight='bold'", color);
     if (fam[0]) g_string_append_printf(open, " font_family='%s'", fam);
-    if (fst && fst->size > 0)
-        g_string_append_printf(open, " size='%d'", fst->size * 1024);
+    if (rst && rst->size > 0)
+        g_string_append_printf(open, " size='%d'", rst->size * 1024);
     g_string_append(open, ">");
 
     /* 注意：open->str 是未转义的 <span …> 开标签，不能塞进
@@ -321,27 +312,28 @@ static void add_detail_fest(MainWin *mw, GtkWidget *box, const Json *f,
     g_free(ename);
     g_string_free(open, TRUE);
 
-    GdkPixbuf *pb = fest_icon_pixbuf(mw, icon);
+    GdkPixbuf *pb = custom
+        ? (ik != FESTK_COUNT ? iconstyle_pixbuf(ik, color, 14) : NULL)
+        : iconstyle_pixbuf(kind, color, 14);
+    GtkWidget *l = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(l), m);
     if (pb) {
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
         gtk_box_pack_start(GTK_BOX(row), gtk_image_new_from_pixbuf(pb), FALSE, FALSE, 0);
-        GtkWidget *l = gtk_label_new(NULL);
-        gtk_label_set_markup(GTK_LABEL(l), m);
-        gtk_label_set_xalign(GTK_LABEL(l), 0.0);
-        gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
         gtk_box_pack_start(GTK_BOX(row), l, TRUE, TRUE, 0);
         gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     } else {
-        GtkWidget *l = gtk_label_new(NULL);
-        gtk_label_set_markup(GTK_LABEL(l), m);
-        gtk_label_set_xalign(GTK_LABEL(l), 0.0);
-        gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
-        /* 静斋类（汉传每月斋日）在详情里弱化显示 */
-        if (quiet) {
-            gtk_widget_set_name(l, "dquiet");
-            gtk_style_context_add_class(gtk_widget_get_style_context(l), "quiet");
-        }
         gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
+    }
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
+    gtk_widget_set_name(l, "dfest");
+    const char *cls = iconstyle_kind_class(kind);
+    if (cls[0]) gtk_style_context_add_class(gtk_widget_get_style_context(l), cls);
+    /* 静斋类（汉传每月斋日）在详情里弱化显示 */
+    if (quiet) {
+        gtk_widget_set_name(l, "dquiet");
+        gtk_style_context_add_class(gtk_widget_get_style_context(l), "quiet");
     }
     g_free(m);
 
@@ -379,7 +371,6 @@ static void on_detail_expand(GtkButton *b, gpointer data);
 static void on_menu_quotes(GtkMenuItem *it, gpointer data);
 static void on_settings_changed(void *data);
 static void on_todo_dlg_changed(void *data);
-static const char *todo_type_glyph(TodoType t);
 static GPtrArray *todos_for_day(MainWin *mw, const char *ymd);
 static void on_cell_todo_click(GtkButton *b, gpointer data);
 
@@ -399,25 +390,25 @@ static void render_detail_todos(MainWin *mw, GtkWidget *box, const char *ymd) {
     add_label(box, "待办事项", "dsection");
     for (guint i = 0; i < arr->len; i++) {
         const TodoItem *it = g_ptr_array_index(arr, i);
+        FestKind tk = iconstyle_kind_for_todo((int)it->type);
         const char *color = todoview_color_for(tvc, (int)it->type);
-        const char *col = (color && color[0]) ? color :
-                          (it->type == TODO_LONGTERM ? "#7a5a2e" :
-                           it->type == TODO_RECURRING ? "#2f5d84" : "#ad3b2c");
+        const char *col = (color && color[0]) ? color : kind_color(mw, tk);
 
         GtkWidget *tb = gtk_button_new();
         gtk_widget_set_name(tb, "dtodorow");
         gtk_button_set_relief(GTK_BUTTON(tb), GTK_RELIEF_NONE);
         GtkWidget *hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-        GtkWidget *ic = gtk_label_new(todo_type_glyph(it->type));
-        gchar *icmark = g_strdup_printf("<span foreground='%s' weight='bold'>%s</span>",
-                                        col, todo_type_glyph(it->type));
-        gtk_label_set_markup(GTK_LABEL(ic), icmark);
-        g_free(icmark);
-        gtk_box_pack_start(GTK_BOX(hb), ic, FALSE, FALSE, 0);
+        GdkPixbuf *tpb = iconstyle_pixbuf(tk, col, 14);
+        if (tpb)
+            gtk_box_pack_start(GTK_BOX(hb), gtk_image_new_from_pixbuf(tpb),
+                               FALSE, FALSE, 0);
 
         GtkWidget *vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         GtkWidget *tl = gtk_label_new(it->title);
         gtk_widget_set_name(tl, "dtodotitle");
+        gtk_style_context_add_class(gtk_widget_get_style_context(tl),
+            tk == FESTK_TODO_LONGTERM ? "long" :
+            tk == FESTK_TODO_RECURRING ? "recur" : "daily");
         gtk_label_set_xalign(GTK_LABEL(tl), 0.0);
         gtk_label_set_ellipsize(GTK_LABEL(tl), PANGO_ELLIPSIZE_END);
         gtk_box_pack_start(GTK_BOX(vb), tl, FALSE, FALSE, 0);
@@ -458,6 +449,12 @@ static void render_detail_into(MainWin *mw, GtkWidget *box, const char *ymd,
         json_get_str(j, "solar"));
     add_markup(box, head);
     g_free(head);
+    /* 公历抬头挂上类别名，让该类别的字体/字号设置对它也生效 */
+    {
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(box));
+        if (ch) gtk_widget_set_name(GTK_WIDGET(g_list_last(ch)->data), "dbig");
+        g_list_free(ch);
+    }
 
     gchar *sub = g_markup_printf_escaped(
         "<span foreground='#8b8275'>%s%s</span>",
@@ -470,37 +467,38 @@ static void render_detail_into(MainWin *mw, GtkWidget *box, const char *ymd,
      *   农历红、藏历蓝、自定义绿 —— 一眼能看出是哪种历法的节日 */
     const Json *fs = json_get(j, "festivals");
     if (json_len(fs) > 0) {
-        /* 自定义节日字体/颜色只需读一次，别在每个节日循环里反复查 mtime */
-        const FestStyle *fst = mw->fest ? feststyle_get(mw->fest) : NULL;
-        char fam[96] = "";
-        if (fst && fst->font[0]) feststyle_sanitize_font(fst->font, fam, sizeof(fam));
         add_sep(box);
         /* 重要节日在前、静斋类在后（引擎 festivalsOn 已按等级排好）；
          * 被停用的节气不会出现在 activeRules 里。 */
         for (int i = 0; i < json_len(fs); i++) {
             const Json *f = json_at(fs, i);
             if (!f) continue;
-            add_detail_fest(mw, box, f, fst, fam);
+            add_detail_fest(mw, box, f);
         }
     }
 
     /* 农历 */
     add_sep(box);
-    add_kv(box, "农历", json_get_str(j, "lunarMonthDay"), "#a63a2b");
-    add_kv(box, "年", json_get_str(j, "lunarYear"), "#a63a2b");
-    add_kv(box, "干支", json_get_str(j, "ganZhi"), NULL);
+    add_kv(box, "农历", json_get_str(j, "lunarMonthDay"),
+           kind_color(mw, FESTK_LUNAR), "dlunar");
+    add_kv(box, "年", json_get_str(j, "lunarYear"),
+           kind_color(mw, FESTK_LUNAR), "dlunar");
+    add_kv(box, "干支", json_get_str(j, "ganZhi"), NULL, NULL);
     const JieqiCfg *jc = jieqi_get(mw->jieqi);
-    const char *jcolor = (jc && jc->color[0]) ? jc->color : JIEQI_DEFAULT_COLOR;
     if (!jc || jc->show) {
-        add_jieqi_kv(mw, box, "节气", json_get_str(j, "jieQi"), jcolor);
-        add_kv(box, "下节气", json_get_str(j, "nextJieQi"), jcolor);
+        add_jieqi_kv(mw, box, "节气", json_get_str(j, "jieQi"),
+                     kind_color(mw, FESTK_JIEQI));
+        add_kv(box, "下节气", json_get_str(j, "nextJieQi"),
+               kind_color(mw, FESTK_JIEQI), "djieqi");
     }
 
     /* 藏历 */
     add_sep(box);
-    add_kv(box, "藏历", json_get_str(j, "tibetanMonthDay"), "#2f5d84");
-    add_kv(box, "绕迥", json_get_str(j, "tibetanYear"), "#2f5d84");
-    add_kv(box, "标记", json_get_str(j, "tibetanFlags"), NULL);
+    add_kv(box, "藏历", json_get_str(j, "tibetanMonthDay"),
+           kind_color(mw, FESTK_TIBETAN), "dtib");
+    add_kv(box, "绕迥", json_get_str(j, "tibetanYear"),
+           kind_color(mw, FESTK_TIBETAN), "dtib");
+    add_kv(box, "标记", json_get_str(j, "tibetanFlags"), NULL, NULL);
 
     /* 黄历 */
     char yi[256], ji[256];
@@ -508,11 +506,11 @@ static void render_detail_into(MainWin *mw, GtkWidget *box, const char *ymd,
     join_array(j, "ji", 6, ji, sizeof(ji));
     if (yi[0] || ji[0]) {
         add_sep(box);
-        add_kv(box, "宜", yi, "#3f7a4e");
-        add_kv(box, "忌", ji, "#9a5b5b");
+        add_kv(box, "宜", yi, "#3f7a4e", NULL);
+        add_kv(box, "忌", ji, "#9a5b5b", NULL);
     }
-    add_kv(box, "冲煞", json_get_str(j, "chong"), NULL);
-    add_kv(box, "纳音", json_get_str(j, "wuXing"), NULL);
+    add_kv(box, "冲煞", json_get_str(j, "chong"), NULL, NULL);
+    add_kv(box, "纳音", json_get_str(j, "wuXing"), NULL, NULL);
 
     /* 待办事项：图标 + 标题 + 概要（日视图与右侧详情栏共用） */
     render_detail_todos(mw, box, ymd);
@@ -664,11 +662,6 @@ static gboolean on_day_double_press(GtkWidget *btn, GdkEventButton *ev, gpointer
  *   藏·庄严月初六 ← 藏历（初一显示月名，与农历同一天时自带区分）
  *   药师佛节日    ← 节日（农历红、藏历蓝、自定义绿），最多 2 条
  */
-/* 待办类型图标符号：当日 ● / 长期 ▬ / 循环 ↻（小尺寸下也能分辨） */
-static const char *todo_type_glyph(TodoType t) {
-    return t == TODO_LONGTERM ? "▬" : t == TODO_RECURRING ? "↻" : "●";
-}
-
 /* 取某日待办列表（含历法信息，供循环任务判断）。
  * todo_level: 0 不取；由调用方按需渲染。 */
 static GPtrArray *todos_for_day(MainWin *mw, const char *ymd) {
@@ -704,34 +697,40 @@ static void append_cell_todos(MainWin *mw, GtkWidget *box, const char *ymd, int 
     gtk_widget_set_name(row, "celltodos");
     for (guint i = 0; i < arr->len && i < 3; i++) {
         const TodoItem *it = g_ptr_array_index(arr, i);
+        FestKind tk = iconstyle_kind_for_todo((int)it->type);
         const char *color = todoview_color_for(tvc, (int)it->type);
-        /* 图标 + 可选标题合成一个按钮：悬浮 tooltip，周历点击弹详情 */
-        GString *label = g_string_new(todo_type_glyph(it->type));
-        if (level >= 2 && it->title[0])
-            g_string_append_printf(label, " %s", it->title);
-        GtkWidget *tb = gtk_button_new_with_label(label->str);
-        g_string_free(label, TRUE);
+        /* 统一风格小图标 + 可选标题合成一个按钮：悬浮 tooltip，周历点击弹详情 */
+        GtkWidget *tb = gtk_button_new();
+        GtkWidget *brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+        GdkPixbuf *tpb = iconstyle_pixbuf(tk,
+            (color && color[0]) ? color : kind_color(mw, tk), 12);
+        if (tpb)
+            gtk_box_pack_start(GTK_BOX(brow), gtk_image_new_from_pixbuf(tpb),
+                               FALSE, FALSE, 0);
+        GtkWidget *tlabel = NULL;
+        if (level >= 2 && it->title[0]) {
+            tlabel = gtk_label_new(it->title);
+            gtk_label_set_xalign(GTK_LABEL(tlabel), 0.0);
+            gtk_box_pack_start(GTK_BOX(brow), tlabel, TRUE, TRUE, 0);
+        }
+        gtk_container_add(GTK_CONTAINER(tb), brow);
         gtk_widget_set_name(tb, level >= 2 ? "celltodo-full" : "celltodo");
         /* 周历卡片里的待办标题必须可收缩省略，否则长标题会把 7 列一起撑宽，
          * 令主窗口从 880 暴涨到 1300+ 且切回月/日视图也不缩回。 */
-        if (level >= 2) {
-            GtkWidget *tl = gtk_bin_get_child(GTK_BIN(tb));
-            if (GTK_IS_LABEL(tl)) {
-                gtk_label_set_ellipsize(GTK_LABEL(tl), PANGO_ELLIPSIZE_END);
-                gtk_label_set_max_width_chars(GTK_LABEL(tl), 10);
-            }
+        if (level >= 2 && tlabel) {
+            gtk_label_set_ellipsize(GTK_LABEL(tlabel), PANGO_ELLIPSIZE_END);
+            gtk_label_set_max_width_chars(GTK_LABEL(tlabel), 10);
         }
         gtk_button_set_relief(GTK_BUTTON(tb), GTK_RELIEF_NONE);
         /* tooltip：月历显示标题；周历显示概要 */
         gtk_widget_set_tooltip_text(tb,
             level >= 2 ? (it->summary[0] ? it->summary : it->title) : it->title);
         if (it->done) gtk_style_context_add_class(gtk_widget_get_style_context(tb), "done");
+        gtk_style_context_add_class(gtk_widget_get_style_context(tb),
+            tk == FESTK_TODO_LONGTERM ? "long" :
+            tk == FESTK_TODO_RECURRING ? "recur" : "daily");
         /* 类型颜色（自定义优先），用行内 CSS 着色 */
-        const char *col = (color && color[0]) ? color : NULL;
-        if (!col) {
-            col = it->type == TODO_LONGTERM ? "#7a5a2e" :
-                  it->type == TODO_RECURRING ? "#2f5d84" : "#ad3b2c";
-        }
+        const char *col = (color && color[0]) ? color : kind_color(mw, tk);
         gchar *css = g_strdup_printf("#celltodo, #celltodo-full { color: %s; }", col);
         GtkCssProvider *p = gtk_css_provider_new();
         gtk_css_provider_load_from_data(p, css, -1, NULL);
@@ -800,12 +799,13 @@ static void fill_cell(MainWin *mw, GtkWidget *btn, const Json *day, int todo_lev
     const JieqiCfg *jcfg = jieqi_get(mw->jieqi);
     const char *jq = json_get_str(day, "jieQi");
     if ((!jcfg || jcfg->show) && jq[0]) {
-        const char *jcolor = (jcfg && jcfg->color[0]) ? jcfg->color : JIEQI_DEFAULT_COLOR;
+        const char *jcolor = kind_color(mw, FESTK_JIEQI);
         GtkWidget *jrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
         gtk_widget_set_name(jrow, "jierow");
-        if (mw->jieqi_icon)
+        GdkPixbuf *jpb = iconstyle_pixbuf(FESTK_JIEQI, jcolor, 12);
+        if (jpb)
             gtk_box_pack_start(GTK_BOX(jrow),
-                               gtk_image_new_from_pixbuf(mw->jieqi_icon), FALSE, FALSE, 0);
+                               gtk_image_new_from_pixbuf(jpb), FALSE, FALSE, 0);
         GtkWidget *jl = gtk_label_new(NULL);
         gtk_widget_set_name(jl, "celljieqi");
         gchar *jm = g_markup_printf_escaped("<span foreground='%s'>%s</span>", jcolor, jq);
@@ -857,6 +857,7 @@ static void fill_cell(MainWin *mw, GtkWidget *btn, const Json *day, int todo_lev
             const char *cal = json_get_str(f, "calendar");
             const char *category = json_get_str(f, "category");
             const char *icon = json_get_str(f, "icon");
+            const char *type = json_get_str(f, "type");
             int custom = json_get_int(f, "custom");
 
             char lbl[96];
@@ -876,18 +877,28 @@ static void fill_cell(MainWin *mw, GtkWidget *btn, const Json *day, int todo_lev
             GtkWidget *fl = gtk_label_new(lbl);
             gtk_widget_set_name(fl, "cellfest");
             GtkStyleContext *fsc = gtk_widget_get_style_context(fl);
+            FestKind fk = iconstyle_kind_for_fest(cal, category, custom);
             if (custom) gtk_style_context_add_class(fsc, "cus");
-            else if (strcmp(cal, "tibetan") == 0)
-                gtk_style_context_add_class(fsc, "tib");
-            else if (category && (strcmp(category, "han") == 0 ||
-                                  strcmp(category, "hanfast") == 0))
-                gtk_style_context_add_class(fsc, "han");
+            else {
+                /* 保留旧 class 以兼容已有样式，同时加类别 class 供分类配色 */
+                if (strcmp(cal, "tibetan") == 0)
+                    gtk_style_context_add_class(fsc, "tib");
+                else if (category && (strcmp(category, "han") == 0 ||
+                                      strcmp(category, "hanfast") == 0))
+                    gtk_style_context_add_class(fsc, "han");
+                const char *kc = iconstyle_kind_class(fk);
+                if (kc[0]) gtk_style_context_add_class(fsc, kc);
+            }
             if (quiet) gtk_style_context_add_class(fsc, "quiet");
             gtk_label_set_xalign(GTK_LABEL(fl), 0.0);
             gtk_label_set_ellipsize(GTK_LABEL(fl), PANGO_ELLIPSIZE_END);
             gtk_label_set_max_width_chars(GTK_LABEL(fl), 9);
 
-            GdkPixbuf *cpb = fest_icon_pixbuf(mw, icon);
+            int cik = custom ? iconstyle_icon_kind(icon, type) : FESTK_COUNT;
+            GdkPixbuf *cpb = custom
+                ? (cik != FESTK_COUNT ? iconstyle_pixbuf(cik,
+                      iconstyle_custom_color(icon, type), 12) : NULL)
+                : iconstyle_pixbuf(fk, kind_color(mw, fk), 12);
             if (cpb) {
                 GtkWidget *frow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
                 gtk_box_pack_start(GTK_BOX(frow),
@@ -933,6 +944,19 @@ static void apply_bg_class(MainWin *mw) {
         }
     }
     g_list_free(ch);
+
+    /* 周视图的 7 张卡片也是 button#cell，同样要跟着切底色策略 */
+    if (mw->week_grid) {
+        GList *wc = gtk_container_get_children(GTK_CONTAINER(mw->week_grid));
+        for (GList *i = wc; i; i = i->next) {
+            GtkWidget *c = GTK_WIDGET(i->data);
+            if (!GTK_IS_BUTTON(c)) continue;
+            GtkStyleContext *cs = gtk_widget_get_style_context(c);
+            if (mw->view.show_bg) gtk_style_context_remove_class(cs, "nobg");
+            else gtk_style_context_add_class(cs, "nobg");
+        }
+        g_list_free(wc);
+    }
 }
 
 /* 绘制前置：在 draw 信号的 "pre" 阶段用 g_signal_connect_after 不行，
@@ -961,9 +985,17 @@ static gboolean on_bg_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
 
     const Theme *t = theme_by_id(mw->view.theme);
 
-    /* 用当月中天的日期取图案：整月固定一张，翻月才换。
+    /* 月视图按当月中天取图案（整月固定一张、翻月才换）；
+     * 周/日视图按当前选中日取图，保证三视图用的是同一套纹样与纸色。
      * 支持按图形组选择、组内手动翻张与自定义纹样（见 bg.c）。 */
-    GdkPixbuf *pb = bg_pixbuf_select(mw->bg, mw->view_year, mw->view_month, 15,
+    int by = mw->view_year, bm = mw->view_month, bd = 15;
+    if (w != mw->grid) {
+        int sy = 0, sm = 0, sd = 0;
+        if (sscanf(mw->selected, "%d-%d-%d", &sy, &sm, &sd) == 3) {
+            by = sy; bm = sm; bd = sd;
+        }
+    }
+    GdkPixbuf *pb = bg_pixbuf_select(mw->bg, by, bm, bd,
                                      mw->view.bg_group, mw->view.bg_pick,
                                      mw->view.bg_custom);
     if (pb) bg_draw_centered(cr, pb, 0, 0, a.width, a.height, t->card, 0.55);
@@ -972,11 +1004,15 @@ static gboolean on_bg_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
      * 格子本身在 CSS 里是透明的，若不压纱，格间距（gap）会露出
      * 未经稀释的纹样，形成一条条比格子内部更深的竖线；压纱后整块
      * 区域的浓度一致，gap 与格子内部无缝衔接。 */
-    bg_paint_veil(cr, t->card, 0.62, 0, 0, a.width, a.height);
+    /* 日视图整屏是正文（没有格子做遮挡），薄纱再厚一点，保证文字清晰 */
+    double veil = (w == mw->day_view) ? 0.78 : 0.62;
+    bg_paint_veil(cr, t->card, veil, 0, 0, a.width, a.height);
     return FALSE;   /* 继续默认绘制，格子照常画在上面 */
 }
 
 /* 换主题：重新 load 一份样式表替换旧的 */
+static void apply_fest_style(MainWin *mw);
+
 static void apply_theme(MainWin *mw, const char *id) {
     const Theme *t = theme_by_id(id);
     snprintf(mw->view.theme, sizeof(mw->view.theme), "%s", t->id);
@@ -1006,27 +1042,22 @@ static void apply_theme(MainWin *mw, const char *id) {
     if (mw->settings_dlg) settingsdlg_refresh_theme((SettingsDlg *)mw->settings_dlg,
                                                     mw->view.theme);
     if (mw->todo_dlg) tododlg_refresh_theme((TodoDlg *)mw->todo_dlg, mw->view.theme);
+    /* 浮窗与各类别的默认色（ink 相关）也要一起换，避免只有主窗变色 */
+    widget_refresh_theme(mw->view.theme);
+    iconstyle_clear_cache();
+    apply_fest_style(mw);
+    if (mw->gridwrap) gtk_widget_queue_draw(mw->gridwrap);
+    if (mw->week_view) gtk_widget_queue_draw(mw->week_view);
+    if (mw->day_view) gtk_widget_queue_draw(mw->day_view);
 }
 
-/* 把 feststyle.json 的节日字体/字号/颜色覆盖到月历格子（#cellfest 三个
- * 变体）。详情栏节日文字用 Pango markup 画，CSS 管不到 inline foreground，
- * 那部分在 render_detail_into 里直接取 feststyle 写进 markup。 */
+/* 把 feststyle.json 的「按类别」字体/字号/颜色生成统一覆盖 CSS。
+ * 主窗、周/日视图、右侧详情与浮窗共用同一份生成逻辑与同一优先级，
+ * 同一个类别在所有界面里颜色/字体一致。 */
 static void apply_fest_style(MainWin *mw) {
     if (!mw || !mw->win) return;
-    const FestStyle *st = mw->fest ? feststyle_get(mw->fest) : NULL;
-
-    char fam[96] = "";
-    if (st && st->font[0]) feststyle_sanitize_font(st->font, fam, sizeof(fam));
-    int size = st ? st->size : 0;
-    const char *color = (st && st->color[0]) ? st->color : NULL;
-
-    GString *s = g_string_new(NULL);
-    g_string_append(s, "#cellfest, #cellfest.tib, #cellfest.cus { ");
-    if (fam[0])
-        g_string_append_printf(s, "font-family: '%s','Noto Serif CJK SC',serif; ", fam);
-    if (size > 0) g_string_append_printf(s, "font-size: %dpx; ", size);
-    if (color) g_string_append_printf(s, "color: %s; ", color);
-    g_string_append(s, "}\n");
+    const Theme *t = theme_by_id(mw->view.theme);
+    char *css = feststyle_make_css(mw->fest, t);
 
     GdkScreen *scr = gtk_widget_get_screen(mw->win);
     if (mw->fest_css) {
@@ -1035,14 +1066,15 @@ static void apply_fest_style(MainWin *mw) {
         g_object_unref(mw->fest_css);
         mw->fest_css = NULL;
     }
-    if (!scr) { g_string_free(s, TRUE); return; }
+    if (!scr) { g_free(css); return; }
     GtkCssProvider *p = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(p, s->str, -1, NULL);
+    gtk_css_provider_load_from_data(p, css, -1, NULL);
+    g_free(css);
     /* 比主题样式（APPLICATION）高一级，覆盖 theme_make_css 里的语义色 */
     gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 3);
     mw->fest_css = p;
-    g_string_free(s, TRUE);
+    iconstyle_clear_cache();
 }
 
 /* 系统设置对话框里任一设置变更后调用。 */
@@ -2143,19 +2175,8 @@ MainWin *mainwin_create(Engine *engine) {
     mw->fest = feststyle_new(NULL);
     apply_fest_style(mw);
 
-    /* 二十四节气独立配置 + 专属小图标 */
+    /* 二十四节气独立配置；各类别小图标统一由 iconstyle 现画并取类别色 */
     mw->jieqi = jieqi_new(NULL);
-    if (mw->asset_dir) {
-        char *jp = g_build_filename(mw->asset_dir, "jieqi.png", NULL);
-        mw->jieqi_icon = gdk_pixbuf_new_from_file_at_size(jp, 12, 12, NULL);
-        g_free(jp);
-        char *bp = g_build_filename(mw->asset_dir, "birthday.png", NULL);
-        mw->icon_birthday = gdk_pixbuf_new_from_file_at_size(bp, 12, 12, NULL);
-        g_free(bp);
-        char *mp = g_build_filename(mw->asset_dir, "memorial.png", NULL);
-        mw->icon_memorial = gdk_pixbuf_new_from_file_at_size(mp, 12, 12, NULL);
-        g_free(mp);
-    }
 
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_name(root, "mwroot");
@@ -2344,8 +2365,10 @@ MainWin *mainwin_create(Engine *engine) {
 
     /* 周视图：七张横向日卡片 */
     GtkWidget *week_view = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(week_view, "weekview");
     mw->week_view = week_view;
     GtkWidget *wgrid = gtk_grid_new();
+    gtk_widget_set_name(wgrid, "weekgrid");
     mw->week_grid = wgrid;
     gtk_grid_set_column_homogeneous(GTK_GRID(wgrid), TRUE);
     gtk_grid_set_column_spacing(GTK_GRID(wgrid), CELL_SPACING);
@@ -2355,9 +2378,11 @@ MainWin *mainwin_create(Engine *engine) {
     gtk_widget_set_margin_bottom(wgrid, 12);
     gtk_box_pack_start(GTK_BOX(week_view), wgrid, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(body), week_view, TRUE, TRUE, 0);
+    g_signal_connect(week_view, "draw", G_CALLBACK(on_bg_draw), mw);
 
     /* 日视图：把选中日详情铺满主区 */
     GtkWidget *day_view = gtk_scrolled_window_new(NULL, NULL);
+    gtk_widget_set_name(day_view, "dayview");
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(day_view),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     mw->day_view = day_view;
@@ -2369,6 +2394,7 @@ MainWin *mainwin_create(Engine *engine) {
     gtk_widget_set_margin_top(day_box, 16);
     gtk_container_add(GTK_CONTAINER(day_view), day_box);
     gtk_box_pack_start(GTK_BOX(body), day_view, TRUE, TRUE, 0);
+    g_signal_connect(day_view, "draw", G_CALLBACK(on_bg_draw), mw);
 
     /* 右侧详情：头部（标题 + 收起按钮）+ 可滚动正文。
      * 收起按钮放在这里而不是详情正文里 —— 详情正文每次渲染都会被
@@ -2453,9 +2479,6 @@ void mainwin_destroy(MainWin *mw) {
     if (mw->quotes) { quotes_free(mw->quotes); mw->quotes = NULL; }
     if (mw->fest) { feststyle_free(mw->fest); mw->fest = NULL; }
     if (mw->jieqi) { jieqi_free(mw->jieqi); mw->jieqi = NULL; }
-    if (mw->jieqi_icon) { g_object_unref(mw->jieqi_icon); mw->jieqi_icon = NULL; }
-    if (mw->icon_birthday) { g_object_unref(mw->icon_birthday); mw->icon_birthday = NULL; }
-    if (mw->icon_memorial) { g_object_unref(mw->icon_memorial); mw->icon_memorial = NULL; }
     if (mw->month_data) { json_free(mw->month_data); mw->month_data = NULL; }
     if (mw->upc_data) { json_free(mw->upc_data); mw->upc_data = NULL; }
     if (mw->css) {
@@ -2555,7 +2578,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.6.0　·　MIT 许可");
+        "版本 1.6.1　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

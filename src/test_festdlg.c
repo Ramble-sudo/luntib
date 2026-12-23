@@ -45,6 +45,17 @@ static void collect_by_name(GtkWidget *root, const char *name, GList **out) {
     g_list_free(ch);
 }
 
+/* 递归找所有 GtkLabel（不管 widget name 被设成什么，按类型判断更稳） */
+static void collect_labels(GtkWidget *root, GList **out) {
+    if (!root) return;
+    if (GTK_IS_LABEL(root)) *out = g_list_append(*out, root);
+    if (!GTK_IS_CONTAINER(root)) return;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    for (GList *i = ch; i; i = i->next)
+        collect_labels(GTK_WIDGET(i->data), out);
+    g_list_free(ch);
+}
+
 /* 在容器里找所有 GtkEntry（表单里只有一个：名称） */
 static GtkWidget *find_entry(GtkWidget *root) {
     if (!root) return NULL;
@@ -581,7 +592,7 @@ int main(int argc, char **argv) {
         int hit = 0;
         for (GList *b = boxes; b && !hit; b = b->next) {
             GList *labs = NULL;
-            collect_by_name(GTK_WIDGET(b->data), "GtkLabel", &labs);
+            collect_labels(GTK_WIDGET(b->data), &labs);
             for (GList *i = labs; i && !hit; i = i->next) {
                 const char *txt = gtk_label_get_text(GTK_LABEL(i->data));
                 if (txt && strstr(txt, "◆ 测试 & 节<一>")) hit = 1;

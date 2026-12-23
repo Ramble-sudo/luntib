@@ -6,6 +6,8 @@
  */
 #include "settingsdlg.h"
 #include "theme.h"
+#include "feststyle.h"
+#include "iconstyle.h"
 #include "bg.h"
 #include "todoview.h"
 #include "jieqi.h"
@@ -40,7 +42,8 @@ struct SettingsDlg {
     GtkWidget *bg_combo;
     GtkWidget *bg_current;
 
-    /* 页3：节日字体与颜色 */
+    /* 页3：类别字体与颜色 */
+    GtkWidget *fest_kind;        /* 类别下拉（0 = 全部类别旧版兼容） */
     GtkWidget *fest_font;
     GtkWidget *fest_size;
     GtkWidget *fest_color_check;
@@ -113,7 +116,11 @@ static void refresh_fest_preview(SettingsDlg *d) {
     g_string_append_printf(css, "#sfpreview { font-family: '%s','Noto Serif CJK SC',serif; ",
                            fam[0] ? fam : "Noto Serif CJK SC");
     g_string_append_printf(css, "font-size: %dpx; ", size > 0 ? size : 13);
-    g_string_append_printf(css, "color: %s; font-weight: bold; }\n", custom ? hex : "#9a6b12");
+    int ki = d->fest_kind ? gtk_combo_box_get_active(GTK_COMBO_BOX(d->fest_kind)) : 0;
+    const char *defcol = (ki >= 1 && ki <= FESTK_COUNT)
+        ? feststyle_kind_color(d->fest, (FestKind)(ki - 1), theme_by_id(theme_saved_id()))
+        : "#9a6b12";
+    g_string_append_printf(css, "color: %s; font-weight: bold; }\n", custom ? hex : defcol);
 
     GtkStyleContext *sc = gtk_widget_get_style_context(d->fest_preview);
     if (d->preview_css) gtk_style_context_remove_provider(sc, GTK_STYLE_PROVIDER(d->preview_css));
@@ -124,8 +131,13 @@ static void refresh_fest_preview(SettingsDlg *d) {
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 4);
     g_string_free(css, TRUE);
 
-    gtk_label_set_markup(GTK_LABEL(d->fest_preview),
-        "<span size='large'>● 春节</span>　<span size='small'>农历 正月初一</span>");
+    const char *sample = (ki >= 1 && ki <= FESTK_COUNT)
+        ? feststyle_kind_name((FestKind)(ki - 1)) : "春节";
+    gchar *pm = g_markup_printf_escaped(
+        "<span size='large'>● %s</span>　<span size='small'>(%s)</span>",
+        sample, ki > 0 ? "该类别文字预览" : "全部节日统一预览");
+    gtk_label_set_markup(GTK_LABEL(d->fest_preview), pm);
+    g_free(pm);
 }
 
 /* 从控件读回节日样式并落盘，然后通知外部刷新。 */
@@ -141,7 +153,11 @@ static void fest_commit(SettingsDlg *d) {
         gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(d->fest_color), &rgba);
         rgba_hex(&rgba, st.color, sizeof(st.color));
     }
-    feststyle_set(d->fest, &st);
+    int ki = d->fest_kind ? gtk_combo_box_get_active(GTK_COMBO_BOX(d->fest_kind)) : 0;
+    if (ki >= 1 && ki <= FESTK_COUNT)
+        feststyle_set_rule(d->fest, (FestKind)(ki - 1), &st);
+    else
+        feststyle_set(d->fest, &st);
     refresh_fest_preview(d);
     if (d->changed_cb) d->changed_cb(d->cb_data);
 }
@@ -149,6 +165,29 @@ static void fest_commit(SettingsDlg *d) {
 static void on_fest_changed(GtkWidget *w, gpointer data) {
     (void)w;
     fest_commit((SettingsDlg *)data);
+}
+
+/* 切换类别：把该类已有的字体/字号/颜色填回控件，不写盘 */
+static void on_fest_kind_changed(GtkComboBox *c, gpointer data) {
+    (void)c;
+    SettingsDlg *d = (SettingsDlg *)data;
+    if (!d || d->loading) return;
+    int ki = gtk_combo_box_get_active(GTK_COMBO_BOX(d->fest_kind));
+    const FestStyle *st = (ki >= 1 && ki <= FESTK_COUNT)
+        ? feststyle_rule(d->fest, (FestKind)(ki - 1)) : feststyle_get(d->fest);
+    d->loading = TRUE;
+    gtk_entry_set_text(GTK_ENTRY(d->fest_font), st && st->font[0] ? st->font : "");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->fest_size), st ? st->size : 0);
+    gboolean custom = st && st->color[0];
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->fest_color_check), custom);
+    if (custom) {
+        GdkRGBA rgba;
+        if (gdk_rgba_parse(&rgba, st->color))
+            gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(d->fest_color), &rgba);
+    }
+    gtk_widget_set_sensitive(d->fest_color, custom);
+    d->loading = FALSE;
+    refresh_fest_preview(d);
 }
 
 static void on_fest_reset(GtkButton *b, gpointer data) {
@@ -159,7 +198,25 @@ static void on_fest_reset(GtkButton *b, gpointer data) {
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->fest_size), 0);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->fest_color_check), FALSE);
     d->loading = FALSE;
-    feststyle_reset(d->fest);
+    int ki = d->fest_kind ? gtk_combo_box_get_active(GTK_COMBO_BOX(d->fest_kind)) : 0;
+    if (ki >= 1 && ki <= FESTK_COUNT)
+        feststyle_reset_rule(d->fest, (FestKind)(ki - 1));
+    else
+        feststyle_reset(d->fest);
+    refresh_fest_preview(d);
+    if (d->changed_cb) d->changed_cb(d->cb_data);
+}
+
+static void on_fest_reset_all(GtkButton *b, gpointer data) {
+    (void)b;
+    SettingsDlg *d = (SettingsDlg *)data;
+    d->loading = TRUE;
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->fest_kind), 0);
+    gtk_entry_set_text(GTK_ENTRY(d->fest_font), "");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->fest_size), 0);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->fest_color_check), FALSE);
+    d->loading = FALSE;
+    feststyle_reset_all(d->fest);
     refresh_fest_preview(d);
     if (d->changed_cb) d->changed_cb(d->cb_data);
 }
@@ -413,7 +470,9 @@ static void sync_controls(SettingsDlg *d) {
         gtk_label_set_text(GTK_LABEL(d->bg_current), "按日期自动轮换");
     }
 
-    const FestStyle *st = feststyle_get(d->fest);
+    int ki = d->fest_kind ? gtk_combo_box_get_active(GTK_COMBO_BOX(d->fest_kind)) : 0;
+    const FestStyle *st = (ki >= 1 && ki <= FESTK_COUNT)
+        ? feststyle_rule(d->fest, (FestKind)(ki - 1)) : feststyle_get(d->fest);
     gtk_entry_set_text(GTK_ENTRY(d->fest_font), st->font[0] ? st->font : "");
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->fest_size), st->size);
     gboolean custom_color = st->color[0] ? TRUE : FALSE;
@@ -651,12 +710,32 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     gtk_container_add(GTK_CONTAINER(p3), b3);
 
     GtkWidget *hint = gtk_label_new(
-        "自定义节日文字的字体、字号与颜色。留空/0 表示沿用主题默认。\n"
-        "设置同时作用于桌面浮窗、月历格子与右侧详情栏。");
+        "按类别分别设置字体、字号与颜色，作用于月历/周历/日视图、右侧详情栏与桌面浮窗；\n"
+        "小图标与对应文字用同一颜色，颜色留空 = 该类别默认语义色（随主题变化）。\n"
+        "「全部类别」是旧版统一设置，作为未单独配置类别的兜底。");
     gtk_widget_set_name(hint, "festdesc");
     gtk_label_set_xalign(GTK_LABEL(hint), 0.0);
     gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
     gtk_box_pack_start(GTK_BOX(b3), hint, FALSE, FALSE, 0);
+
+    section(b3, "类别");
+    GtkWidget *krow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    d->fest_kind = gtk_combo_box_text_new();
+    gtk_widget_set_name(d->fest_kind, "festkindcombo");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->fest_kind), "全部类别（统一设置）");
+    for (int i = 0; i < FESTK_COUNT; i++)
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->fest_kind),
+                                      feststyle_kind_name((FestKind)i));
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->fest_kind), 0);
+    gtk_widget_set_tooltip_text(d->fest_kind,
+        "选择要单独设置字体/颜色的类别；不选「全部类别」时只影响所选类别");
+    g_signal_connect(d->fest_kind, "changed", G_CALLBACK(on_fest_kind_changed), d);
+    gtk_box_pack_start(GTK_BOX(krow), d->fest_kind, FALSE, FALSE, 0);
+    GtkWidget *allreset = gtk_button_new_with_label("全部类别恢复默认");
+    gtk_widget_set_name(allreset, "mini");
+    g_signal_connect(allreset, "clicked", G_CALLBACK(on_fest_reset_all), d);
+    gtk_box_pack_start(GTK_BOX(krow), allreset, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b3), krow, FALSE, FALSE, 0);
 
     section(b3, "字体与字号");
     GtkWidget *frow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

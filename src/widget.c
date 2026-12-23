@@ -11,6 +11,8 @@
 #include "quotes.h"
 #include "quotedlg.h"
 #include "feststyle.h"
+#include "iconstyle.h"
+#include "theme.h"
 #include "jieqi.h"
 #include "todoview.h"
 #include "tododlg.h"
@@ -29,6 +31,8 @@ struct WidgetCtx {
     GtkWidget *lab_lunar;
     GtkWidget *lab_tibetan;
     GtkWidget *lab_fest;
+    GtkWidget *fest_row;      /* 统一风格小图标 + 节日文字 */
+    GtkWidget *fest_icon;
     GtkWidget *sep;
     GtkWidget *lab_quote;     /* 每日/每小时随机提示语 */
     GtkWidget *quote_sep;
@@ -42,13 +46,14 @@ struct WidgetCtx {
     gboolean quote_style_set;
     FestStyleModel *fest;     /* 节日字体/颜色配置（与设置对话框共享文件） */
     JieqiModel *jieqi;        /* 二十四节气显示/提醒/颜色配置 */
-    GdkPixbuf *jieqi_icon;    /* 节气专属小图标（11x11） */
     GtkWidget *jieqi_row;     /* 节气行（图标 + 名称） */
     GtkWidget *lab_jieqi;     /* 节气名称标签 */
-    GtkCssProvider *fest_css; /* 动态节日样式（字体/字号/颜色） */
-    char *fest_css_text;      /* 上次生成的节日 CSS，变化时才换 provider */
-    FestStyle fest_style;     /* 上次应用过的节日样式，未变则跳过重建 */
-    gboolean fest_style_set;
+    GtkWidget *jieqi_img;     /* 统一风格节气图标（颜色随类别设置） */
+    GtkCssProvider *fest_css; /* 动态类别样式（字体/字号/颜色） */
+    char *fest_css_text;      /* 上次生成的类别 CSS，变化时才换 provider */
+    GtkCssProvider *theme_css;/* 浮窗主题样式（随主窗换肤） */
+    char *theme_css_text;
+    char theme_id[24];
     guint quote_timer;        /* 按提示语周期安排刷新的定时器 */
     long quote_period;        /* 上次安排定时器时的周期（秒） */
     gint64 quote_slot;        /* 上次刷新时所在的时段槽位号 */
@@ -625,6 +630,64 @@ static void collect_today_festivals(const char *json, char *buf, size_t buflen) 
     }
 }
 
+/* 从 todayFestivals / upcoming 的第一条里读出类别，用于统一风格小图标。
+ * 这几个字段在 engine_panel_json 里都是对象数组，直接按字符串扫描即可，
+ * 避免为取一个类别再解析一遍完整 JSON。 */
+static int first_fest_kind(const char *json, const char *field) {
+    char key[64];
+    snprintf(key, sizeof(key), "\"%s\"", field);
+    const char *p = strstr(json, key);
+    if (!p) return FESTK_FEST_LUNAR;
+    const char *o = strchr(p, '{');
+    if (!o) o = strchr(p, '[');
+    if (!o) return FESTK_FEST_LUNAR;
+    const char *e = strchr(o, '}');
+    if (!e) e = o + strlen(o);
+    char cal[32] = "", cat[32] = "", ic[32] = "";
+    const char *c = strstr(o, "\"calendar\"");
+    if (c && c < e) {
+        c = strchr(c, ':'); if (c) { c++; while (*c==' '||*c=='\"') c++;
+            int n=0; while (*c && *c!='\"' && n<31) cal[n++]=*c++; cal[n]=0; }
+    }
+    c = strstr(o, "\"category\"");
+    if (c && c < e) {
+        c = strchr(c, ':'); if (c) { c++; while (*c==' '||*c=='\"') c++;
+            int n=0; while (*c && *c!='\"' && n<31) cat[n++]=*c++; cat[n]=0; }
+    }
+    c = strstr(o, "\"icon\"");
+    if (c && c < e) {
+        c = strchr(c, ':'); if (c) { c++; while (*c==' '||*c=='\"') c++;
+            int n=0; while (*c && *c!='\"' && n<31) ic[n++]=*c++; ic[n]=0; }
+    }
+    int ck = iconstyle_icon_kind(ic[0] ? ic : NULL, NULL);
+    if (ck != FESTK_COUNT) return ck;
+    return (int)iconstyle_kind_for_fest(cal, cat, 0);
+}
+
+/* 类别当前生效色（节气兼容 jieqi.json 的旧版自定义色） */
+static const char *widget_kind_color(struct WidgetCtx *ctx, int k) {
+    const Theme *t = theme_by_id(ctx->theme_id[0] ? ctx->theme_id : theme_saved_id());
+    const char *c = feststyle_kind_color(ctx->fest, k, t);
+    if (k == FESTK_JIEQI) {
+        const FestStyle *r = feststyle_rule(ctx->fest, k);
+        const JieqiCfg *jc = jieqi_get(ctx->jieqi);
+        if (jc && jc->color[0] && (!r || !r->color[0])) c = jc->color;
+    }
+    return c;
+}
+
+static void set_fest_icon(struct WidgetCtx *ctx, int k) {
+    if (!ctx || !ctx->fest_icon) return;
+    const char *col = (k == ICONK_BIRTHDAY || k == ICONK_MEMORIAL)
+        ? iconstyle_custom_color(NULL, k == ICONK_MEMORIAL ? "memorial" : "birthday")
+        : widget_kind_color(ctx, k);
+    GdkPixbuf *pb = iconstyle_pixbuf(k, col, 12);
+    if (pb) {
+        gtk_image_set_from_pixbuf(GTK_IMAGE(ctx->fest_icon), pb);
+        gtk_widget_show(ctx->fest_icon);
+    } else gtk_widget_hide(ctx->fest_icon);
+}
+
 /* 最近的一个节日，用于没有今日节日时提示 */
 static void first_upcoming(const char *json, char *buf, size_t buflen) {
     buf[0] = 0;
@@ -673,11 +736,6 @@ static long quote_period_secs(Quotes *q) {
 static gboolean quote_style_same(const QuotesStyle *a, const QuotesStyle *b) {
     return a->size == b->size && a->italic == b->italic &&
            strcmp(a->font, b->font) == 0;
-}
-
-static gboolean fest_style_same(const FestStyle *a, const FestStyle *b) {
-    return a->size == b->size && strcmp(a->font, b->font) == 0 &&
-           strcmp(a->color, b->color) == 0;
 }
 
 static void apply_quote_style(struct WidgetCtx *ctx) {
@@ -744,43 +802,20 @@ static void apply_quote_style(struct WidgetCtx *ctx) {
     ctx->quote_css = p;
 }
 
-/* 把 feststyle.json 里的节日字体/字号/颜色应用到 #wfest/#wfestnear。
- * 字体名先过滤掉可能破坏 CSS 的字符（与提示语样式同一套做法）。 */
+/* 把 feststyle.json 的「按类别」字体/字号/颜色生成统一覆盖 CSS。
+ * 主窗与浮窗共用同一份生成逻辑，避免同一个类别在两个窗口里颜色不同。
+ * 主题 ink 变化（换肤）时也会重新生成，因此所有窗口始终一致。 */
 static void apply_fest_style(struct WidgetCtx *ctx) {
     if (!ctx || !ctx->window) return;
-    const FestStyle *st = ctx->fest ? feststyle_get(ctx->fest) : NULL;
-
-    /* 样式没变就跳过（feststyle_get 已内含 mtime 重载检测） */
-    static const FestStyle empty_style = { "", 0, "" };
-    const FestStyle *cur = st ? st : &empty_style;
-    if (ctx->fest_style_set && ctx->fest_css &&
-        fest_style_same(&ctx->fest_style, cur)) return;
-    ctx->fest_style = *cur;
-    ctx->fest_style_set = TRUE;
-
-    char fam[96] = "";
-    if (st && st->font[0]) feststyle_sanitize_font(st->font, fam, sizeof(fam));
-    int size = st ? st->size : 0;
-    const char *color = (st && st->color[0]) ? st->color : NULL;
-
-    GString *s = g_string_new(NULL);
-    /* 临近节日默认色比今日节日浅一些；自定义色时两者统一用自定义色，
-     * 仍保留 near 的字号继承（跟随同一 font-size）。 */
-    g_string_append(s, "#wfest, #wfestnear { ");
-    if (fam[0])
-        g_string_append_printf(s, "font-family: '%s','Noto Serif CJK SC',serif; ", fam);
-    else
-        g_string_append(s, "font-family: 'Noto Serif CJK SC', serif; ");
-    if (size > 0) g_string_append_printf(s, "font-size: %dpx; ", size);
-    if (color) g_string_append_printf(s, "color: %s; ", color);
-    g_string_append(s, "}\n");
-
-    if (ctx->fest_css_text && strcmp(ctx->fest_css_text, s->str) == 0) {
-        g_string_free(s, TRUE);
+    const Theme *t = theme_by_id(ctx->theme_id[0] ? ctx->theme_id : theme_saved_id());
+    char *css = feststyle_make_css(ctx->fest, t);
+    if (ctx->fest_css_text && strcmp(ctx->fest_css_text, css) == 0) {
+        g_free(css);
         return;
     }
     g_free(ctx->fest_css_text);
-    ctx->fest_css_text = g_string_free(s, FALSE);
+    ctx->fest_css_text = css;
+    iconstyle_clear_cache();
 
     GdkScreen *scr = gtk_widget_get_screen(ctx->window);
     if (ctx->fest_css) {
@@ -796,6 +831,51 @@ static void apply_fest_style(struct WidgetCtx *ctx) {
     gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 3);
     ctx->fest_css = p;
+}
+
+/* 浮窗主题：与主窗 / 对话框一样可换肤，替换 provider 即时生效。 */
+static void apply_widget_theme(struct WidgetCtx *ctx, const char *id,
+                               gboolean composited) {
+    if (!ctx || !ctx->window) return;
+    const Theme *t = theme_by_id(id);
+    snprintf(ctx->theme_id, sizeof(ctx->theme_id), "%s", t->id);
+    char *css = theme_make_widget_css(t, composited);
+    if (ctx->theme_css_text && strcmp(ctx->theme_css_text, css) == 0) {
+        g_free(css);
+        return;
+    }
+    g_free(ctx->theme_css_text);
+    ctx->theme_css_text = css;
+
+    GdkScreen *scr = gtk_widget_get_screen(ctx->window);
+    if (ctx->theme_css) {
+        if (scr) gtk_style_context_remove_provider_for_screen(scr,
+            GTK_STYLE_PROVIDER(ctx->theme_css));
+        g_object_unref(ctx->theme_css);
+        ctx->theme_css = NULL;
+    }
+    if (!scr) return;
+    GtkCssProvider *p = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(p, ctx->theme_css_text, -1, NULL);
+    gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    ctx->theme_css = p;
+    /* 主题 ink 变了，类别默认色也要跟着重算 */
+    apply_fest_style(ctx);
+}
+
+/* 主窗换主题时调用：所有存活的浮窗一起换肤并重算类别色/图标色。 */
+void widget_refresh_theme(const char *id) {
+    iconstyle_clear_cache();
+    for (GSList *l = g_live_widgets; l; l = l->next) {
+        GtkWidget *w = GTK_WIDGET(l->data);
+        struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(w), "ctx");
+        if (!ctx) continue;
+        GdkScreen *scr = gtk_widget_get_screen(w);
+        gboolean comp = scr && gdk_screen_is_composited(scr) &&
+                        gtk_widget_get_app_paintable(w);
+        apply_widget_theme(ctx, id ? id : theme_saved_id(), comp);
+    }
 }
 
 static gboolean quote_tick(gpointer data);
@@ -908,20 +988,17 @@ void widget_refresh(GtkWidget *win) {
     collect_today_festivals(json, fest, sizeof(fest));
     gboolean has_fest = FALSE;
     if (fest[0]) {
-        /* 今日节日：前面加圆点强调 */
-        gchar *line = g_strdup_printf("● %s", fest);
-        gtk_label_set_text(GTK_LABEL(ctx->lab_fest), line);
-        g_free(line);
+        gtk_label_set_text(GTK_LABEL(ctx->lab_fest), fest);
         gtk_widget_set_name(ctx->lab_fest, "wfest");
+        set_fest_icon(ctx, first_fest_kind(json, "todayFestivals"));
         has_fest = TRUE;
     } else {
         char nx[256];
         first_upcoming(json, nx, sizeof(nx));
         if (nx[0]) {
-            gchar *line = g_strdup_printf("%s", nx);
-            gtk_label_set_text(GTK_LABEL(ctx->lab_fest), line);
-            g_free(line);
+            gtk_label_set_text(GTK_LABEL(ctx->lab_fest), nx);
             gtk_widget_set_name(ctx->lab_fest, "wfestnear");
+            set_fest_icon(ctx, first_fest_kind(json, "upcoming"));
             has_fest = TRUE;
         }
     }
@@ -930,7 +1007,9 @@ void widget_refresh(GtkWidget *win) {
     const char *jq = json_get_str(json, "jieQi");
     gboolean has_jieqi = FALSE;
     if (ctx->jieqi_row && jq[0] && (!jcfg || jcfg->show)) {
-        const char *jcol = (jcfg && jcfg->color[0]) ? jcfg->color : JIEQI_DEFAULT_COLOR;
+        const char *jcol = widget_kind_color(ctx, FESTK_JIEQI);
+        GdkPixbuf *jpb = iconstyle_pixbuf(FESTK_JIEQI, jcol, 12);
+        if (jpb) gtk_image_set_from_pixbuf(GTK_IMAGE(ctx->jieqi_img), jpb);
         gchar *jm = g_markup_printf_escaped("<span foreground='%s'>%s</span>", jcol, jq);
         gtk_label_set_markup(GTK_LABEL(ctx->lab_jieqi), jm);
         g_free(jm);
@@ -941,12 +1020,12 @@ void widget_refresh(GtkWidget *win) {
     }
     /* 节日块：既要配置里开启，也要当天有内容（有节气时也显示分隔线） */
     if ((has_fest && SHOW(TODOVIEW_SHOW_FEST)) || has_jieqi) {
-        if (has_fest && SHOW(TODOVIEW_SHOW_FEST)) gtk_widget_show(ctx->lab_fest);
-        else gtk_widget_hide(ctx->lab_fest);
+        if (has_fest && SHOW(TODOVIEW_SHOW_FEST)) gtk_widget_show(ctx->fest_row);
+        else gtk_widget_hide(ctx->fest_row);
         if (ctx->sep && SHOW(TODOVIEW_SHOW_SEP)) gtk_widget_show(ctx->sep);
         else if (ctx->sep) gtk_widget_hide(ctx->sep);
     } else {
-        gtk_widget_hide(ctx->lab_fest);
+        gtk_widget_hide(ctx->fest_row);
         gtk_widget_hide(ctx->sep);
     }
     free(json);
@@ -1847,26 +1926,22 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
     }
     g_free(ctx->fest_css_text);
     ctx->fest_css_text = NULL;
+    if (ctx->theme_css) {
+        GdkScreen *scr = ctx->window ? gtk_widget_get_screen(ctx->window) : NULL;
+        if (scr && gdk_screen_get_default() == scr)
+            gtk_style_context_remove_provider_for_screen(scr,
+                GTK_STYLE_PROVIDER(ctx->theme_css));
+        g_object_unref(ctx->theme_css);
+        ctx->theme_css = NULL;
+    }
+    g_free(ctx->theme_css_text);
+    ctx->theme_css_text = NULL;
     if (ctx->fest) { feststyle_free(ctx->fest); ctx->fest = NULL; }
     if (ctx->jieqi) { jieqi_free(ctx->jieqi); ctx->jieqi = NULL; }
-    if (ctx->jieqi_icon) { g_object_unref(ctx->jieqi_icon); ctx->jieqi_icon = NULL; }
     g_free(ctx->preview_text);
     ctx->preview_text = NULL;
     if (ctx->quotes) { quotes_free(ctx->quotes); ctx->quotes = NULL; }
     g_live_widgets = g_slist_remove(g_live_widgets, w);
-}
-
-/* 从源码树 assets/ 或安装目录 share/luntib 加载小图标 */
-static GdkPixbuf *widget_load_icon(const char *file, int size) {
-    char *exe = g_file_read_link("/proc/self/exe", NULL);
-    char *dir = exe ? g_path_get_dirname(exe) : g_strdup(g_get_current_dir());
-    char *p1 = g_build_filename(dir, "assets", file, NULL);
-    char *p2 = g_build_filename(dir, "..", "share", "luntib", file, NULL);
-    GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_size(p1, size, size, NULL);
-    if (!pb) pb = gdk_pixbuf_new_from_file_at_size(p2, size, size, NULL);
-    if (!pb) pb = gdk_pixbuf_new_from_file_at_size(file, size, size, NULL);
-    g_free(p1); g_free(p2); g_free(dir); g_free(exe);
-    return pb;
 }
 
 GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer userdata) {
@@ -1898,7 +1973,6 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     ctx->quotes = quotes_new(quotes_default_path());
     ctx->fest = feststyle_new(NULL);
     ctx->jieqi = jieqi_new(NULL);
-    ctx->jieqi_icon = widget_load_icon("jieqi.png", 11);
     ctx->todos = todo_new(NULL);
     ctx->tv = todoview_new(NULL);
     todo_remind_load(ctx);
@@ -1951,19 +2025,25 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_widget_set_name(ctx->sep, "wsep");
     gtk_box_pack_start(GTK_BOX(box), ctx->sep, FALSE, FALSE, 2);
 
+    ctx->fest_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+    gtk_widget_set_name(ctx->fest_row, "wfestrow");
+    ctx->fest_icon = gtk_image_new();
+    gtk_widget_set_name(ctx->fest_icon, "wfestic");
+    gtk_box_pack_start(GTK_BOX(ctx->fest_row), ctx->fest_icon, FALSE, FALSE, 0);
     ctx->lab_fest = gtk_label_new("");
     gtk_widget_set_name(ctx->lab_fest, "wfest");
     gtk_label_set_xalign(GTK_LABEL(ctx->lab_fest), 0.0);
     gtk_label_set_ellipsize(GTK_LABEL(ctx->lab_fest), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_fest), 22);
-    gtk_box_pack_start(GTK_BOX(box), ctx->lab_fest, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ctx->fest_row), ctx->lab_fest, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), ctx->fest_row, FALSE, FALSE, 0);
 
-    /* 二十四节气行：专属小图标 + 名称（颜色由 jieqi.json 决定） */
+    /* 二十四节气行：统一风格小图标 + 名称（颜色随类别设置） */
     ctx->jieqi_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
     gtk_widget_set_name(ctx->jieqi_row, "wjieqiraw");
-    if (ctx->jieqi_icon)
-        gtk_box_pack_start(GTK_BOX(ctx->jieqi_row),
-                           gtk_image_new_from_pixbuf(ctx->jieqi_icon), FALSE, FALSE, 0);
+    ctx->jieqi_img = gtk_image_new();
+    gtk_widget_set_name(ctx->jieqi_img, "wjieqiic");
+    gtk_box_pack_start(GTK_BOX(ctx->jieqi_row), ctx->jieqi_img, FALSE, FALSE, 0);
     ctx->lab_jieqi = gtk_label_new("");
     gtk_widget_set_name(ctx->lab_jieqi, "wjieqi");
     gtk_label_set_xalign(GTK_LABEL(ctx->lab_jieqi), 0.0);
@@ -2013,55 +2093,8 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_quote), 26);
     gtk_box_pack_start(GTK_BOX(box), ctx->lab_quote, FALSE, FALSE, 0);
 
-    const char *bg = composited ? "rgba(251,248,242,0.94)" : "#fbf8f2";
-    gchar *css_text = g_strdup_printf(
-        "#widget { background: %s; border: 1px solid rgba(214,200,176,0.9);"
-        "  border-radius: 10px;"
-        "  box-shadow: 0 3px 14px rgba(60,45,25,0.16); }\n"
-        "#inner { padding: 9px 13px 9px 10px; }\n"
-        "#accent { background: #a63a2b; border-radius: 2px; }\n"
-        "#widget label, #widget #wsep { font-family: 'Noto Serif CJK SC', serif; }\n"
-        "#wsolar { color: #37312a; font-size: 13px; font-weight: bold; }\n"
-        "#wlunar { color: #a63a2b; font-size: 12px; }\n"
-        "#wtibetan { color: #2f5d84; font-size: 12px; }\n"
-        "#wsep { background: rgba(160,148,128,0.35); min-height: 1px; }\n"
-        "#wfest { color: #9a6b12; font-size: 11px; padding-top: 1px; }\n"
-        "#wfestnear { color: #a89070; font-size: 11px; padding-top: 1px; }\n"
-        "#wjieqiraw { min-width: 0; }\n"
-        "#wjieqi { color: #3f7a4e; font-size: 11px; padding-top: 1px; }\n"
-        "#wquote { color: #8a7f6f; font-size: 10.5px; font-style: italic;"
-        "  padding-top: 2px; }\n"
-        "#wtodohdr { color: #6b6255; font-size: 11px; font-weight: bold; }\n"
-        "#wtodocount { color: #9a9083; font-size: 10px; padding-left: 4px; }\n"
-        "#wtodocount.all { color: #4c7256; }\n"
-        "button#wtodoadd { background: transparent; border: 1px solid rgba(160,148,128,0.5);"
-        "  border-radius: 6px; box-shadow: none; padding: 0 6px; min-height: 16px;"
-        "  min-width: 0; font-size: 10px; color: #8a7f6f; }\n"
-        "button#wtodoadd:hover { background: rgba(166,58,43,0.08); border-color: #a63a2b;"
-        "  color: #a63a2b; }\n"
-        "button#wtodocheck { background: #fffdf9; border: 1px solid #c9bba3;"
-        "  border-radius: 4px; box-shadow: none; padding: 0; min-height: 14px;"
-        "  min-width: 14px; font-size: 10px; color: #fffdf9; }\n"
-        "button#wtodocheck:hover { border-color: #a63a2b; }\n"
-        "button#wtodocheck.done { background: #4c7256; border-color: #4c7256;"
-        "  color: #ffffff; }\n"
-        "button#wtodotitle { background: transparent; border: none; box-shadow: none;"
-        "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: #37312a; }\n"
-        "button#wtodotitle:hover { color: #a63a2b; }\n"
-        "button#wtodotitle.done { color: #a39a8c; }\n"
-        "button#wtodotitle-long { background: transparent; border: none; box-shadow: none;"
-        "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: #2f5d84; }\n"
-        "button#wtodotitle-recur { background: transparent; border: none; box-shadow: none;"
-        "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: #7a4a86; }\n"
-        "#wtododue { color: #a63a2b; font-size: 9.5px; padding-left: 16px; }\n"
-        "#wtodoempty { color: #b0a696; font-size: 10.5px; padding: 1px 0 0 2px; }\n",
-        bg);
-    GtkCssProvider *css = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(css, css_text, -1, NULL);
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
-        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
-    g_object_unref(css);
-    g_free(css_text);
+    /* 浮窗主题与主窗/对话框共用 Theme 字段，随配置一起换肤 */
+    apply_widget_theme(ctx, theme_saved_id(), composited);
 
     gtk_widget_add_events(win,
         GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK |
