@@ -1,3 +1,9 @@
+luntib-web (1.7.1-1) unstable; urgency=medium
+
+  * 跟随桌面版同步版本号，网页版功能无改动。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Wed, 23 Dec 2026 19:00:00 +0800
+
 luntib-web (1.7.0-1) unstable; urgency=medium
 
   * 跟随桌面版同步版本号，网页版功能无改动。

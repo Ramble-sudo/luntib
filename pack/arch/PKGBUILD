@@ -1,6 +1,6 @@
 # Maintainer: Ramble-sudo <Ramble-sudo@users.noreply.github.com>
 pkgname=luntib
-pkgver=1.7.0
+pkgver=1.7.1
 pkgrel=1
 pkgdesc="藏汉双历：公历 / 农历 / 藏历 / 节日提醒，常驻托盘与桌面的轻量历法程序"
 arch=('x86_64')

@@ -73,6 +73,66 @@ static GtkWidget *find_notebook(GtkWidget *root) {
     return hit;
 }
 
+static GtkWidget *find_button_by_label(GtkWidget *root, const char *label) {
+    if (!root) return NULL;
+    if (GTK_IS_BUTTON(root) && !GTK_IS_CHECK_BUTTON(root)) {
+        const char *lb = gtk_button_get_label(GTK_BUTTON(root));
+        if (lb && strcmp(lb, label) == 0) return root;
+    }
+    if (!GTK_IS_CONTAINER(root)) return NULL;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    GtkWidget *hit = NULL;
+    for (GList *i = ch; i && !hit; i = i->next)
+        hit = find_button_by_label(GTK_WIDGET(i->data), label);
+    g_list_free(ch);
+    return hit;
+}
+
+static GtkWidget *first_cat_button(GtkWidget *root, const char *label) {
+    GList *cards = NULL;
+    collect(root, "catcard", &cards);
+    GtkWidget *hit = cards ? find_button_by_label(GTK_WIDGET(cards->data), label) : NULL;
+    g_list_free(cards);
+    return hit;
+}
+
+static GtkWidget *find_first_entry(GtkWidget *root) {
+    if (!root) return NULL;
+    if (GTK_IS_ENTRY(root) && !GTK_IS_SPIN_BUTTON(root)) return root;
+    if (!GTK_IS_CONTAINER(root)) return NULL;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    GtkWidget *hit = NULL;
+    for (GList *i = ch; i && !hit; i = i->next)
+        hit = find_first_entry(GTK_WIDGET(i->data));
+    g_list_free(ch);
+    return hit;
+}
+
+/* 模态弹窗由 gtk_dialog_run 阻塞，测试里用 idle 自动填字体并回复 */
+typedef struct { const char *title_kw; int response; gboolean set_font; } AutoResp;
+static int g_auto_hit = 0;
+
+static gboolean auto_response_cb(gpointer data) {
+    AutoResp *ar = (AutoResp *)data;
+    GList *wins = gtk_window_list_toplevels();
+    for (GList *i = wins; i; i = i->next) {
+        GtkWidget *w = GTK_WIDGET(i->data);
+        const char *t = gtk_window_get_title(GTK_WINDOW(w));
+        if (t && strstr(t, ar->title_kw) && GTK_IS_DIALOG(w)) {
+            if (ar->set_font) {
+                GtkWidget *e = find_first_entry(w);
+                if (e) gtk_entry_set_text(GTK_ENTRY(e), "KaiTi");
+            }
+            g_auto_hit++;
+            gtk_dialog_response(GTK_DIALOG(w), ar->response);
+            g_list_free(wins);
+            return FALSE;
+        }
+    }
+    g_list_free(wins);
+    return TRUE;
+}
+
 static GtkWidget *find_by_name(GtkWidget *root, const char *name) {
     if (!root || !name) return NULL;
     const char *n = gtk_widget_get_name(root);
@@ -437,6 +497,61 @@ int main(int argc, char **argv) {
                 collect(fd, "catpreview", &previews);
                 CHECK(g_list_length(cards) == 6, "类别管理列出 6 个类别卡片");
                 CHECK(g_list_length(previews) == 6, "每个类别都有实时样式预览");
+                /* 类别卡片三个按钮实测（回归：回调曾把 NULL user_data 当控件导致全无响应）
+                 * 注意：每次操作后 render_category_page 会重建卡片，必须重新查找按钮，
+                 * 不能缓存旧指针。 */
+                CHECK(first_cat_button(fd, "字体与颜色…") &&
+                      first_cat_button(fd, "恢复默认") &&
+                      first_cat_button(fd, "批量提醒…"),
+                      "类别卡片含字体颜色/批量提醒/恢复默认按钮");
+                {
+                    GtkWidget *gh = find_by_name(GTK_WIDGET(cards->data), "grouphead");
+                    char cat_title[64] = "";
+                    if (gh && GTK_IS_LABEL(gh))
+                        snprintf(cat_title, sizeof(cat_title), "%s",
+                                 gtk_label_get_text(GTK_LABEL(gh)));
+                    char *fp = g_build_filename(cfg, "luntib", "feststyle.json", NULL);
+                    /* 第一张卡片是「农历传统节日」→ styles.festlunar，精确校验避免被
+                     * 「显示与历法」页写入的 styles.solar.font 干扰 */
+                    GtkWidget *bs = first_cat_button(fd, "字体与颜色…");
+                    if (bs && cat_title[0]) {
+                        g_auto_hit = 0;
+                        AutoResp ar = {cat_title, GTK_RESPONSE_OK, TRUE};
+                        g_timeout_add(50, auto_response_cb, &ar);
+                        gtk_button_clicked(GTK_BUTTON(bs));
+                        pump(6);
+                        char *txt = NULL;
+                        Json *j = g_file_get_contents(fp, &txt, NULL, NULL) && txt
+                                  ? json_parse(txt, NULL, 0) : NULL;
+                        const char *cf = j ? json_get_str(j, "styles.festlunar.font") : "";
+                        CHECK(g_auto_hit == 1 && cf && strcmp(cf, "KaiTi") == 0,
+                              "「字体与颜色…」按钮生效并写入类别字体");
+                        if (j) json_free(j);
+                        g_free(txt);
+                    }
+                    GtkWidget *br = first_cat_button(fd, "恢复默认");
+                    if (br) {
+                        gtk_button_clicked(GTK_BUTTON(br));
+                        pump(4);
+                        char *txt = NULL;
+                        Json *j = g_file_get_contents(fp, &txt, NULL, NULL) && txt
+                                  ? json_parse(txt, NULL, 0) : NULL;
+                        const char *cf = j ? json_get_str(j, "styles.festlunar.font") : "";
+                        CHECK(!cf || !cf[0], "「恢复默认」按钮生效并清除类别样式");
+                        if (j) json_free(j);
+                        g_free(txt);
+                    }
+                    GtkWidget *bm = first_cat_button(fd, "批量提醒…");
+                    if (bm) {
+                        g_auto_hit = 0;
+                        AutoResp ar = {"批量配置提醒", GTK_RESPONSE_CANCEL, FALSE};
+                        g_timeout_add(50, auto_response_cb, &ar);
+                        gtk_button_clicked(GTK_BUTTON(bm));
+                        pump(6);
+                        CHECK(g_auto_hit == 1, "「批量提醒…」按钮生效并弹出配置窗");
+                    }
+                    g_free(fp);
+                }
                 g_list_free(cards);
                 g_list_free(previews);
             }
@@ -471,6 +586,26 @@ int main(int argc, char **argv) {
                     g_free(txt);
                 } else CHECK(0, "widgetstyle.json 未写入");
                 g_free(wp);
+            }
+            /* 「小图标」显示开关写入 todoview.json */
+            GtkWidget *ick = find_by_name(wd, "show_icon");
+            CHECK(ick != NULL, "浮窗配置含「小图标」显示开关");
+            if (ick) {
+                gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ick), FALSE);
+                pump(3);
+                char *tp = g_build_filename(cfg, "luntib", "todoview.json", NULL);
+                char *txt = NULL;
+                if (g_file_get_contents(tp, &txt, NULL, NULL) && txt) {
+                    Json *j = json_parse(txt, NULL, 0);
+                    CHECK(j && json_get(j, "show.icon") &&
+                          !json_get_bool(j, "show.icon"),
+                          "关闭小图标写入 todoview.json show.icon=false");
+                    if (j) json_free(j);
+                    g_free(txt);
+                } else CHECK(0, "todoview.json 未写入");
+                g_free(tp);
+                gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ick), TRUE);
+                pump(2);
             }
             gtk_widget_hide(wd);
         }

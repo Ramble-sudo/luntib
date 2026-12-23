@@ -394,13 +394,15 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
     section(box, "显示内容");
     static const char *show_names[TODOVIEW_SHOW_COUNT] = {
         "公历日期", "农历", "藏历", "节日行", "提示语",
-        "待办事项", "待办计数", "限期文字", "分隔线"
+        "待办事项", "待办计数", "限期文字", "分隔线", "小图标"
     };
     GtkWidget *grid_show = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(grid_show), 4);
     gtk_grid_set_column_spacing(GTK_GRID(grid_show), 18);
     for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++) {
         d->ck_show[i] = gtk_check_button_new_with_label(show_names[i]);
+        if (i == TODOVIEW_SHOW_ICON)
+            gtk_widget_set_name(d->ck_show[i], "show_icon");
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_show[i]), TRUE);
         g_signal_connect(d->ck_show[i], "toggled", G_CALLBACK(on_show_toggled), d);
         gtk_grid_attach(GTK_GRID(grid_show), d->ck_show[i], i % 3, i / 3, 1, 1);
@@ -408,7 +410,7 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
     d->ck_jieqi_show = gtk_check_button_new_with_label("节气行");
     g_signal_connect(d->ck_jieqi_show, "toggled",
                      G_CALLBACK(on_jieqi_show_toggled), d);
-    gtk_grid_attach(GTK_GRID(grid_show), d->ck_jieqi_show, 0, 3, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid_show), d->ck_jieqi_show, 1, 3, 1, 1);
     gtk_box_pack_start(GTK_BOX(box), grid_show, FALSE, FALSE, 0);
 
     /* ===== 组件独立样式 ===== */

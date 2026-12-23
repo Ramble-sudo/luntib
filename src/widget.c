@@ -700,6 +700,11 @@ static const char *widget_kind_color(struct WidgetCtx *ctx, int k) {
 
 static void set_fest_icon(struct WidgetCtx *ctx, int k) {
     if (!ctx || !ctx->fest_icon) return;
+    const TodoViewCfg *tvc = todoview_get(ctx->tv);
+    if (tvc && !tvc->show[TODOVIEW_SHOW_ICON]) {
+        gtk_widget_hide(ctx->fest_icon);
+        return;
+    }
     const char *col = (k == ICONK_BIRTHDAY || k == ICONK_MEMORIAL)
         ? iconstyle_custom_color(NULL, k == ICONK_MEMORIAL ? "memorial" : "birthday")
         : widget_kind_color(ctx, k);
@@ -1064,8 +1069,13 @@ void widget_refresh(GtkWidget *win) {
     if (ctx->jieqi_row && jq[0] && (!jcfg || jcfg->show) &&
         feststyle_kind_visible(ctx->fest, FESTK_JIEQI)) {
         const char *jcol = widget_kind_color(ctx, FESTK_JIEQI);
-        GdkPixbuf *jpb = iconstyle_pixbuf(FESTK_JIEQI, jcol, 12);
-        if (jpb) gtk_image_set_from_pixbuf(GTK_IMAGE(ctx->jieqi_img), jpb);
+        if (SHOW(TODOVIEW_SHOW_ICON)) {
+            GdkPixbuf *jpb = iconstyle_pixbuf(FESTK_JIEQI, jcol, 12);
+            if (jpb) {
+                gtk_image_set_from_pixbuf(GTK_IMAGE(ctx->jieqi_img), jpb);
+                gtk_widget_show(ctx->jieqi_img);
+            } else gtk_widget_hide(ctx->jieqi_img);
+        } else gtk_widget_hide(ctx->jieqi_img);
         gchar *jm = g_markup_printf_escaped("<span foreground='%s'>%s</span>", jcol, jq);
         gtk_label_set_markup(GTK_LABEL(ctx->lab_jieqi), jm);
         g_free(jm);

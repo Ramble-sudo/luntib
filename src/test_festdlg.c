@@ -577,7 +577,8 @@ int main(int argc, char **argv) {
         char rule[256];
         snprintf(rule, sizeof(rule),
             "{\"calendar\":\"tibetan\",\"month\":0,\"day\":%d,"
-            "\"everyMonth\":true,\"name\":\"测试 & 节<一>\",\"short\":\"测试\"}",
+            "\"everyMonth\":true,\"name\":\"测试 & 节<一>\",\"short\":\"测试\","
+            "\"intro\":\"这是节日说明文本，不应出现在当日详情\"}",
             tday > 0 ? tday : 1);
         char *err = engine_custom_add(e, rule);
         CHECK(err == NULL, "添加今日测试节日（名称含 & < >）");
@@ -595,17 +596,43 @@ int main(int argc, char **argv) {
             collect_labels(GTK_WIDGET(b->data), &labs);
             for (GList *i = labs; i && !hit; i = i->next) {
                 const char *txt = gtk_label_get_text(GTK_LABEL(i->data));
-                if (txt && strstr(txt, "◆ 测试 & 节<一>")) hit = 1;
-                /* 不允许出现被二次转义的痕迹 */
-                if (txt && strstr(txt, "&lt;span")) hit = -1;
+                if (txt && strstr(txt, "测试 & 节<一>")) hit = 1;
+                /* 不允许出现被二次转义的痕迹，也不应残留重复的菱形符号 */
+                if (txt && (strstr(txt, "&lt;span") || strstr(txt, "◆"))) hit = -1;
             }
             g_list_free(labs);
         }
         g_list_free(boxes);
         printf("     命中=%d  警告=%d  日期 %s 藏历日 %d\n", hit, gtk_warn, mjs, tday);
-        CHECK(hit == 1, "今日节日整行渲染出来（含 ◆ 与原文名称）");
+        CHECK(hit == 1, "今日节日整行渲染出来（圆形徽记 + 原文名称，无重复菱形）");
         CHECK(hit != -1, "没有被转义成 &lt;span 的坏 markup");
         CHECK(gtk_warn == 0, "渲染时没有 Gtk-WARNING（markup 解析成功）");
+        GList *intros = NULL;
+        collect_by_name(mainwin_widget(mw), "dfestintro", &intros);
+        CHECK(g_list_length(intros) == 0, "当日详情不显示节日说明（说明仅在内置节日页）");
+        g_list_free(intros);
+
+        /* 月视图：仅显示节日小图标，跟在历法行日期后右对齐、悬浮显示名称 */
+        {
+            GList *ics = NULL, *fnames = NULL;
+            mainwin_set_mode(mw, MAINVIEW_MONTH);
+            pump(8);
+            collect_by_name(mainwin_widget(mw), "cellfesticon", &ics);
+            collect_by_name(mainwin_widget(mw), "cellfest", &fnames);
+            CHECK(g_list_length(ics) > 0, "月视图节日以圆形小图标显示");
+            CHECK(g_list_length(fnames) == 0, "月视图不显示节日文字行");
+            g_list_free(ics);
+            g_list_free(fnames);
+            /* 周视图：小图标 + 节日名称 */
+            mainwin_set_mode(mw, MAINVIEW_WEEK);
+            pump(8);
+            fnames = NULL;
+            collect_by_name(mainwin_widget(mw), "cellfest", &fnames);
+            CHECK(g_list_length(fnames) > 0, "周视图显示小图标与节日名称");
+            g_list_free(fnames);
+            mainwin_set_mode(mw, MAINVIEW_MONTH);
+            pump(6);
+        }
 
         g_log_remove_handler("Gtk", warn_handler);
         char *cl = engine_custom_list(e);

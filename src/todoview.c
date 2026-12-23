@@ -18,7 +18,7 @@ struct TodoViewModel {
 
 static const char *show_keys[TODOVIEW_SHOW_COUNT] = {
     "solar", "lunar", "tibetan", "fest", "quote",
-    "todo", "todo_count", "deadline", "sep"
+    "todo", "todo_count", "deadline", "sep", "icon"
 };
 
 static gint64 file_mtime(const char *path) {

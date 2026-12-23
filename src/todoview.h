@@ -5,10 +5,12 @@
  *     "deadline_mode": 0,   // 0=倒计时 1=终止日期
  *     "precision": 0,       // 0=精确到天 1=天+小时
  *     "show": { "solar":1, "lunar":1, "tibetan":1, "fest":1,
- *               "quote":1, "todo":1, "todo_count":1, "deadline":1, "sep":1 }
+ *               "quote":1, "todo":1, "todo_count":1, "deadline":1,
+ *               "sep":1, "icon":1 }
  *   }
  *
  * 颜色留空 = 沿用主题默认；show 各项 0=隐藏、1=显示（默认全开）。
+ * icon 控制浮窗中节日行/节气行的小图标显示。
  * 各消费方各自持有一个 TodoViewModel 指向同一文件，mtime 检测改动
  * （与 feststyle 同一做法），任一处设置对话框改动即时生效。
  */
@@ -17,7 +19,7 @@
 
 #include <glib.h>
 
-#define TODOVIEW_SHOW_COUNT 9
+#define TODOVIEW_SHOW_COUNT 10
 
 /* show 数组下标 */
 enum {
@@ -29,7 +31,8 @@ enum {
     TODOVIEW_SHOW_TODO,
     TODOVIEW_SHOW_TODO_COUNT,
     TODOVIEW_SHOW_DEADLINE,
-    TODOVIEW_SHOW_SEP
+    TODOVIEW_SHOW_SEP,
+    TODOVIEW_SHOW_ICON
 };
 
 typedef struct {

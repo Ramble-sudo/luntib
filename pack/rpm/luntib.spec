@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.7.0
+Version:        1.7.1
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -60,6 +60,13 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Wed Dec 23 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.7.1-1
+- 修复「类别管理」页恢复默认/批量提醒/字体与颜色三个按钮无响应。
+- 消除当日详情与类别预览重复的菱形小图标；当日详情只列节日名称不显示说明。
+- 月视图节日仅显示类别圆形小图标、跟在对应历法日期后右对齐、悬浮显示名称；
+  周视图显示小图标+名称；待办在月视图只显示图标。
+- 「浮窗（挂件）配置」新增「小图标」显示开关。
+
 * Wed Dec 23 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.7.0-1
 - 配置体系重构：6 类节日字体/颜色/小图标/提醒/介绍统一到「节日管理 → 类别管理」。
 - 「显示与历法」页集中控制历法与 6 类节日显隐、视图/详情栏、公历/农历/藏历字体颜色。

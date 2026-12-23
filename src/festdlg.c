@@ -1255,10 +1255,10 @@ static void on_cat_style_color_ck(GtkWidget *w, gpointer data) {
 
 /* 打开某类别的字体/字号/颜色编辑弹窗 */
 static void on_cat_style(GtkButton *b, gpointer data) {
-    (void)b;
-    FestDlg *d = data ? (FestDlg *)g_object_get_data(G_OBJECT(data), "dlg")
-                      : NULL;
-    int g = data ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(data), "cgroup")) : 0;
+    (void)data;
+    /* g_signal_connect 的 user_data 为 NULL，dlg/cgroup 挂在按钮自身上 */
+    FestDlg *d = b ? (FestDlg *)g_object_get_data(G_OBJECT(b), "dlg") : NULL;
+    int g = b ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "cgroup")) : 0;
     if (!d || g < 0 || g >= B_GROUP_N) return;
     FestKind k = B_GROUP_KIND[g];
 
@@ -1371,10 +1371,9 @@ static void on_cat_style(GtkButton *b, gpointer data) {
 
 /* 批量配置某类别所有内置节日的提醒 */
 static void on_cat_remind(GtkButton *b, gpointer data) {
-    (void)b;
-    FestDlg *d = data ? (FestDlg *)g_object_get_data(G_OBJECT(data), "dlg")
-                      : NULL;
-    int g = data ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(data), "cgroup")) : 0;
+    (void)data;
+    FestDlg *d = b ? (FestDlg *)g_object_get_data(G_OBJECT(b), "dlg") : NULL;
+    int g = b ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "cgroup")) : 0;
     if (!d || g < 0 || g >= B_GROUP_N) return;
     Engine *e = mainwin_engine(d->host);
     char **ids = cat_ids_for_group(e, g);
@@ -1493,10 +1492,9 @@ static void on_cat_remind(GtkButton *b, gpointer data) {
 
 /* 恢复某类别的字体/颜色/显隐设置 */
 static void on_cat_reset(GtkButton *b, gpointer data) {
-    (void)b;
-    FestDlg *d = data ? (FestDlg *)g_object_get_data(G_OBJECT(data), "dlg")
-                      : NULL;
-    int g = data ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(data), "cgroup")) : 0;
+    (void)data;
+    FestDlg *d = b ? (FestDlg *)g_object_get_data(G_OBJECT(b), "dlg") : NULL;
+    int g = b ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "cgroup")) : 0;
     if (!d || g < 0 || g >= B_GROUP_N) return;
     feststyle_reset_rule(d->fest, B_GROUP_KIND[g]);
     render_category_page(d);
@@ -1590,7 +1588,7 @@ static void render_category_page(FestDlg *d) {
         gtk_widget_set_name(pv, "catpreview");
         gtk_label_set_xalign(GTK_LABEL(pv), 0.0);
         gchar *pm = g_markup_printf_escaped(
-            "<span foreground='%s' font_family='%s' size='%d'>◆ %s　%s</span>",
+            "<span foreground='%s' font_family='%s' size='%d'>%s　%s</span>",
             col, fam[0] ? fam : "Noto Serif CJK SC", sz * 1024,
             B_GROUPS[g].title, B_GROUPS[g].hint);
         gtk_label_set_markup(GTK_LABEL(pv), pm);
