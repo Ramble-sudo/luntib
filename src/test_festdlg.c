@@ -631,6 +631,11 @@ int main(int argc, char **argv) {
                 if (pn && strcmp(pn, "cellbox") != 0) in_cal_row++;
             }
             CHECK(in_cal_row == 0, "节日图标行不与农历/藏历日期文字挤在同一行");
+            /* 节日图标行与待办图标行间距一致（均为 1px），保证同类小图标整齐对齐 */
+            if (irows) {
+                int sp = gtk_box_get_spacing(GTK_BOX(irows->data));
+                CHECK(sp == 1, "月视图节日图标行间距为 1px（与待办行统一）");
+            }
             g_list_free(ics);
             g_list_free(fnames);
             g_list_free(irows);

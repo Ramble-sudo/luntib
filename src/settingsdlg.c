@@ -2,16 +2,17 @@
  *
  * 配置入口按职责归位：
  *   · 本页：显示与历法（历法行、6 类节日显隐、月/周/日视图与详情栏、
- *           公历/农历/藏历字体字号颜色）、主题与背景；
+ *           公历/农历/藏历字体字号颜色、当日详情独立字体字号）、主题与背景；
  *   · 节日管理 → 类别管理：6 类节日的字体/颜色/小图标/提醒/节日介绍；
  *   · 独立「浮窗（挂件）配置」：浮窗内容开关与各组件独立样式。
  *
  * 显示类设置通过 mainwin 的公开接口写回 view.json；类别显隐与公历/农历/藏历
- * 样式写回 feststyle.json。
+ * 样式写回 feststyle.json；当日详情字体/字号写回 detailstyle.json。
  */
 #include "settingsdlg.h"
 #include "theme.h"
 #include "feststyle.h"
+#include "detailstyle.h"
 #include "iconstyle.h"
 #include "widgetdlg.h"
 #include "jieqi.h"
@@ -34,6 +35,7 @@ static const FestKind g_cal_kinds[3] = {
 struct SettingsDlg {
     MainWin *mw;
     FestStyleModel *fest;
+    DetailStyleModel *detail;    /* 当日详情独立字体/字号 */
     JieqiModel *jieqi;           /* 仅用于同步节气显示开关（旧版兼容） */
     void (*changed_cb)(void *);
     void *cb_data;
@@ -50,6 +52,8 @@ struct SettingsDlg {
     GtkWidget *cal_size[3];      /* 字号 */
     GtkWidget *cal_color_ck[3];  /* 自定义颜色 */
     GtkWidget *cal_color[3];     /* 颜色按钮 */
+    GtkWidget *detail_font;      /* 当日详情字体（空=默认） */
+    GtkWidget *detail_size;      /* 当日详情基准字号（0=默认） */
 
     /* 页2：主题与背景 */
     GtkWidget *rb_theme[8];
@@ -178,6 +182,29 @@ static void on_cal_reset(GtkButton *b, gpointer data) {
     if (d->changed_cb) d->changed_cb(d->cb_data);
 }
 
+/* 当日详情独立字体与字号 */
+static void on_detail_changed(GtkWidget *w, gpointer data) {
+    (void)w;
+    SettingsDlg *d = (SettingsDlg *)data;
+    if (!d || d->loading) return;
+    const char *font = gtk_entry_get_text(GTK_ENTRY(d->detail_font));
+    int size = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->detail_size));
+    detailstyle_set(d->detail, font, size);
+    if (d->changed_cb) d->changed_cb(d->cb_data);
+}
+
+static void on_detail_reset(GtkButton *b, gpointer data) {
+    (void)b;
+    SettingsDlg *d = (SettingsDlg *)data;
+    if (!d) return;
+    d->loading = TRUE;
+    gtk_entry_set_text(GTK_ENTRY(d->detail_font), "");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->detail_size), 0);
+    d->loading = FALSE;
+    detailstyle_reset(d->detail);
+    if (d->changed_cb) d->changed_cb(d->cb_data);
+}
+
 /* ---------- 主题与背景（页2） ---------- */
 
 static void on_theme_toggled(GtkToggleButton *b, gpointer data) {
@@ -302,6 +329,12 @@ static void sync_controls(SettingsDlg *d) {
         gtk_widget_set_sensitive(d->cal_color[row], custom);
     }
 
+    if (d->detail_font && d->detail_size) {
+        const char *df = detailstyle_font(d->detail);
+        gtk_entry_set_text(GTK_ENTRY(d->detail_font), df ? df : "");
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->detail_size), detailstyle_size(d->detail));
+    }
+
     for (int i = 0; i < 8 && d->rb_theme[i]; i++) {
         const char *id = (const char *)g_object_get_data(G_OBJECT(d->rb_theme[i]), "tid");
         if (id && strcmp(id, v.theme) == 0)
@@ -349,6 +382,7 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     SettingsDlg *d = g_new0(SettingsDlg, 1);
     d->mw = mw;
     d->fest = fest;
+    d->detail = detailstyle_new(NULL);
     d->jieqi = jieqi_new(NULL);
     d->changed_cb = changed_cb;
     d->cb_data = cb_data;
@@ -432,6 +466,40 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     g_signal_connect(d->ck_detail, "toggled", G_CALLBACK(on_view_toggle), d);
     gtk_box_pack_start(GTK_BOX(b1), d->ck_detail, FALSE, FALSE, 0);
 
+    section(b1, "当日详情字体与字号（仅右侧详情栏 / 日视图正文，独立于月视图）");
+    GtkWidget *dg = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(dg), 6);
+    gtk_grid_set_column_spacing(GTK_GRID(dg), 8);
+    const char *dheads[] = {"字体", "基准字号(px)", "恢复"};
+    for (int c = 0; c < 3; c++) {
+        GtkWidget *l = gtk_label_new(dheads[c]);
+        gtk_widget_set_name(l, "qlabel");
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0);
+        gtk_grid_attach(GTK_GRID(dg), l, c, 0, 1, 1);
+    }
+    d->detail_font = gtk_entry_new();
+    gtk_widget_set_name(d->detail_font, "detailfont");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->detail_font), "默认字体");
+    gtk_entry_set_width_chars(GTK_ENTRY(d->detail_font), 20);
+    gtk_widget_set_tooltip_text(d->detail_font,
+        "仅影响当日详情正文；留空沿用主题默认字体。例：Noto Sans CJK SC");
+    g_signal_connect(d->detail_font, "changed", G_CALLBACK(on_detail_changed), d);
+    gtk_grid_attach(GTK_GRID(dg), d->detail_font, 0, 1, 1, 1);
+
+    d->detail_size = gtk_spin_button_new_with_range(0, 48, 1);
+    gtk_widget_set_name(d->detail_size, "detailsize");
+    gtk_entry_set_width_chars(GTK_ENTRY(d->detail_size), 3);
+    gtk_widget_set_tooltip_text(d->detail_size,
+        "详情正文基准字号；0=默认14.5px，其余各级文字按比例缩放");
+    g_signal_connect(d->detail_size, "value-changed", G_CALLBACK(on_detail_changed), d);
+    gtk_grid_attach(GTK_GRID(dg), d->detail_size, 1, 1, 1, 1);
+
+    GtkWidget *drst = gtk_button_new_with_label("恢复默认");
+    gtk_widget_set_name(drst, "mini");
+    g_signal_connect(drst, "clicked", G_CALLBACK(on_detail_reset), d);
+    gtk_grid_attach(GTK_GRID(dg), drst, 2, 1, 1, 1);
+    gtk_box_pack_start(GTK_BOX(b1), dg, FALSE, FALSE, 0);
+
     section(b1, "公历 / 农历 / 藏历 字体与颜色");
     GtkWidget *cg = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(cg), 6);
@@ -482,6 +550,7 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
         gtk_grid_attach(GTK_GRID(cg), rst, 5, row + 1, 1, 1);
     }
     gtk_box_pack_start(GTK_BOX(b1), cg, FALSE, FALSE, 0);
+
     gtk_notebook_append_page(GTK_NOTEBOOK(nb), p1, gtk_label_new("显示与历法"));
 
     /* ===== 页2：主题与背景 ===== */
@@ -589,5 +658,6 @@ void settingsdlg_destroy(SettingsDlg *d) {
     }
     if (d->win) gtk_widget_destroy(d->win);
     if (d->jieqi) { jieqi_free(d->jieqi); d->jieqi = NULL; }
+    if (d->detail) { detailstyle_free(d->detail); d->detail = NULL; }
     g_free(d);
 }

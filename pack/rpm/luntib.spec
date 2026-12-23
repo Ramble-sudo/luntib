@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.7.2
+Version:        1.7.3
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -60,13 +60,17 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Wed Dec 23 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.7.3-1
+- 月视图三行小图标（农历节日/藏历节日/待办）统一左对齐与间距，消除行间错位。
+- 新增「当日详情」独立字体与字号设置，仅作用于右侧详情栏与日视图正文。
+
 * Wed Dec 23 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.7.2-1
 - 修复已完成待办仍显示「已逾期」的问题，统一显示「已完成」并弱化限期文字。
 - 月视图节日/节气/待办改为日期下方三行小图标（农历节日行、藏历节日行、待办行），
   不再跟在历法日期后右对齐，避免挤占日期文字。
 - 安装后 XFCE 应用菜单图标不刷新时提示重启面板刷新菜单缓存。
 
-* Wed Dec 23 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.7.2-1
+* Wed Dec 23 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.7.1-1
 - 修复「类别管理」页恢复默认/批量提醒/字体与颜色三个按钮无响应。
 - 消除当日详情与类别预览重复的菱形小图标；当日详情只列节日名称不显示说明。
 - 月视图节日仅显示类别圆形小图标、跟在对应历法日期后右对齐、悬浮显示名称；

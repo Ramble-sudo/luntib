@@ -34,6 +34,7 @@
 #include "todoview.h"
 #include "quotes.h"
 #include "feststyle.h"
+#include "detailstyle.h"
 #include "iconstyle.h"
 #include "jieqi.h"
 #include "bg.h"
@@ -99,8 +100,10 @@ struct MainWin {
     gboolean show_detail;     /* 右侧详情栏是否展开 */
     BgSet *bg;                /* 背景纹样素材集（懒加载） */
     JieqiModel *jieqi;        /* 二十四节气显示/提醒/颜色配置 */
+    DetailStyleModel *dstyle; /* 「当日详情」独立字体/字号配置 */
     GtkCssProvider *css;      /* 当前主题的样式表，切主题时替换 */
     GtkCssProvider *fest_css; /* 节日字体/颜色覆盖样式（高优先级） */
+    GtkCssProvider *detail_css; /* 当日详情字体/字号覆盖样式（更高优先级） */
     char *asset_dir;          /* 资源根目录，用于找 daily/ 背景图 */
 
     /* ---- 视图容器 ---- */
@@ -303,22 +306,37 @@ static void add_detail_fest(MainWin *mw, GtkWidget *box, const Json *f) {
                                   : feststyle_rule(mw->fest, kind);
     if (custom && rst && rst->color[0]) color = rst->color;
     char fam[96] = "";
-    if (rst && rst->font[0]) feststyle_sanitize_font(rst->font, fam, sizeof(fam));
+    /* 当日详情独立字体优先；未配置时沿用该节日所属类别的字体 */
+    const char *dfont = detailstyle_font(mw->dstyle);
+    if (dfont[0]) feststyle_sanitize_font(dfont, fam, sizeof(fam));
+    else if (rst && rst->font[0]) feststyle_sanitize_font(rst->font, fam, sizeof(fam));
+    double dscale = detailstyle_scale(mw->dstyle);
 
     GString *open = g_string_new(NULL);
     g_string_append_printf(open, "<span foreground='%s' weight='bold'", color);
     if (fam[0]) g_string_append_printf(open, " font_family='%s'", fam);
     if (rst && rst->size > 0)
-        g_string_append_printf(open, " size='%d'", rst->size * 1024);
+        g_string_append_printf(open, " size='%d'",
+                               (int)((double)rst->size * dscale * 1024 + 0.5));
+    else if (dscale != 1.0)
+        g_string_append_printf(open, " size='%d'", (int)(13.5 * dscale * 1024 + 0.5));
     g_string_append(open, ">");
+
+    /* 类别标签小字随详情字号等比缩放（Pango 的 size='small' 是绝对值，不受 CSS 影响） */
+    char tag_open[96];
+    if (dscale != 1.0)
+        snprintf(tag_open, sizeof(tag_open), "<span foreground='#9a9083' size='%d'>",
+                 (int)(10.0 * dscale * 1024 + 0.5));
+    else
+        snprintf(tag_open, sizeof(tag_open), "<span foreground='#9a9083' size='small'>");
 
     /* 注意：open->str 是未转义的 <span …> 开标签，不能塞进
      * g_markup_printf_escaped（会被转义成 &lt;span… 导致整行消失）。 */
     char *ename = g_markup_escape_text(name, -1);
     gchar *m = g_strdup_printf(
         "%s%s</span>"
-        "<span foreground='%s' size='small'>　%s</span>",
-        open->str, ename, "#9a9083", tag);
+        "%s　%s</span>",
+        open->str, ename, tag_open, tag);
     g_free(ename);
     g_string_free(open, TRUE);
 
@@ -438,12 +456,29 @@ static void render_detail_into(MainWin *mw, GtkWidget *box, const char *ymd,
         return;
     }
 
-    /* 公历抬头 */
-    gchar *head = g_markup_printf_escaped(
-        "<span size='x-large' weight='bold'>%s</span>",
-        json_get_str(j, "solar"));
+    /* 公历抬头：字号随「当日详情」独立缩放 */
+    double dscale = detailstyle_scale(mw->dstyle);
+    const char *dfont = detailstyle_font(mw->dstyle);
+    char szattr[40];
+    if (dscale == 1.0)
+        snprintf(szattr, sizeof(szattr), "size='x-large'");
+    else
+        snprintf(szattr, sizeof(szattr), "size='%d'",
+                 (int)(19.0 * dscale * 1024 + 0.5));
+    char head_open[256];
+    if (dfont[0]) {
+        char fam[96];
+        feststyle_sanitize_font(dfont, fam, sizeof(fam));
+        snprintf(head_open, sizeof(head_open),
+                 "<span %s weight='bold' font_family='%s'>", szattr, fam);
+    } else {
+        snprintf(head_open, sizeof(head_open), "<span %s weight='bold'>", szattr);
+    }
+    char *hsolar = g_markup_escape_text(json_get_str(j, "solar"), -1);
+    gchar *head = g_strdup_printf("%s%s</span>", head_open, hsolar);
     add_markup(box, head);
     g_free(head);
+    g_free(hsolar);
     /* 公历抬头挂上类别名，让该类别的字体/字号设置对它也生效 */
     {
         GList *ch = gtk_container_get_children(GTK_CONTAINER(box));
@@ -693,7 +728,9 @@ static void append_cell_todos(MainWin *mw, GtkWidget *box, const char *ymd, int 
         return;
     }
     const TodoViewCfg *tvc = mw->tv ? todoview_get(mw->tv) : NULL;
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+    /* 月视图待办行与农历/藏历节日图标行对齐：同为 12px 小图标、左起点一致、
+     * 间距 1px（周视图带标题才需要更宽的间距）。 */
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, level < 2 ? 1 : 3);
     gtk_widget_set_name(row, "celltodos");
     for (guint i = 0; i < arr->len && i < 3; i++) {
         const TodoItem *it = g_ptr_array_index(arr, i);
@@ -701,7 +738,7 @@ static void append_cell_todos(MainWin *mw, GtkWidget *box, const char *ymd, int 
         const char *color = todoview_color_for(tvc, (int)it->type);
         /* 统一风格小图标 + 可选标题合成一个按钮：悬浮 tooltip，周历点击弹详情 */
         GtkWidget *tb = gtk_button_new();
-        GtkWidget *brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+        GtkWidget *brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, level >= 2 ? 2 : 0);
         GdkPixbuf *tpb = iconstyle_pixbuf(tk,
             (color && color[0]) ? color : kind_color(mw, tk), 12);
         if (tpb)
@@ -1090,6 +1127,7 @@ static gboolean on_bg_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
 
 /* 换主题：重新 load 一份样式表替换旧的 */
 static void apply_fest_style(MainWin *mw);
+static void apply_detail_style(MainWin *mw);
 
 static void apply_theme(MainWin *mw, const char *id) {
     const Theme *t = theme_by_id(id);
@@ -1114,6 +1152,8 @@ static void apply_theme(MainWin *mw, const char *id) {
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     mw->css = p;
 
+    /* 「当日详情」独立字体/字号：以最高优先级覆盖主题与类别样式 */
+    apply_detail_style(mw);
     /* 节日管理、提示语管理、系统设置也要跟着换肤，不能仍是默认淡黄 */
     if (mw->fest_dlg) festdlg_refresh_theme(mw->fest_dlg, mw->view.theme);
     if (mw->quote_dlg) quotedlg_refresh_theme(mw->quote_dlg, mw->view.theme);
@@ -1156,6 +1196,29 @@ static void apply_fest_style(MainWin *mw) {
     iconstyle_clear_cache();
 }
 
+/* 把 detailstyle.json 的「当日详情」字体/字号生成覆盖 CSS。
+ * 只作用于 #detail / #daydetail 正文，优先级 APPLICATION+4（高于 feststyle
+ * 的 +3），使详情可以独立于月视图格子调节字体和大小。 */
+static void apply_detail_style(MainWin *mw) {
+    if (!mw || !mw->win) return;
+    GdkScreen *scr = gtk_widget_get_screen(mw->win);
+    if (mw->detail_css) {
+        if (scr) gtk_style_context_remove_provider_for_screen(scr,
+            GTK_STYLE_PROVIDER(mw->detail_css));
+        g_object_unref(mw->detail_css);
+        mw->detail_css = NULL;
+    }
+    if (!scr || !mw->dstyle) return;
+    char *css = detailstyle_make_css(mw->dstyle);
+    if (!css[0]) { g_free(css); return; }
+    GtkCssProvider *p = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(p, css, -1, NULL);
+    g_free(css);
+    gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 4);
+    mw->detail_css = p;
+}
+
 /* 系统设置对话框里任一设置变更后调用。 */
 static void on_settings_changed(void *data) {
     mainwin_style_changed((MainWin *)data);
@@ -1165,6 +1228,7 @@ void mainwin_style_changed(MainWin *mw) {
     if (!mw) return;
     /* apply_fest_style 内的 feststyle_get 会按 mtime 自行重载 */
     apply_fest_style(mw);
+    apply_detail_style(mw);
     /* 详情栏节日文字用 markup 画的，需重建才能带上新颜色/字体 */
     render_detail(mw, mw->selected);
     /* 节气/节日配置改动后立即重建当前视图格子，显隐与颜色即时生效 */
@@ -2270,6 +2334,9 @@ MainWin *mainwin_create(Engine *engine) {
     /* 节日字体/颜色：共享配置文件，覆盖月历格子节日文字 */
     mw->fest = feststyle_new(NULL);
     apply_fest_style(mw);
+    /* 当日详情独立字体/字号 */
+    mw->dstyle = detailstyle_new(NULL);
+    apply_detail_style(mw);
 
     /* 二十四节气独立配置；各类别小图标统一由 iconstyle 现画并取类别色 */
     mw->jieqi = jieqi_new(NULL);
@@ -2578,6 +2645,7 @@ void mainwin_destroy(MainWin *mw) {
     if (mw->tv) { todoview_free(mw->tv); mw->tv = NULL; }
     if (mw->quotes) { quotes_free(mw->quotes); mw->quotes = NULL; }
     if (mw->fest) { feststyle_free(mw->fest); mw->fest = NULL; }
+    if (mw->dstyle) { detailstyle_free(mw->dstyle); mw->dstyle = NULL; }
     if (mw->jieqi) { jieqi_free(mw->jieqi); mw->jieqi = NULL; }
     if (mw->month_data) { json_free(mw->month_data); mw->month_data = NULL; }
     if (mw->upc_data) { json_free(mw->upc_data); mw->upc_data = NULL; }
@@ -2596,6 +2664,14 @@ void mainwin_destroy(MainWin *mw) {
             scr, GTK_STYLE_PROVIDER(mw->fest_css));
         g_object_unref(mw->fest_css);
         mw->fest_css = NULL;
+    }
+    if (mw->detail_css) {
+        GdkScreen *scr = mw->win ? gtk_widget_get_screen(mw->win)
+                                 : gdk_screen_get_default();
+        if (scr) gtk_style_context_remove_provider_for_screen(
+            scr, GTK_STYLE_PROVIDER(mw->detail_css));
+        g_object_unref(mw->detail_css);
+        mw->detail_css = NULL;
     }
     if (mw->bg) { bg_free(mw->bg); mw->bg = NULL; }
     g_free(mw->asset_dir);
@@ -2685,7 +2761,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.7.2　·　MIT 许可");
+        "版本 1.7.3　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

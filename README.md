@@ -133,7 +133,9 @@
   可前后翻日或一键回到今天；
   **昨日未完成提醒**：早于今天且未完成的待办，每天首次启动/跨天时通过桌面通知
   汇总提醒一次（`藏汉双历 · 昨日待办未完成`，同日去重；无托盘环境静默跳过）
-- **当日详情**：标题「当日详情」居中并加大字号，正文整体放大；公历/农历/藏历、
+- **当日详情**：标题「当日详情」居中并加大字号，正文整体放大，且可单独设置字体与基准字号
+  （`☰ → 系统设置 → 显示与历法 → 当日详情字体与字号`，只影响详情栏与日视图正文，不作用于月历格子）；
+  公历/农历/藏历、
   干支四柱、节气交节日期、宜忌、冲煞、纳音、近期节日；节日行带**类别圆形小图标**
   （与类别配色一致，每个节日仅一个图标，无重复符号）与**类别小标签**，只列当日
   节日名称不显示说明；节日来历与介绍统一在「节日管理 → 内置节日」中查看
@@ -156,45 +158,45 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.7.2-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.7.2-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.7.3-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.7.3-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.7.2/luntib-1.7.2-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.7.2/luntib-1.7.2-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.7.3/luntib-1.7.3-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.7.3/luntib-1.7.3-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.7.2-x86_64.AppImage
-./luntib-1.7.2-x86_64.AppImage
+chmod +x luntib-1.7.3-x86_64.AppImage
+./luntib-1.7.3-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.7.2-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.7.2-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.7.2-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.7.3-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.7.3-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.7.3-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：发行版原生包（推荐，自动装依赖）
 
 原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、duktape 等依赖会自动装好**，
 并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
-`v1.7.2` 同时发布，可一起装。
+`v1.7.3` 同时发布，可一起装。
 
 | 发行版 | 安装命令 | 依赖怎么来 |
 | --- | --- | --- |
 | Arch / Manjaro | `yay -S luntib luntib-web` | PKGBUILD `depends` → pacman 自动装 |
-| Debian / Ubuntu | `sudo apt install ./luntib_1.7.2-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
-| Fedora | `sudo dnf install ./luntib-1.7.2-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
-| openSUSE | `sudo zypper install ./luntib-1.7.2-1.x86_64.rpm` | 同上 |
+| Debian / Ubuntu | `sudo apt install ./luntib_1.7.3-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
+| Fedora | `sudo dnf install ./luntib-1.7.3-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
+| openSUSE | `sudo zypper install ./luntib-1.7.3-1.x86_64.rpm` | 同上 |
 
 打包配方在 [`pack/`](pack/README.md)（含各发行版的构建步骤与 AUR 提交说明）。
 想要免安装、不动系统的用户仍可用上面的 AppImage / .run。
@@ -240,7 +242,7 @@ chmod +x luntib-1.7.2-x86_64.AppImage
 | `T` 或 `Home` | 回到今天 |
 | `☰ → 月/周/日视图` | 切换视图模式 |
 | `☰ → 显示详情栏` | 折叠 / 展开右侧详情（日视图下自动收起） |
-| `☰ → 系统设置 → 显示与历法` | 农历/藏历与 6 类节日显隐、月周日视图、详情栏开关、公历/农历/藏历字体字号颜色 |
+| `☰ → 系统设置 → 显示与历法` | 农历/藏历与 6 类节日显隐、月周日视图、详情栏开关、公历/农历/藏历字体字号颜色、当日详情独立字体字号 |
 | `☰ → 系统设置 → 主题与背景` | 四套配色、背景开关、图形组（自动轮换/一/二/三）、上一张/下一张、自定义图片、恢复自动轮换 |
 | `☰ → 浮窗（挂件）配置` | 浮窗各信息块与小图标显示开关、11 个组件独立字体/字号/颜色（留空继承主界面）、三类任务颜色与期限样式 |
 | `☰ → 节日管理` | 打开节日管理（自定义 / 内置 / 类别管理 / 配置） |
@@ -256,7 +258,8 @@ chmod +x luntib-1.7.2-x86_64.AppImage
 - **显示与历法**：农历 / 藏历总开关，6 类节日显示开关（农历传统节日、藏历传统节日、
   二十四节气、汉传佛教节日、汉传佛教每月斋日、藏传佛教殊胜日，月/周/日视图、当日详情与
   浮窗同步生效）；月 / 周 / 日视图、月/周视图是否显示右侧详情栏；
-  公历 / 农历 / 藏历的字体、字号、颜色（留空即默认）
+  公历 / 农历 / 藏历的字体、字号、颜色（留空即默认）；
+  当日详情独立字体与基准字号（仅右侧详情栏 / 日视图正文等比缩放，不影响月历格子，0=默认）
 - **主题与背景**：四套配色主题、背景纹样开关，图形组（自动轮换 / 一 / 二 / 三）、
   组内上一张 / 下一张、自定义图片、恢复自动轮换
 
@@ -465,7 +468,7 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
 - 首次运行会联网取 AppImage runtime 并缓存到 `build/runtime-x86_64`，之后离线可用；
   若下载被网络中断，可手动把 runtime 放到该路径后重跑 `./pack.sh`
 - `./pack.sh --no-deps` 不打包系统库，体积小很多，但目标机须自备 GTK3
-- 版本号走环境变量：`VER=1.7.2 ./pack.sh`
+- 版本号走环境变量：`VER=1.7.3 ./pack.sh`
 
 ### 目录
 
@@ -483,6 +486,7 @@ luntib/
 │   ├── iconstyle.c/.h    统一风格圆形徽记小图标（cairo 现画 + 缓存）
 │   ├── jieqi.c/.h        二十四节气独立配置（jieqi.json，旧版兼容）
 │   ├── widget.c/.h       桌面挂件（置顶/工作区/隐藏/提示语/按类别过滤）
+│   ├── detailstyle.c/.h  当日详情独立字体/字号（detailstyle.json，仅详情栏与日视图）
 │   ├── widgetstyle.c/.h  浮窗 11 类组件独立样式（widgetstyle.json，留空继承主界面）
 │   ├── widgetdlg.c/.h    独立「浮窗（挂件）配置」页面
 │   ├── quotes.c/.h       提示语系统（多组多语言，按时段轮换）

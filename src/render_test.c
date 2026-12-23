@@ -13,6 +13,7 @@
 #include "quotes.h"
 #include "settingsdlg.h"
 #include "feststyle.h"
+#include "detailstyle.h"
 #include "todo.h"
 #include "tododlg.h"
 #include <gtk/gtk.h>
@@ -557,6 +558,22 @@ int main(int argc, char **argv) {
         gtk_widget_destroy(wg4);
         todo_free(ts);
         g_free(tpath);
+    }
+
+    /* ---- 15) 当日详情独立字体/字号：放大后 mainwin 整体仍不撑宽 ---- */
+    {
+        DetailStyleModel *ds = detailstyle_new(NULL);
+        detailstyle_set(ds, "", 20);
+        mainwin_style_changed(mw);
+        pump(10);
+        gtk_widget_queue_resize(mainwin_widget(mw));
+        pump(10);
+        snprintf(path, sizeof(path), "%s-main-detail-big.png", prefix);
+        dump_widget(mainwin_widget(mw), path, 1);
+        detailstyle_reset(ds);
+        mainwin_style_changed(mw);
+        pump(6);
+        detailstyle_free(ds);
     }
 
     mainwin_destroy(mw);

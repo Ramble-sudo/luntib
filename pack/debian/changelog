@@ -1,3 +1,12 @@
+luntib (1.7.3-1) unstable; urgency=medium
+
+  * 月视图农历节日、藏历节日与待办三行小图标左边缘与间距统一对齐，
+    消除待办按钮内边距造成的行间错位。
+  * 新增「当日详情」独立字体与基准字号设置（系统设置 → 显示与历法），
+    仅作用于右侧详情栏与日视图正文，不影响月视图格子；支持等比缩放与恢复默认。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Wed, 23 Dec 2026 20:45:00 +0800
+
 luntib (1.7.2-1) unstable; urgency=medium
 
   * 修复已完成待办仍显示「已逾期 N 小时」的问题：已完成任务统一显示「已完成」，
@@ -9,7 +18,7 @@ luntib (1.7.2-1) unstable; urgency=medium
 
  -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Wed, 23 Dec 2026 19:40:00 +0800
 
-luntib (1.7.2-1) unstable; urgency=medium
+luntib (1.7.1-1) unstable; urgency=medium
 
   * 修复「节日管理 → 类别管理」页「恢复默认 / 批量提醒… / 字体与颜色…」
     三个按钮点击无响应的问题（回调误把 NULL user_data 当控件读取）。

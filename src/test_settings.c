@@ -14,6 +14,7 @@
 #include "engine.h"
 #include "mainwin.h"
 #include "feststyle.h"
+#include "detailstyle.h"
 #include "widgetstyle.h"
 #include "iconstyle.h"
 #include "json.h"
@@ -470,6 +471,50 @@ int main(int argc, char **argv) {
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(jshow), TRUE);
             pump(3);
         }
+        /* 当日详情独立字体与字号 */
+        GtkWidget *dfont = sd ? find_by_name(sd, "detailfont") : NULL;
+        CHECK(dfont != NULL, "显示与历法含「当日详情」独立字体输入框");
+        if (dfont) {
+            gtk_entry_set_text(GTK_ENTRY(dfont), "Noto Sans CJK SC");
+            pump(3);
+            char *dp = g_build_filename(g_get_user_config_dir(), "luntib",
+                                        "detailstyle.json", NULL);
+            char *dt = NULL;
+            if (g_file_get_contents(dp, &dt, NULL, NULL) && dt) {
+                Json *dj = json_parse(dt, NULL, 0);
+                CHECK(dj && strcmp(json_get_str(dj, "font"), "Noto Sans CJK SC") == 0,
+                      "当日详情独立字体写入 detailstyle.json");
+                if (dj) json_free(dj);
+                g_free(dt);
+            } else CHECK(0, "detailstyle.json 未写入");
+            g_free(dp);
+
+            GtkWidget *dsz = find_by_name(sd, "detailsize");
+            CHECK(dsz != NULL, "显示与历法含「当日详情」基准字号控件");
+            if (dsz) {
+                gtk_spin_button_set_value(GTK_SPIN_BUTTON(dsz), 18);
+                pump(3);
+                char *dp2 = g_build_filename(g_get_user_config_dir(), "luntib",
+                                             "detailstyle.json", NULL);
+                char *dt2 = NULL;
+                if (g_file_get_contents(dp2, &dt2, NULL, NULL) && dt2) {
+                    Json *dj = json_parse(dt2, NULL, 0);
+                    CHECK(dj && json_get_int(dj, "size") == 18,
+                          "当日详情基准字号写入 detailstyle.json");
+                    if (dj) json_free(dj);
+                    g_free(dt2);
+                } else CHECK(0, "detailstyle.json 未写入字号");
+                g_free(dp2);
+            }
+            GtkWidget *drst = find_button_by_label(sd, "恢复默认");
+            if (drst) {
+                /* 只触发「当日详情」区块里的恢复默认按钮（首个即它） */
+                gtk_button_clicked(GTK_BUTTON(drst));
+                pump(3);
+                CHECK(strcmp(gtk_entry_get_text(GTK_ENTRY(dfont)), "") == 0,
+                      "当日详情「恢复默认」清空字体");
+            }
+        }
         if (sd) gtk_widget_hide(sd);
         pump(2);
     }
@@ -615,6 +660,29 @@ int main(int argc, char **argv) {
                                      "widgetstyle.json", NULL);
         g_file_set_contents(wp2, "{\"styles\":{}}\n", -1, NULL);
         g_free(wp2);
+    }
+
+    /* 详情独立样式 CSS：只覆盖 #detail / #daydetail，不触及月视图格子 */
+    {
+        char *dp = g_build_filename(cfg, "luntib", "detailstyle-test.json", NULL);
+        DetailStyleModel *ds = detailstyle_new(dp);
+        char *empty = detailstyle_make_css(ds);
+        CHECK(empty && empty[0] == 0, "当日详情未配置时不输出覆盖 CSS");
+        g_free(empty);
+        detailstyle_set(ds, "KaiTi", 18);
+        char *css = detailstyle_make_css(ds);
+        CHECK(css && strstr(css, "#detail label") && strstr(css, "#daydetail label"),
+              "当日详情 CSS 覆盖右侧详情栏与日视图正文");
+        CHECK(css && !strstr(css, "#cell") && !strstr(css, "#w"),
+              "当日详情 CSS 不触及月视图格子与浮窗");
+        CHECK(css && strstr(css, "KaiTi") && strstr(css, "font-size:"),
+              "当日详情 CSS 含自定义字体与缩放字号");
+        CHECK(detailstyle_scale(ds) > 1.0, "基准字号 18px 产生大于 1 的缩放系数");
+        g_free(css);
+        detailstyle_reset(ds);
+        CHECK(!detailstyle_configured(ds), "当日详情恢复默认后回到未配置状态");
+        detailstyle_free(ds);
+        g_free(dp);
     }
 
     mainwin_destroy(mw);

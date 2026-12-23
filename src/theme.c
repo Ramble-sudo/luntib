@@ -123,9 +123,9 @@ char *theme_make_css(const Theme *t) {
         "#cellfest.han { color: %s; }\n"
         "#cellfest.quiet { font-style: italic; opacity: 0.62; }\n"
         /* 三视图待办：月历仅图标、周历图标+标题、日视图图标+标题+概要 */
-        "#celltodos { margin-top: 2px; min-width: 0; }\n"
+        "#celltodos { margin-top: 1px; min-width: 0; }\n"
         "#celltodo, #celltodo-full { background: transparent; border: none;"
-        "  box-shadow: none; padding: 0 1px; margin: 0; font-size: 11px;"
+        "  box-shadow: none; padding: 0; margin: 0; font-size: 11px;"
         "  font-weight: bold; min-height: 0; min-width: 0;"
         "  font-family: sans-serif; }\n"
         "#celltodo-full { font-size: 9.5px; font-weight: normal; }\n"
