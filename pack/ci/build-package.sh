@@ -66,17 +66,31 @@ export_src() {
         | tar -x -C "$dst"
 }
 
+# 优先从当前 checkout 用 git archive 生成源码 tarball：CI 检出的就是该 tag，
+# 内容与 GitHub tag tarball 一致，且绕开 codeload 偶发 502 / 限流；
+# 仅当 HEAD 版本与目标版本不一致（例如网页版回退旧版）才联网下载。
+prepare_tarball() {
+    local ver="$1" out="$2" head_ver
+    head_ver="$(grep -m1 '^pkgver=' pack/arch/PKGBUILD 2>/dev/null | cut -d= -f2)"
+    if [ "$head_ver" = "$ver" ] &&
+       git -c safe.directory='*' archive --format=tar.gz \
+           --prefix="luntib-$ver/" HEAD -o "$out" 2>/dev/null; then
+        say "已从当前源码生成 $out（免下载）"
+        return 0
+    fi
+    say "下载 tag tarball ……"
+    curl -fsSL --retry 3 --retry-delay 2 -o "$out" \
+      "https://github.com/Ramble-sudo/luntib/archive/refs/tags/v$ver.tar.gz" \
+      || die "源码下载失败"
+}
+
 case "$PLATFORM" in
   arch)
     command -v makepkg >/dev/null || die "缺少 makepkg"
-    # 预下载 tag tarball 到本地，避免 makepkg 在 CI 容器内联网下载/竞态。
     # 文件名两个 PKGBUILD 都统一用 v$VER.tar.gz（与 RPM 一致）。
     ARCH_TARBALL="$PWD/v$VER.tar.gz"
     if [ ! -f "$ARCH_TARBALL" ]; then
-      say "下载 tag tarball ……"
-      curl -fsSL --retry 3 --retry-delay 2 -o "$ARCH_TARBALL" \
-        "https://github.com/Ramble-sudo/luntib/archive/refs/tags/v$VER.tar.gz" \
-        || die "源码下载失败"
+      prepare_tarball "$VER" "$ARCH_TARBALL"
     fi
     if [ "$COMPONENT" = desktop ]; then
       WDIR="build/arch-desktop-$VER"
@@ -126,10 +140,8 @@ case "$PLATFORM" in
     # 文件名必须与 spec 的 Source0 URL basename 一致（v$VER.tar.gz），
     # 否则 rpmbuild 找不到 Source0 会自行联网重下，CI 容器内易失败。
     TARBALL="$RPMTOP/SOURCES/v$VER.tar.gz"
-    say "下载源码 tarball 到 SOURCES ……"
-    curl -fsSL --retry 3 --retry-delay 2 -o "$TARBALL" \
-      "https://github.com/Ramble-sudo/luntib/archive/refs/tags/v$VER.tar.gz" \
-      || die "源码下载失败"
+    say "准备源码 tarball 到 SOURCES ……"
+    prepare_tarball "$VER" "$TARBALL"
     if [ "$COMPONENT" = desktop ]; then
       cp pack/rpm/luntib.spec "$RPMTOP/SPECS/"
       rpmbuild --define "_topdir $RPMTOP" -ba "$RPMTOP/SPECS/luntib.spec"

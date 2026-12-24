@@ -29,7 +29,7 @@ luntib-web/
 | --- | --- | --- | --- |
 | Arch | PKGBUILD `depends=()` / `optdepends=()` | `yay -S luntib` / `makepkg -si` | pacman 自动装 gtk3 / appindicator / libnotify / duktape / librsvg；xfce4-panel 提供 Panel 插件运行库 |
 | Debian | `debian/control` `Depends:` | `sudo apt install ./luntib_1.10.0-1_amd64.deb` | apt 自动装 libgtk-3-0 / libayatana-appindicator3-1 / libnotify4 / libduktape207 / libxfce4panel-2.0-4 / librsvg2-2 |
-| Fedora | spec `Requires:` | `sudo dnf install ./luntib-1.10.0-1.fcXX.x86_64.rpm` | dnf 自动装 gtk3 / libayatana-appindicator-gtk3 / libnotify / duktape / libxfce4panel / librsvg2 |
+| Fedora | spec `Requires:` | `sudo dnf install ./luntib-1.10.0-1.fcXX.x86_64.rpm` | dnf 自动装 gtk3 / libayatana-appindicator-gtk3 / libnotify / duktape / xfce4-panel / librsvg2 |
 | openSUSE | 同 spec | `sudo zypper install ./luntib-1.10.0-1.x86_64.rpm` | zypper 自动解析 Requires |
 
 网页版依赖更轻：三个平台都只需 `xdg-utils`（提供 `xdg-open`），浏览器由用户自选，

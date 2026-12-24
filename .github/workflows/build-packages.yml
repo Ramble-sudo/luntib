@@ -127,7 +127,7 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             git dpkg-dev debhelper pkg-config \
-            libgtk-3-dev libayatana-appindicator3-dev libnotify-dev libxfce4panel-2.4-dev duktape-dev
+            libgtk-3-dev libayatana-appindicator3-dev libnotify-dev libxfce4panel-2.0-dev duktape-dev
       - name: 构建
         run: bash pack/ci/build-package.sh deb desktop "${{ steps.ver.outputs.ver }}"
       - name: 上传产物
@@ -170,7 +170,7 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False \
             git curl rpm-build gcc pkgconf-pkg-config tzdata \
-            gtk3-devel libayatana-appindicator-gtk3-devel libnotify-devel libxfce4panel-devel duktape-devel
+            gtk3-devel libayatana-appindicator-gtk3-devel libnotify-devel xfce4-panel-devel duktape-devel
       - name: 构建
         run: bash pack/ci/build-package.sh rpm desktop "${{ steps.ver.outputs.ver }}"
       - name: 上传产物

@@ -17,12 +17,11 @@ BuildRequires:  pkgconf-pkg-config
 BuildRequires:  gtk3-devel
 BuildRequires:  libayatana-appindicator-gtk3-devel
 BuildRequires:  libnotify-devel
-BuildRequires:  libxfce4panel-devel
+BuildRequires:  xfce4-panel-devel
 BuildRequires:  duktape-devel
 Requires:       gtk3
 Requires:       libayatana-appindicator-gtk3
 Requires:       libnotify
-Requires:       libxfce4panel
 Requires:       duktape
 Requires:       librsvg2
 Requires:       hicolor-icon-theme

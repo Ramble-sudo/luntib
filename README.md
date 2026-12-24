@@ -197,7 +197,7 @@ chmod +x luntib-1.10.0-x86_64.AppImage
 
 ### 方式二：发行版原生包（推荐，自动装依赖）
 
-原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、libxfce4panel、duktape 等依赖会自动装好**，
+原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、xfce4-panel、duktape 等依赖会自动装好**，
 并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
 `v1.10.0` 同时发布，可一起装。
 
@@ -218,8 +218,8 @@ chmod +x luntib-1.10.0-x86_64.AppImage
 | 发行版 | 安装命令 |
 | --- | --- |
 | Arch / Manjaro | `sudo pacman -S base-devel gtk3 libayatana-appindicator duktape libnotify xfce4-panel` |
-| Debian / Ubuntu | `sudo apt install build-essential libgtk-3-dev libayatana-appindicator3-dev duktape-dev libnotify-dev libxfce4panel-2.4-dev` |
-| Fedora | `sudo dnf install gcc gtk3-devel libayatana-appindicator-gtk3-devel duktape-devel libnotify-devel libxfce4panel-devel` |
+| Debian / Ubuntu | `sudo apt install build-essential libgtk-3-dev libayatana-appindicator3-dev duktape-dev libnotify-dev libxfce4panel-2.0-dev` |
+| Fedora | `sudo dnf install gcc gtk3-devel libayatana-appindicator-gtk3-devel duktape-devel libnotify-devel xfce4-panel-devel` |
 
 ```bash
 ./build.sh              # 编译，产出 ./luntib 与 build/libluntib-panel.so

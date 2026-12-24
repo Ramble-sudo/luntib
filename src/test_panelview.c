@@ -1,9 +1,13 @@
 /* test_panelview.c —— XFCE Panel 插件显示配置测试 */
 #include "panelview.h"
 #include "feststyle.h"
+#include "filemtime.h"
 #include <glib/gstdio.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 
 static int g_fail = 0;
 #define CHECK(cond, msg) do { \
@@ -82,6 +86,23 @@ int main(void) {
     CHECK(c->interval_ms == 60 && c->font_size == 0 && c->click_action == 0 &&
           c->color[0] == 0, "越界数值与非法颜色回退默认");
     CHECK(!panelview_reload_if_changed(pv), "未改动时不重复重载");
+
+    /* 模拟低精度 mtime 文件系统（如 overlayfs 秒级粒度）：外部改写内容后
+     * 把 mtime 强行恢复为旧值，仅凭内容比对也必须检测到变化。 */
+    gint64 old_mtime = luntib_file_mtime(path);
+    g_file_set_contents(path, "{\"show\":{\"tibetan\":0},\"scroll\":false}\n", -1, NULL);
+    struct timespec ts[2] = {
+        { .tv_sec = (time_t)(old_mtime / G_USEC_PER_SEC),
+          .tv_nsec = (long)((old_mtime % G_USEC_PER_SEC) * 1000) },
+        { .tv_sec = (time_t)(old_mtime / G_USEC_PER_SEC),
+          .tv_nsec = (long)((old_mtime % G_USEC_PER_SEC) * 1000) }
+    };
+    utimensat(AT_FDCWD, path, ts, 0);
+    CHECK(luntib_file_mtime(path) == old_mtime, "已伪造 mtime 不变");
+    CHECK(panelview_reload_if_changed(pv), "mtime 不变但内容变化仍能触发重载");
+    c = panelview_get(pv);
+    CHECK(!c->show[PANELVIEW_TIBETAN] && !c->scroll, "内容变化已读入");
+    CHECK(!panelview_reload_if_changed(pv), "重载后不再重复触发");
 
     printf("\n[4] 恢复默认与颜色校验\n");
     panelview_reset(pv);

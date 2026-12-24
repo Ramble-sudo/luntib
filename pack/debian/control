@@ -7,7 +7,7 @@ Build-Depends: debhelper-compat (= 13),
                libgtk-3-dev,
                libayatana-appindicator3-dev,
                libnotify-dev,
-               libxfce4panel-2.4-dev,
+               libxfce4panel-2.0-dev,
                duktape-dev
 Standards-Version: 4.6.2
 Homepage: https://github.com/Ramble-sudo/luntib

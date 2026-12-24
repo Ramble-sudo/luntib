@@ -14,6 +14,7 @@ struct PanelViewModel {
     char *path;
     PanelViewCfg cfg;
     gint64 mtime;
+    char *text;        /* 上次载入/保存的原文，mtime 精度不足时兜底比对内容 */
 };
 
 static const char *item_ids[PANELVIEW_ITEM_COUNT] = {
@@ -126,9 +127,14 @@ static void cfg_load(PanelViewModel *pv) {
     panelview_cfg_defaults(&pv->cfg);
     char *txt = NULL;
     if (!g_file_get_contents(pv->path, &txt, NULL, NULL) || !txt) {
+        g_free(txt);
+        g_free(pv->text);
+        pv->text = NULL;
         pv->mtime = luntib_file_mtime(pv->path);
         return;
     }
+    g_free(pv->text);
+    pv->text = g_strdup(txt);
     Json *root = json_parse(txt, NULL, 0);
     if (root) {
         const char *v;
@@ -211,6 +217,8 @@ static void cfg_save(PanelViewModel *pv) {
     g_free(sep_esc);
     g_free(font_esc);
     g_file_set_contents(pv->path, b->str, (gssize)b->len, NULL);
+    g_free(pv->text);
+    pv->text = g_strdup(b->str);
     g_string_free(b, TRUE);
     pv->mtime = luntib_file_mtime(pv->path);
 }
@@ -224,6 +232,7 @@ PanelViewModel *panelview_new(const char *path) {
 
 void panelview_free(PanelViewModel *pv) {
     if (!pv) return;
+    g_free(pv->text);
     g_free(pv->path);
     g_free(pv);
 }
@@ -235,7 +244,15 @@ const PanelViewCfg *panelview_get(PanelViewModel *pv) {
 gboolean panelview_reload_if_changed(PanelViewModel *pv) {
     if (!pv) return FALSE;
     gint64 now = luntib_file_mtime(pv->path);
-    if (now == pv->mtime) return FALSE;
+    /* 某些文件系统（overlayfs / 低精度时钟）mtime 粒度可粗到 1 秒，
+     * 同一秒内连续写入会导致 mtime 不变而漏检；再比对一次原文内容兜底。 */
+    char *cur = NULL;
+    gboolean ok = g_file_get_contents(pv->path, &cur, NULL, NULL);
+    gboolean content_changed = ok
+        ? (g_strcmp0(cur, pv->text) != 0)
+        : (pv->text != NULL);
+    g_free(cur);
+    if (now == pv->mtime && !content_changed) return FALSE;
     cfg_load(pv);
     return TRUE;
 }
