@@ -277,7 +277,11 @@ install-panel)
     [ -f build/libluntib-panel.so ] || { echo "Panel 插件编译失败或缺少依赖" >&2; exit 1; }
     PREFIX="${PREFIX:-/usr}"
     LIBDIR="$(pkg-config --variable=libdir "$PANEL_PKG" 2>/dev/null || echo /usr/lib)"
-    PANEL_DIR="$PREFIX/${LIBDIR#/}/xfce4/panel/plugins"
+    # LIBDIR 通常为 /usr/lib 或 /usr/lib64（Debian 为 /usr/lib/<triplet>）；
+    # PREFIX 在打包场景已是 "$pkgdir/usr"，故去掉 LIBDIR 的 /usr 前缀再拼接，
+    # 避免出现 .../usr/usr/lib 重复目录。
+    RELLIB="${LIBDIR#/usr}"
+    PANEL_DIR="$PREFIX/${RELLIB#/}/xfce4/panel/plugins"
     DESK_DIR="$PREFIX/share/xfce4/panel/plugins"
     install -d "$PANEL_DIR" "$DESK_DIR"
     install -m755 build/libluntib-panel.so "$PANEL_DIR/libluntib-panel.so"
