@@ -12,6 +12,7 @@
 typedef struct WidgetCfgDlg WidgetCfgDlg;
 
 WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb_data);
+void widgetdlg_set_owner_ptr(WidgetCfgDlg *d, WidgetCfgDlg **owner);
 void widgetdlg_present(WidgetCfgDlg *d);
 void widgetdlg_destroy(WidgetCfgDlg *d);
 void widgetdlg_refresh_theme(WidgetCfgDlg *d, const char *id);

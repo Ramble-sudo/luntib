@@ -93,6 +93,13 @@ static void click(GtkWidget *b) {
     g_signal_emit_by_name(b, "clicked");
 }
 
+/* 从统计标签「共 N 项 · 完成 X 项 · 未完成 Y 项」里取总数 */
+static int parse_total(const char *s) {
+    if (!s) return -1;
+    const char *p = strstr(s, "共 ");
+    return p ? atoi(p + 3) : -1;
+}
+
 static int g_notify_count = 0;
 static gboolean g_notify_ok = TRUE;   /* 模拟通知发送失败（libnotify 未初始化） */
 static char g_notify_body[1024] = "";
@@ -126,16 +133,12 @@ int main(int argc, char **argv) {
     if (!win) { mainwin_destroy(mw); engine_free(e); return 1; }
 
     printf("\n[2] 在对话框里新建待办\n");
-    /* 表单在右侧 tdpanel 的最后一个：按顺序拿 entry：(0)标题 (1)概要 (2)日期 */
-    GList *entries = NULL;
-    collect_entries(win, &entries);
-    CHECK(g_list_length(entries) >= 3, "表单含标题/概要/日期输入框");
-    GtkWidget *e_title = g_list_nth_data(entries, 0);
-    GtkWidget *e_sum = g_list_nth_data(entries, 1);
-    GtkWidget *e_date = g_list_nth_data(entries, 2);
+    /* 表单输入框按专用名称定位，避免与顶部搜索框混淆 */
+    GtkWidget *e_title = find_named(win, "tdform_title");
+    GtkWidget *e_sum = find_named(win, "tdform_summary");
+    GtkWidget *e_date = find_named(win, "tdform_date");
     GtkWidget *tv = find_textview(win);
     CHECK(e_title && e_sum && e_date && tv, "标题/概要/日期/详述控件齐全");
-    g_list_free(entries);
 
     gtk_entry_set_text(GTK_ENTRY(e_title), "写周报");
     gtk_entry_set_text(GTK_ENTRY(e_sum), "给本周工作收个尾");
@@ -235,6 +238,16 @@ int main(int argc, char **argv) {
                 CHECK(strcmp(st, "任务 <A&B> 说明") == 0,
                       "概要原文显示（没有二次转义成 &amp; / &lt;）");
                 CHECK(strcmp(tt, "写周报") == 0, "标题原文显示");
+                GtkWidget *bd = find_named(dw, "tddetailbody");
+                CHECK(ttl && gtk_label_get_selectable(GTK_LABEL(ttl)) &&
+                      sum && gtk_label_get_selectable(GTK_LABEL(sum)) &&
+                      bd && gtk_label_get_selectable(GTK_LABEL(bd)),
+                      "待办详情标题/概要/详述均可选中复制");
+                GList *dws = NULL, *cur = NULL;
+                collect_name(dw, "tdcopybtn", &cur);
+                (void)dws;
+                CHECK(cur != NULL, "详情弹窗提供「复制内容」按钮");
+                g_list_free(cur);
                 gtk_dialog_response(GTK_DIALOG(dw), GTK_RESPONSE_CLOSE);
                 pump(4);
                 CHECK(find_window("待办详情") == NULL, "点关闭后详情弹窗销毁");
@@ -433,6 +446,135 @@ int main(int argc, char **argv) {
         todoview_free(tv2);
         g_unlink(vp);
         g_free(vp);
+    }
+
+    printf("\n[8c] 范围查看 / 关键字搜索 / 过滤 / 批量管理\n");
+    {
+        TodoStore *ts = todo_new(todo_default_path());
+        TodoExtra x;
+        todo_extra_default(&x);
+        snprintf(x.date, sizeof(x.date), "2026-12-20");
+        char *id1 = todo_add_full(ts, "诗词测验", "李白", "静夜思全文", &x);
+        snprintf(x.date, sizeof(x.date), "2026-12-15");
+        snprintf(x.due_date, sizeof(x.due_date), "2026-12-28");
+        x.type = TODO_LONGTERM;
+        char *id2 = todo_add_full(ts, "长期计划", "年度", "完成项目", &x);
+        todo_extra_default(&x);
+        x.type = TODO_RECURRING;
+        x.cal = TODO_CAL_SOLAR;
+        snprintf(x.from_md, sizeof(x.from_md), "12-01");
+        snprintf(x.to_md, sizeof(x.to_md), "12-31");
+        char *id3 = todo_add_full(ts, "每年体检", "年度体检", "", &x);
+        todo_free(ts);
+
+        /* 找到筛选栏控件 */
+        GtkWidget *cb_range = find_named(win, "tdrange");
+        GtkWidget *e_search = find_named(win, "tdsearch");
+        GtkWidget *cb_ftype = find_named(win, "tdftype");
+        GtkWidget *cb_fdone = find_named(win, "tdfdone");
+        CHECK(cb_range && e_search && cb_ftype && cb_fdone,
+              "筛选栏含范围/搜索/类型/状态四个控件");
+
+        GtkWidget *cnt = find_named(win, "tdcount");
+        /* 按周：2026-12-13~12-19，命中 写周报 + 长期计划 + 每年体检 */
+        if (cb_range) gtk_combo_box_set_active(GTK_COMBO_BOX(cb_range), 1);
+        pump(4);
+        const char *ct = cnt ? gtk_label_get_text(GTK_LABEL(cnt)) : "";
+        CHECK(strstr(ct, "共 3 项") != NULL, "按周查看统计本周所有待办与完成情况");
+        printf("     按周统计: %s\n", ct ? ct : "(null)");
+
+        /* 按月：全部 4 条都落入 12 月 */
+        if (cb_range) gtk_combo_box_set_active(GTK_COMBO_BOX(cb_range), 2);
+        pump(4);
+        ct = cnt ? gtk_label_get_text(GTK_LABEL(cnt)) : "";
+        printf("     按月统计: %s\n", ct);
+        int month_n = parse_total(ct);
+        CHECK(month_n >= 4, "按月查看包含当月长期与循环待办");
+
+        /* 关键字搜索命中详述中的「静夜思」 */
+        if (e_search) gtk_entry_set_text(GTK_ENTRY(e_search), "静夜思");
+        pump(4);
+        ct = cnt ? gtk_label_get_text(GTK_LABEL(cnt)) : "";
+        CHECK(strstr(ct, "共 1 项") != NULL, "关键字搜索覆盖详述内容");
+        if (e_search) gtk_entry_set_text(GTK_ENTRY(e_search), "");
+        pump(4);
+
+        /* 过滤：仅长期任务 */
+        if (cb_ftype) gtk_combo_box_set_active(GTK_COMBO_BOX(cb_ftype), 2);
+        pump(4);
+        ct = cnt ? gtk_label_get_text(GTK_LABEL(cnt)) : "";
+        CHECK(strstr(ct, "共 1 项") != NULL, "按任务类型过滤（长期任务）");
+        if (cb_ftype) gtk_combo_box_set_active(GTK_COMBO_BOX(cb_ftype), 0);
+        pump(4);
+
+        /* 过滤：仅已完成（写周报在 [3] 已勾选） */
+        if (cb_fdone) gtk_combo_box_set_active(GTK_COMBO_BOX(cb_fdone), 2);
+        pump(4);
+        ct = cnt ? gtk_label_get_text(GTK_LABEL(cnt)) : "";
+        printf("     状态过滤: %s\n", ct);
+        CHECK(strstr(ct, "未完成 0 项") != NULL && strstr(ct, "共 1 项") == NULL,
+              "按完成状态过滤（只显示已完成）");
+        if (cb_fdone) gtk_combo_box_set_active(GTK_COMBO_BOX(cb_fdone), 0);
+        pump(4);
+
+        /* 批量：进入批量模式、全选、标记完成、再标记未完成 */
+        GtkWidget *bbtn = find_named(win, "tdbatchbar");
+        GtkWidget *batch_toggle = find_named(win, "tdbatchtoggle");
+        CHECK(batch_toggle != NULL, "存在「批量管理」切换按钮");
+        if (batch_toggle) click(batch_toggle);
+        pump(4);
+        CHECK(bbtn && gtk_widget_get_visible(bbtn), "批量工具栏进入批量模式后显示");
+
+        GtkWidget *allb = find_named(win, "tdbatchall");
+        GtkWidget *bdone = find_named(win, "tdbatchdone");
+        GtkWidget *bundone = find_named(win, "tdbatchundone");
+        GtkWidget *bdue = find_named(win, "tdbatchdue");
+        GtkWidget *bdel = find_named(win, "tdbatchdel");
+        CHECK(allb && bdone && bundone && bdue && bdel,
+              "批量工具栏含全选/完成/未完成/改期限/删除");
+        if (allb) click(allb);
+        pump(4);
+        GtkWidget *bnum = find_named(win, "tdbatchcount");
+        const char *bs = bnum ? gtk_label_get_text(GTK_LABEL(bnum)) : "";
+        printf("     批量全选: %s\n", bs);
+        char want[32];
+        snprintf(want, sizeof(want), "已选 %d 项", month_n);
+        CHECK(bs && strstr(bs, want) != NULL, "批量全选覆盖当前范围全部待办");
+        if (bdone) click(bdone);
+        pump(4);
+        {
+            TodoStore *ts = todo_new(todo_default_path());
+            int done_n = 0;
+            for (int i = 0; i < todo_count(ts); i++)
+                if (todo_get(ts, i)->done) done_n++;
+            CHECK(done_n >= 4, "批量标记完成写入全部所选待办");
+            todo_free(ts);
+        }
+        if (allb) click(allb);   /* 重新全选 */
+        pump(4);
+        if (bundone) click(bundone);
+        pump(4);
+        {
+            TodoStore *ts = todo_new(todo_default_path());
+            int done_n = 0;
+            for (int i = 0; i < todo_count(ts); i++)
+                if (todo_get(ts, i)->done) done_n++;
+            CHECK(done_n == 0, "批量标记未完成写入全部所选待办");
+            todo_free(ts);
+        }
+
+        /* 恢复默认筛选与视图状态 */
+        if (batch_toggle) click(batch_toggle);
+        if (cb_range) gtk_combo_box_set_active(GTK_COMBO_BOX(cb_range), 0);
+        pump(4);
+        /* 清理本段新增的三条 */
+        {
+            TodoStore *ts = todo_new(todo_default_path());
+            todo_remove(ts, id1 ? id1 : "");
+            todo_remove(ts, id2 ? id2 : "");
+            todo_remove(ts, id3 ? id3 : "");
+            todo_free(ts);
+        }
     }
 
     printf("\n[9] 独立「浮窗（挂件）配置」页面\n");

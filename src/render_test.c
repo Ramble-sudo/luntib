@@ -22,6 +22,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* 按控件名递归查找（用于渲染验证特定交互态） */
+static GtkWidget *find_named(GtkWidget *root, const char *name) {
+    if (!root) return NULL;
+    const char *n = gtk_widget_get_name(root);
+    if (n && strcmp(n, name) == 0) return root;
+    if (!GTK_IS_CONTAINER(root)) return NULL;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    GtkWidget *hit = NULL;
+    for (GList *i = ch; i && !hit; i = i->next)
+        hit = find_named(GTK_WIDGET(i->data), name);
+    g_list_free(ch);
+    return hit;
+}
+
 /* 把控件画到 PNG。bg 决定底色：0=深色棋盘（看透明/圆角），1=浅色（看排版） */
 static void dump_widget(GtkWidget *w, const char *path, int light) {
     GtkAllocation alloc;
@@ -534,6 +548,22 @@ int main(int argc, char **argv) {
         pump(6);
         snprintf(path, sizeof(path), "%s-tododlg.png", prefix);
         dump_widget(tododlg_window(td), path, 1);
+
+        /* 14b-2) 按月范围 + 批量工具栏（全选态） */
+        {
+            GtkWidget *tdw = tododlg_window(td);
+            GtkWidget *cr = find_named(tdw, "tdrange");
+            GtkWidget *bb = find_named(tdw, "tdbatchtoggle");
+            if (cr) gtk_combo_box_set_active(GTK_COMBO_BOX(cr), 2);
+            if (bb) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bb), TRUE);
+            gtk_widget_queue_resize(tdw);
+            pump(8);
+            snprintf(path, sizeof(path), "%s-tododlg-batch.png", prefix);
+            dump_widget(tdw, path, 1);
+            if (bb) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bb), FALSE);
+            if (cr) gtk_combo_box_set_active(GTK_COMBO_BOX(cr), 0);
+            pump(4);
+        }
 
         /* 14c) 详情弹窗（Markdown 渲染）。在独立主循环里展示再截图 */
         todo_detail_dialog(ts, t1, NULL, NULL, NULL);

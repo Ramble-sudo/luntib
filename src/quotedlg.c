@@ -475,6 +475,14 @@ static void rebuild_groups(QuoteDlg *d) {
         /* 组名按钮：点击选中该组，选中态加 on 类高亮 */
         GtkWidget *sel = gtk_button_new_with_label(quotes_group_name(d->q, gi));
         gtk_widget_set_name(sel, "qselect");
+        /* 组名统一左对齐，配合右侧类别标签排成整齐两列 */
+        {
+            GtkWidget *slab = gtk_bin_get_child(GTK_BIN(sel));
+            if (slab && GTK_IS_LABEL(slab)) {
+                gtk_label_set_xalign(GTK_LABEL(slab), 0.0);
+                gtk_label_set_ellipsize(GTK_LABEL(slab), PANGO_ELLIPSIZE_END);
+            }
+        }
         g_object_set_data(G_OBJECT(sel), "gi", GINT_TO_POINTER(gi));
         g_signal_connect(sel, "clicked", G_CALLBACK(on_group_clicked), d);
         if (gi == d->sel_group) {
@@ -657,9 +665,12 @@ static void on_import_text(GtkButton *b, gpointer data) {
     gtk_container_set_border_width(GTK_CONTAINER(box), 12);
     gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
 
-    char hint[256];
+    char hint[512];
     snprintf(hint, sizeof(hint),
-        "导入到组「%s」：条目之间用单独一行 --- 分隔；条目内部换行会保留（适合整首诗词）",
+        "导入到组「%s」：条目间用单独一行 --- 分隔。每条可另起一行写 "
+        "「作品/标题/典籍：…」「作者：…」，或末行落款「—— 作者《作品》」；"
+        "其余行保留为正文（适合整首诗词、佛语偈颂）。\n"
+        "例：\n春有百花秋有月，夏有凉风冬有雪\n《颂平常心是道》\n作者：无门慧开",
         gname);
     GtkWidget *hl = gtk_label_new(hint);
     gtk_widget_set_name(hl, "qlabel");
@@ -1018,7 +1029,7 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
 
     GtkWidget *lh = gtk_label_new("语料组");
     gtk_widget_set_name(lh, "qhead");
-    gtk_label_set_xalign(GTK_LABEL(lh), 0.0);
+    gtk_label_set_xalign(GTK_LABEL(lh), 0.5);
     gtk_box_pack_start(GTK_BOX(left), lh, FALSE, FALSE, 0);
 
     GtkWidget *lsw = gtk_scrolled_window_new(NULL, NULL);
@@ -1129,7 +1140,8 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
         "从文本或 .txt 文件批量导入到当前选中的组：条目之间用单独一行 --- 分隔");
     g_signal_connect(bimp, "clicked", G_CALLBACK(on_import_text), d);
     gtk_box_pack_start(GTK_BOX(improw), bimp, FALSE, FALSE, 0);
-    GtkWidget *imp_hint = gtk_label_new("条目间用单独一行 --- 分隔，条目内可多行（诗词）");
+    GtkWidget *imp_hint = gtk_label_new(
+        "条目间单独一行 --- 分隔；条目内另起一行写「作者：」「作品：」或末行「—— 作者《作品》」区分出处与作者");
     gtk_widget_set_name(imp_hint, "qlabel");
     gtk_label_set_xalign(GTK_LABEL(imp_hint), 0.0);
     gtk_box_pack_start(GTK_BOX(improw), imp_hint, TRUE, TRUE, 0);

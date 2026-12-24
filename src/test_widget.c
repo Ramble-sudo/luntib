@@ -1160,12 +1160,27 @@ int main(int argc, char **argv) {
         TodoViewModel *tv = todoview_new(NULL);
         const TodoViewCfg *c = todoview_get(tv);
         CHECK(c && c->title_wrap == 12, "待办标题默认 12 字（默认与限期同行）");
+        CHECK(c && c->check_scale == 1.0, "待办复选框默认缩放 1.0（约 15px）");
         TodoViewCfg mod = *c;
         mod.title_wrap = 8;
+        mod.check_scale = 1.25;
         todoview_set(tv, &mod);
         TodoViewModel *tv2 = todoview_new(NULL);
         CHECK(todoview_get(tv2)->title_wrap == 8, "换行字数阈值落盘后读回一致");
+        CHECK(todoview_get(tv2)->check_scale == 1.25, "复选框缩放系数落盘后读回一致");
+        {
+            const Theme *th = theme_default();
+            char *css = theme_make_dialog_css_scale(th, 1.25);
+            char *css0 = theme_make_dialog_css(th);
+            CHECK(css && strstr(css, "font-size: 16.2px") &&
+                  strstr(css, "min-height: 1.15em"),
+                  "复选框尺寸随标题字号按 1.15em 自动缩放");
+            CHECK(css0 && strstr(css0, "font-size: 13.0px"),
+                  "默认复选框字号 13px（方框约 15px，比原 20px 更协调）");
+            g_free(css); g_free(css0);
+        }
         mod.title_wrap = 12;
+        mod.check_scale = 1.0;
         todoview_set(tv, &mod);
         todoview_free(tv); todoview_free(tv2);
     }
@@ -1207,6 +1222,49 @@ int main(int argc, char **argv) {
         }
         if (p) json_free(p);
         free(pj);
+    }
+
+    printf("\n[W] 提示语批量导入自动识别作品/出处与作者\n");
+    {
+        char *qp = g_build_filename(g_get_user_config_dir(), "luntib", "quotes.json", NULL);
+        g_unlink(qp);
+        Quotes *q = quotes_new(qp);
+        int gi = quotes_group_add(q, "诗词测试");
+        quotes_group_set_category(q, gi, QUOTES_CAT_POEM);
+        const char *sample =
+            "春有百花秋有月，夏有凉风冬有雪\n《颂平常心是道》\n作者：无门慧开\n"
+            "---\n"
+            "菩提本无树，明镜亦非台\n—— 惠能《六祖坛经》\n"
+            "---\n"
+            "但愿人长久，千里共婵娟\n标题：水调歌头\n作者：苏轼\n";
+        int n = quotes_import_text(q, gi, sample);
+        CHECK(n == 3, "诗词/偈颂三段文本成功导入为 3 条");
+        if (n == 3) {
+            const char *t0 = quotes_item_get(q, gi, 0);
+            const char *s0 = quotes_item_source(q, gi, 0);
+            const char *a0 = quotes_item_author(q, gi, 0);
+            printf("     导入1: text=[%s] source=[%s] author=[%s]\n",
+                   t0 ? t0 : "", s0 ? s0 : "", a0 ? a0 : "");
+            CHECK(t0 && strstr(t0, "春有百花") && !strstr(t0, "作者") &&
+                  s0 && strcmp(s0, "颂平常心是道") == 0 &&
+                  a0 && strcmp(a0, "无门慧开") == 0,
+                  "键值对形式识别《作品》与作者并剥离出正文");
+            const char *t1 = quotes_item_get(q, gi, 1);
+            const char *s1 = quotes_item_source(q, gi, 1);
+            const char *a1 = quotes_item_author(q, gi, 1);
+            CHECK(t1 && strstr(t1, "菩提本无树") && !strstr(t1, "——") &&
+                  s1 && strcmp(s1, "六祖坛经") == 0 &&
+                  a1 && strcmp(a1, "惠能") == 0,
+                  "末行落款「—— 作者《典籍》」自动拆分典籍与作者");
+            const char *s2 = quotes_item_source(q, gi, 2);
+            const char *a2 = quotes_item_author(q, gi, 2);
+            CHECK(s2 && strcmp(s2, "水调歌头") == 0 &&
+                  a2 && strcmp(a2, "苏轼") == 0,
+                  "「标题：」与「作者：」识别为诗词标题与作者");
+        }
+        quotes_free(q);
+        g_unlink(qp);
+        g_free(qp);
     }
 
     g_unlink(pos_file());

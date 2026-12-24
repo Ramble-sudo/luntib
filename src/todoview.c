@@ -41,12 +41,14 @@ gboolean todoview_valid_color(const char *color) {
 }
 
 #define TODOVIEW_DEFAULT_TITLE_WRAP 12
+#define TODOVIEW_DEFAULT_CHECK_SCALE 1.0
 
 static void cfg_defaults(TodoViewCfg *c) {
     memset(c, 0, sizeof(*c));
     c->deadline_mode = 0;
     c->precision = 0;
     c->title_wrap = TODOVIEW_DEFAULT_TITLE_WRAP;
+    c->check_scale = TODOVIEW_DEFAULT_CHECK_SCALE;
     for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++) c->show[i] = 1;
 }
 
@@ -84,6 +86,11 @@ static void cfg_load(TodoViewModel *tv) {
             int w = json_get_int(root, "title_wrap");
             if (w >= 0 && w <= 60) tv->cfg.title_wrap = w;
         }
+        if (json_get(root, "check_scale")) {
+            const Json *cs = json_get(root, "check_scale");
+            double v = json_num_value(cs);
+            if (v >= 0.6 && v <= 1.6) tv->cfg.check_scale = v;
+        }
         const Json *show = json_get(root, "show");
         if (show) {
             for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
@@ -103,9 +110,10 @@ static void cfg_save(TodoViewModel *tv) {
         "    \"daily\": \"%s\",\n    \"longterm\": \"%s\",\n"
         "    \"recurring\": \"%s\"\n  },\n"
         "  \"deadline_mode\": %d,\n  \"precision\": %d,\n"
-        "  \"title_wrap\": %d,\n  \"show\": {\n",
+        "  \"title_wrap\": %d,\n  \"check_scale\": %.2f,\n  \"show\": {\n",
         tv->cfg.color_daily, tv->cfg.color_longterm, tv->cfg.color_recurring,
-        tv->cfg.deadline_mode, tv->cfg.precision, tv->cfg.title_wrap);
+        tv->cfg.deadline_mode, tv->cfg.precision, tv->cfg.title_wrap,
+        tv->cfg.check_scale);
     for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
         g_string_append_printf(b, "    \"%s\": %d%s\n", show_keys[i],
                                tv->cfg.show[i] ? 1 : 0,
@@ -165,6 +173,8 @@ void todoview_set(TodoViewModel *tv, const TodoViewCfg *cfg) {
         tv->cfg.precision = 0;
     if (tv->cfg.title_wrap < 0 || tv->cfg.title_wrap > 60)
         tv->cfg.title_wrap = TODOVIEW_DEFAULT_TITLE_WRAP;
+    if (tv->cfg.check_scale < 0.6 || tv->cfg.check_scale > 1.6)
+        tv->cfg.check_scale = TODOVIEW_DEFAULT_CHECK_SCALE;
     for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
         tv->cfg.show[i] = tv->cfg.show[i] ? 1 : 0;
     cfg_save(tv);

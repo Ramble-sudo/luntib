@@ -117,11 +117,11 @@ char *theme_make_css(const Theme *t) {
         "#celltib { font-size: 11.5px; color: %s; }\n"
         "#cellfesticonrow { margin-top: 1px; min-width: 0; }\n"
         "#cellfesticon { min-width: 0; }\n"
-        "#cellfest { font-size: 11px; color: %s; }\n"
-        "#cellfest.tib { color: %s; }\n"
-        "#cellfest.cus { color: %s; }\n"
-        "#cellfest.han { color: %s; }\n"
-        "#cellfest.quiet { font-style: italic; opacity: 0.62; }\n"
+        "#cellfest, #weekfestname { font-size: 11px; color: %s; }\n"
+        "#cellfest.tib, #weekfestname.tib { color: %s; }\n"
+        "#cellfest.cus, #weekfestname.cus { color: %s; }\n"
+        "#cellfest.han, #weekfestname.han { color: %s; }\n"
+        "#cellfest.quiet, #weekfestname.quiet { font-style: italic; opacity: 0.62; }\n"
         /* 三视图待办：月历仅图标、周历图标+标题、日视图图标+标题+概要 */
         "#celltodos { margin-top: 1px; min-width: 0; }\n"
         "#celltodo, #celltodo-full { background: transparent; border: none;"
@@ -260,14 +260,15 @@ char *theme_make_css(const Theme *t) {
      * 单独追加，避免打乱上面主样式表的实参数组顺序。 */
     g_string_append_printf(s,
         "#weekview, #dayview, #weekgrid { background: transparent; }\n"
+        "#weekfestname { font-size: 10px; }\n"
         "#weekheadlabel { font-family: 'Noto Serif CJK SC', serif;"
         "  font-size: 11.5px; color: %s; letter-spacing: 2px; padding: 2px 0; }\n"
         "#weekheadlabel.we { color: %s; }\n"
         "#celljieqi { color: %s; }\n"
-        "#cellfest.flunar { color: %s; }\n"
-        "#cellfest.ftibetan, #cellfest.ftibspecial { color: %s; }\n"
-        "#cellfest.fhan, #cellfest.fhanfast { color: %s; }\n"
-        "#cellfest.jieqi { color: %s; }\n"
+        "#cellfest.flunar, #weekfestname.flunar { color: %s; }\n"
+        "#cellfest.ftibetan, #cellfest.ftibspecial, #weekfestname.ftibetan, #weekfestname.ftibspecial { color: %s; }\n"
+        "#cellfest.fhan, #cellfest.fhanfast, #weekfestname.fhan, #weekfestname.fhanfast { color: %s; }\n"
+        "#cellfest.jieqi, #weekfestname.jieqi { color: %s; }\n"
         "#dfest.flunar { color: %s; }\n"
         "#dfest.ftibetan, #dfest.ftibspecial { color: %s; }\n"
         "#dfest.fhan, #dfest.fhanfast { color: %s; }\n"
@@ -331,7 +332,12 @@ const char *theme_saved_id(void) {
  * sdroot = 系统设置，tdroot = 待办事项（管理窗与详情弹窗共用）。
  * 所有颜色都取主题字段，切换主题时重新生成并替换 provider 即可生效。 */
 char *theme_make_dialog_css(const Theme *t) {
+    return theme_make_dialog_css_scale(t, 1.0);
+}
+
+char *theme_make_dialog_css_scale(const Theme *t, double check_scale) {
     if (!t) t = theme_default();
+    if (check_scale < 0.6 || check_scale > 1.6) check_scale = 1.0;
     GString *s = g_string_new(NULL);
     g_string_append_printf(s,
         /* ---- 窗口与通用文字 ---- */
@@ -348,12 +354,19 @@ char *theme_make_dialog_css(const Theme *t) {
         "#tdlist { background: transparent; }\n"
         "#tdempty { font-size: 12px; color: %s; }\n"
         "#tdrow { padding: 2px 0; }\n"
+        "#tddatehead { font-size: 11.5px; font-weight: bold; color: #8b6f4e; }\n"
+        "#tdfilterrow entry, #tdfilterrow combobox button { min-height: 22px; font-size: 11.5px; }\n"
+        "#tdbatchbar { background: rgba(173,59,44,0.08); border-radius: 6px;"
+        "  padding: 3px 6px; }\n"
+        "button#tdcheck.sel { background: #ad3b2c; border-color: #ad3b2c;"
+        "  color: #ffffff; }\n"
         "#tdformtitle { font-size: 13.5px; font-weight: bold; color: %s; }\n"
         "#tdhint { font-size: 11px; color: %s; }\n"
         "#tdstatus { font-size: 11px; color: %s; }\n"
         "button#tdcheck { background: %s; border: 1px solid %s;"
-        "  border-radius: 5px; box-shadow: none; padding: 0; min-height: 20px;"
-        "  min-width: 20px; font-size: 12px; color: %s; }\n"
+        "  border-radius: 4px; box-shadow: none; padding: 0;"
+        "  min-height: 1.15em; min-width: 1.15em;"
+        "  font-size: %.1fpx; color: %s; }\n"
         "button#tdcheck:hover { border-color: %s; }\n"
         "button#tdcheck.done { background: %s; border-color: %s; color: #ffffff; }\n"
         "button#tdopen { background: transparent; border: none; box-shadow: none;"
@@ -400,10 +413,10 @@ char *theme_make_dialog_css(const Theme *t) {
         "scrolledwindow#qtvsw { background: %s; border: 1px solid %s;"
         "  border-radius: 6px; }\n"
         /* ---- 两窗共用的控件 ---- */
-        "button#mini { background: %s; border: 1px solid %s;"
+        "button#mini, button#tdbatchtoggle { background: %s; border: 1px solid %s;"
         "  border-radius: 6px; box-shadow: none; padding: 2px 9px;"
         "  font-size: 11.5px; color: %s; min-height: 18px; }\n"
-        "button#mini:hover { background: %s; border-color: %s; }\n"
+        "button#mini:hover, button#tdbatchtoggle:hover { background: %s; border-color: %s; }\n"
         "button#mini_danger { background: %s; border: 1px solid %s;"
         "  border-radius: 6px; box-shadow: none; padding: 2px 9px;"
         "  font-size: 11.5px; color: %s; min-height: 18px; }\n"
@@ -435,7 +448,7 @@ char *theme_make_dialog_css(const Theme *t) {
         t->ink,                 /* #tdformtitle */
         t->ink3,                /* #tdhint */
         t->ink3,                /* #tdstatus */
-        t->card, t->line, t->ink3, t->ink3,   /* #tdcheck 常态 */
+        t->card, t->line, 13.0 * check_scale, t->ink3, t->ink3, /* #tdcheck 常态（尺寸随字号） */
         C_GREEN, C_GREEN,       /* #tdcheck.done */
         t->ink, C_RED, t->ink3, /* #tdopen / hover / done */
         t->ink2,                /* #tdsummary */

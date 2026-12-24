@@ -29,6 +29,8 @@ struct WidgetCfgDlg {
     GtkWidget *win;
     GtkCssProvider *css;
     gboolean loading;
+    WidgetCfgDlg **owner_ptr;  /* 宿主保存本对象的字段地址，窗口销毁时置 NULL */
+    gboolean destroying;       /* 防止 destroy 重入 */
 
     /* 显示内容 */
     GtkWidget *ck_show[TODOVIEW_SHOW_COUNT];
@@ -52,6 +54,7 @@ struct WidgetCfgDlg {
     GtkWidget *cb_mode;
     GtkWidget *cb_precision;
     GtkWidget *title_wrap_spin;
+    GtkWidget *check_scale_spin;
 
     /* 主界面待办 / 提示语的字体与颜色（feststyle 剩余 4 类） */
     GtkWidget *e_font[4];
@@ -64,13 +67,15 @@ static const FestKind g_extra_kinds[4] = {
     FESTK_TODO_DAILY, FESTK_TODO_LONGTERM, FESTK_TODO_RECURRING, FESTK_QUOTE
 };
 
+void widgetdlg_destroy(WidgetCfgDlg *d);
 static void sync_controls(WidgetCfgDlg *d);
 static void on_ord_move(GtkButton *b, gpointer data);
 static void rebuild_order(WidgetCfgDlg *d);
 
 static void apply_css(WidgetCfgDlg *d, const char *id) {
-    GdkScreen *scr = d->win ? gtk_widget_get_screen(d->win)
-                            : gdk_screen_get_default();
+    GdkScreen *scr = (d->win && GTK_IS_WIDGET(d->win))
+                     ? gtk_widget_get_screen(d->win)
+                     : gdk_screen_get_default();
     if (!scr) return;
     const Theme *t = theme_by_id(id ? id : theme_saved_id());
     char *text = theme_make_dialog_css(t);
@@ -87,7 +92,7 @@ static void apply_css(WidgetCfgDlg *d, const char *id) {
 }
 
 void widgetdlg_refresh_theme(WidgetCfgDlg *d, const char *id) {
-    if (d) apply_css(d, id);
+    if (d && d->win && GTK_IS_WIDGET(d->win)) apply_css(d, id);
 }
 
 static void rgba_hex(const GdkRGBA *c, char *out, size_t n) {
@@ -218,6 +223,8 @@ static void commit_todo(WidgetCfgDlg *d) {
     cfg.precision = gtk_combo_box_get_active(GTK_COMBO_BOX(d->cb_precision)) == 1 ? 1 : 0;
     cfg.title_wrap = d->title_wrap_spin
         ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->title_wrap_spin)) : 12;
+    cfg.check_scale = d->check_scale_spin
+        ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(d->check_scale_spin)) : 1.0;
     todoview_set(d->tv, &cfg);
     notify_changed(d);
 }
@@ -305,6 +312,9 @@ static void sync_controls(WidgetCfgDlg *d) {
         if (d->title_wrap_spin)
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->title_wrap_spin),
                                       tc->title_wrap);
+        if (d->check_scale_spin)
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->check_scale_spin),
+                                      tc->check_scale);
     }
     if (d->opacity_scale) {
         double op = widgetstyle_opacity(d->wstyle);
@@ -360,6 +370,16 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer data) {
     (void)e; (void)data;
     gtk_widget_hide(w);
     return TRUE;
+}
+
+/* 窗口被 X/WM 强制销毁（非 delete-event）时同步清理宿主指针，
+ * 防止下次配置变更刷新到已释放的控件上导致崩溃。 */
+static void on_win_destroy(GtkWidget *w, gpointer data) {
+    WidgetCfgDlg *d = (WidgetCfgDlg *)data;
+    (void)w;
+    d->win = NULL;
+    if (d->owner_ptr) *d->owner_ptr = NULL;
+    if (!d->destroying) widgetdlg_destroy(d);
 }
 
 static GtkWidget *section(GtkWidget *parent, const char *title) {
@@ -486,6 +506,7 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
     GtkWidget *parent = mw ? mainwin_widget(mw) : NULL;
     if (parent) gtk_window_set_transient_for(GTK_WINDOW(win), GTK_WINDOW(parent));
     g_signal_connect(win, "delete-event", G_CALLBACK(on_delete), d);
+    g_signal_connect(win, "destroy", G_CALLBACK(on_win_destroy), d);
 
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_name(root, "sdroot");
@@ -674,6 +695,23 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
     gtk_box_pack_start(GTK_BOX(wr), wul, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), wr, FALSE, FALSE, 0);
 
+    /* 待办管理窗的完成复选框随标题字号自动缩放，比例可微调 */
+    GtkWidget *cr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *cl = gtk_label_new("待办管理窗复选框大小（随标题字号自动缩放）");
+    gtk_widget_set_name(cl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(cr), cl, FALSE, FALSE, 0);
+    d->check_scale_spin = gtk_spin_button_new_with_range(0.6, 1.6, 0.05);
+    gtk_entry_set_width_chars(GTK_ENTRY(d->check_scale_spin), 4);
+    gtk_widget_set_tooltip_text(d->check_scale_spin,
+        "复选框尺寸 = 标题字号 × 1.15 × 此比例；默认 1.0（约 15px），0.6 最小，1.6 最大");
+    g_signal_connect(d->check_scale_spin, "value-changed",
+                     G_CALLBACK(on_todo_changed), d);
+    gtk_box_pack_start(GTK_BOX(cr), d->check_scale_spin, FALSE, FALSE, 0);
+    GtkWidget *cul = gtk_label_new("倍");
+    gtk_widget_set_name(cul, "qlabel");
+    gtk_box_pack_start(GTK_BOX(cr), cul, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), cr, FALSE, FALSE, 0);
+
     /* ===== 主界面待办 / 提示语字体与颜色 ===== */
     section(box, "待办与提示语字体 / 颜色（主界面，浮窗各组件可单独覆盖）");
     GtkWidget *eg = gtk_grid_new();
@@ -739,8 +777,12 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
     return d;
 }
 
+void widgetdlg_set_owner_ptr(WidgetCfgDlg *d, WidgetCfgDlg **owner) {
+    if (d) d->owner_ptr = owner;
+}
+
 void widgetdlg_present(WidgetCfgDlg *d) {
-    if (!d) return;
+    if (!d || !d->win || !GTK_IS_WIDGET(d->win)) return;
     sync_controls(d);
     gtk_widget_show_all(d->win);
     gtk_window_present(GTK_WINDOW(d->win));
@@ -751,16 +793,25 @@ GtkWidget *widgetdlg_window(WidgetCfgDlg *d) {
 }
 
 void widgetdlg_destroy(WidgetCfgDlg *d) {
-    if (!d) return;
+    if (!d || d->destroying) return;
+    d->destroying = TRUE;
     if (d->css) {
-        GdkScreen *scr = d->win ? gtk_widget_get_screen(d->win) : gdk_screen_get_default();
+        GdkScreen *scr = (d->win && GTK_IS_WIDGET(d->win))
+                         ? gtk_widget_get_screen(d->win)
+                         : gdk_screen_get_default();
         if (scr) gtk_style_context_remove_provider_for_screen(scr, GTK_STYLE_PROVIDER(d->css));
         g_object_unref(d->css);
+        d->css = NULL;
     }
-    if (d->win) gtk_widget_destroy(d->win);
-    if (d->fest) feststyle_free(d->fest);
-    if (d->wstyle) widgetstyle_free(d->wstyle);
-    if (d->jieqi) jieqi_free(d->jieqi);
-    if (d->tv) todoview_free(d->tv);
+    if (d->win) {
+        GtkWidget *win = d->win;
+        d->win = NULL;
+        gtk_widget_destroy(win);
+    }
+    if (d->fest) { feststyle_free(d->fest); d->fest = NULL; }
+    if (d->wstyle) { widgetstyle_free(d->wstyle); d->wstyle = NULL; }
+    if (d->jieqi) { jieqi_free(d->jieqi); d->jieqi = NULL; }
+    if (d->tv) { todoview_free(d->tv); d->tv = NULL; }
+    if (d->owner_ptr) *d->owner_ptr = NULL;
     g_free(d);
 }

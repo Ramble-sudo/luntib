@@ -640,12 +640,33 @@ int main(int argc, char **argv) {
             g_list_free(ics);
             g_list_free(fnames);
             g_list_free(irows);
-            /* 周视图：小图标 + 节日名称 */
+            /* 周视图：按类别逐行、一行一个节日（小图标 + 节日名称） */
             mainwin_set_mode(mw, MAINVIEW_WEEK);
             pump(8);
             fnames = NULL;
-            collect_by_name(mainwin_widget(mw), "cellfest", &fnames);
+            collect_by_name(mainwin_widget(mw), "weekfestname", &fnames);
             CHECK(g_list_length(fnames) > 0, "周视图显示小图标与节日名称");
+            GList *wrows = NULL;
+            collect_by_name(mainwin_widget(mw), "weekfestrow", &wrows);
+            CHECK(g_list_length(wrows) > 0, "周视图节日按类别独立成行");
+            int bad_rows = 0, cls_hit = 0;
+            for (GList *r = wrows; r; r = r->next) {
+                GList *ones = NULL;
+                collect_by_name(GTK_WIDGET(r->data), "weekfestname", &ones);
+                if (g_list_length(ones) != 1) bad_rows++;
+                g_list_free(ones);
+            }
+            CHECK(bad_rows == 0, "周视图每行仅一个节日（图标 + 名称）");
+            static const char *wcls[] = {"flunar", "fhan", "jieqi", "fhanfast",
+                                          "ftibetan", "ftibspecial", NULL};
+            for (GList *n = fnames; n; n = n->next) {
+                GtkStyleContext *sc = gtk_widget_get_style_context(GTK_WIDGET(n->data));
+                for (int k = 0; wcls[k]; k++)
+                    if (gtk_style_context_has_class(sc, wcls[k])) { cls_hit++; break; }
+            }
+            CHECK(cls_hit == g_list_length(fnames),
+                  "周视图节日行带类别样式（农历/汉传/节气/斋日/藏历/藏传）");
+            g_list_free(wrows);
             g_list_free(fnames);
             mainwin_set_mode(mw, MAINVIEW_MONTH);
             pump(6);

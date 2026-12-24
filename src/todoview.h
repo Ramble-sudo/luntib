@@ -4,6 +4,7 @@
  *   { "colors": { "daily":"#RRGGBB", "longterm":"#...", "recurring":"#..." },
  *     "deadline_mode": 0,   // 0=倒计时 1=终止日期
  *     "precision": 0,       // 0=精确到天 1=天+小时
+ *     "check_scale": 1.0,   // 待办管理窗复选框相对标题字号的缩放（尺寸随字体自动调整）
  *     "show": { "solar":1, "lunar":1, "tibetan":1, "fest":1,
  *               "quote":1, "todo":1, "todo_count":1, "deadline":1,
  *               "sep":1, "icon":1 }
@@ -42,6 +43,7 @@ typedef struct {
     int deadline_mode;   /* 0=倒计时 1=终止日期 */
     int precision;       /* 0=天 1=天+小时 */
     int title_wrap;      /* 浮窗待办标题超过此字数时限期另起一行；0=始终同行 */
+    double check_scale;  /* 待办管理窗复选框相对标题字号缩放（0.6~1.6，默认 1.0） */
     int show[TODOVIEW_SHOW_COUNT];
 } TodoViewCfg;
 

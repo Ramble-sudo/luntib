@@ -367,16 +367,132 @@ gboolean quotes_item_remove(Quotes *q, int gi, int ii) {
     return TRUE;
 }
 
+/* 去掉成对书名号/引号，仅保留作品/典籍名本身 */
+static char *import_clean_source(const char *in) {
+    char *s = g_strstrip(g_strdup(in ? in : ""));
+    size_t n = strlen(s);
+    const char *open = NULL, *close = NULL;
+    if (g_str_has_prefix(s, "《"))      { open = "《"; close = "》"; }
+    else if (g_str_has_prefix(s, "「")) { open = "「"; close = "」"; }
+    else if (n >= 2 && s[0] == '"' && s[n - 1] == '"') { open = "\""; close = "\""; }
+    if (open) {
+        size_t ol = strlen(open), cl = strlen(close);
+        if (n >= ol + cl && strcmp(s + n - cl, close) == 0) {
+            memmove(s, s + ol, n - ol - cl);
+            s[n - ol - cl] = 0;
+            g_strstrip(s);
+        }
+    }
+    return s;
+}
+
+/* 跳过空白后取冒号（半角/全角）之后的内容，非冒号返回 NULL */
+static const char *import_after_colon(const char *p) {
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == ':') return p + 1;
+    if (g_str_has_prefix(p, "：")) return p + strlen("：");
+    return NULL;
+}
+
+/* 从导入段落里识别并剥离出处/作者，返回纯正文（malloc）。
+ * 支持逐行键值对（任意位置）：
+ *   作品：… / 标题：… / 典籍：… / 出处：… / 来源：…  → source
+ *   作者：…                                         → author
+ * 以及末行落款：
+ *   —— 作者《作品》 / —— 作者 / ——《作品》          → author / source
+ * 正文其余行原样保留（可多行，适合整首诗词、佛语偈颂）。 */
+static char *import_split_meta(const char *raw, char **source, char **author) {
+    *source = NULL;
+    *author = NULL;
+    GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
+    char **spl = g_strsplit(raw ? raw : "", "\n", -1);
+    for (int i = 0; spl && spl[i]; i++)
+        g_ptr_array_add(lines, g_strstrip(g_strdup(spl[i])));
+    g_strfreev(spl);
+
+    GString *body = g_string_new(NULL);
+    for (guint i = 0; i < lines->len; i++) {
+        char *ln = g_ptr_array_index(lines, i);
+        if (!ln[0]) continue;
+
+        /* 键值行：作品/标题/典籍/出处/来源 → source；作者 → author */
+        const char *val = NULL;
+        static const char *src_keys[] = {"作品", "标题", "典籍", "出处", "来源", NULL};
+        for (int k = 0; src_keys[k]; k++) {
+            size_t kl = strlen(src_keys[k]);
+            if (!g_str_has_prefix(ln, src_keys[k])) continue;
+            const char *v = import_after_colon(ln + kl);
+            if (v && *v) val = v;
+            break;
+        }
+        if (val) {
+            g_free(*source);
+            *source = import_clean_source(val);
+            continue;
+        }
+        if (g_str_has_prefix(ln, "作者")) {
+            const char *v = import_after_colon(ln + strlen("作者"));
+            if (v && *v) {
+                g_free(*author);
+                *author = import_clean_source(v);
+                continue;
+            }
+        }
+
+        /* 独立一行的《作品/典籍》→ source（诗词导入常见写法） */
+        if (g_str_has_prefix(ln, "《") && g_str_has_suffix(ln, "》") &&
+            strlen(ln) > strlen("《》")) {
+            g_free(*source);
+            *source = import_clean_source(ln);
+            continue;
+        }
+
+        /* 末行落款：—— 作者《作品》 / —— 作者 / ——《作品》 */
+        if (i + 1 == lines->len &&
+            (g_str_has_prefix(ln, "——") || g_str_has_prefix(ln, "—"))) {
+            const char *p = ln + (g_str_has_prefix(ln, "——") ? strlen("——") : strlen("—"));
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p) {
+                const char *bo = strstr(p, "《");
+                const char *cl = bo ? strstr(bo, "》") : NULL;
+                if (bo && cl) {
+                    char *au = g_strndup(p, (gsize)(bo - p));
+                    char *so = g_strndup(bo + strlen("《"),
+                                         (gsize)(cl - bo - strlen("《")));
+                    g_free(*author); *author = import_clean_source(au);
+                    g_free(*source); *source = import_clean_source(so);
+                    g_free(au); g_free(so);
+                } else {
+                    g_free(*author); *author = import_clean_source(p);
+                }
+                continue;
+            }
+        }
+
+        if (body->len > 0) g_string_append_c(body, '\n');
+        g_string_append(body, ln);
+    }
+    g_ptr_array_free(lines, TRUE);
+    return g_strstrip(g_string_free(body, FALSE));
+}
+
 /* 导入时把当前累积的一段落成条目：去掉首尾空白，空段跳过 */
 static void import_flush(QGroup *g, GString *cur, int *added) {
     if (cur->len == 0) return;
     char *s = g_strstrip(g_strdup(cur->str));
     if (s && *s) {
-        g_ptr_array_add(g->items, qitem_new_text(s, "", ""));
-        (*added)++;
-    } else {
-        g_free(s);
+        char *src = NULL, *au = NULL;
+        char *body = import_split_meta(s, &src, &au);
+        if (body && *body) {
+            g_ptr_array_add(g->items,
+                qitem_new_text(body, src ? src : "", au ? au : ""));
+            (*added)++;
+        }
+        g_free(body);
+        g_free(src);
+        g_free(au);
     }
+    g_free(s);
     g_string_truncate(cur, 0);
 }
 

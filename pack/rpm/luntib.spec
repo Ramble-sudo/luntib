@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.8.0
+Version:        1.9.0
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -60,6 +60,11 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Thu Dec 24 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.9.0-1
+- 待办复选框随字号自动缩放并可配置；周视图按类别逐行、一行一个节日/待办且
+  可点待办标题打开详情；待办管理新增范围/搜索/过滤/批量管理与详情内容复制；
+  提示语「语料组」居中、组名左对齐，导入自动识别作品/出处与作者。
+
 * Thu Dec 24 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.8.0-1
 - 浮窗临近节日标注「（明天）」，图标类别与主界面一致；浮窗透明度可调，
   待办标题与限期默认同行；提示语四类分组与出处居中、支持顺序重启续播；
