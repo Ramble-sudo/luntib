@@ -183,7 +183,19 @@ static GtkWidget *find_spin_by_row(GtkWidget *root, const char *key, int row) {
 }
 
 static GtkWidget *find_spin(GtkWidget *root) {
-    return find_spin_by_row(root, "calrow", 0);
+    /* 按控件名精确定位「公历字号」，避免命中其它 calrow=0 的 SpinButton */
+    if (!root) return NULL;
+    const char *nm = gtk_widget_get_name(root);
+    if (GTK_IS_SPIN_BUTTON(root) && nm && strcmp(nm, "calsize") == 0 &&
+        GPOINTER_TO_INT(g_object_get_data(G_OBJECT(root), "calrow")) == 0)
+        return root;
+    if (!GTK_IS_CONTAINER(root)) return NULL;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(root));
+    GtkWidget *hit = NULL;
+    for (GList *i = ch; i && !hit; i = i->next)
+        hit = find_spin(GTK_WIDGET(i->data));
+    g_list_free(ch);
+    return hit;
 }
 
 int main(int argc, char **argv) {

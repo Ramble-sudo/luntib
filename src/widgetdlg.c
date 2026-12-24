@@ -40,11 +40,18 @@ struct WidgetCfgDlg {
     GtkWidget *w_color_ck[WIDGETK_COUNT];
     GtkWidget *w_color[WIDGETK_COUNT];
 
+    /* 浮窗整体布局：透明度 + 模块次序 */
+    GtkWidget *opacity_scale;
+    GtkWidget *opacity_label;
+    GtkWidget *ord_list;
+    int        ord[WIDGET_ORDER_COUNT];
+
     /* 待办显示 */
     GtkWidget *ck_color[3];
     GtkWidget *color_btn[3];
     GtkWidget *cb_mode;
     GtkWidget *cb_precision;
+    GtkWidget *title_wrap_spin;
 
     /* 主界面待办 / 提示语的字体与颜色（feststyle 剩余 4 类） */
     GtkWidget *e_font[4];
@@ -58,6 +65,8 @@ static const FestKind g_extra_kinds[4] = {
 };
 
 static void sync_controls(WidgetCfgDlg *d);
+static void on_ord_move(GtkButton *b, gpointer data);
+static void rebuild_order(WidgetCfgDlg *d);
 
 static void apply_css(WidgetCfgDlg *d, const char *id) {
     GdkScreen *scr = d->win ? gtk_widget_get_screen(d->win)
@@ -207,6 +216,8 @@ static void commit_todo(WidgetCfgDlg *d) {
     }
     cfg.deadline_mode = gtk_combo_box_get_active(GTK_COMBO_BOX(d->cb_mode)) == 1 ? 1 : 0;
     cfg.precision = gtk_combo_box_get_active(GTK_COMBO_BOX(d->cb_precision)) == 1 ? 1 : 0;
+    cfg.title_wrap = d->title_wrap_spin
+        ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->title_wrap_spin)) : 12;
     todoview_set(d->tv, &cfg);
     notify_changed(d);
 }
@@ -291,7 +302,18 @@ static void sync_controls(WidgetCfgDlg *d) {
         }
         gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_mode), tc->deadline_mode);
         gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_precision), tc->precision);
+        if (d->title_wrap_spin)
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->title_wrap_spin),
+                                      tc->title_wrap);
     }
+    if (d->opacity_scale) {
+        double op = widgetstyle_opacity(d->wstyle);
+        gtk_range_set_value(GTK_RANGE(d->opacity_scale), op);
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%d%%", (int)(op * 100.0 + 0.5));
+        if (d->opacity_label) gtk_label_set_text(GTK_LABEL(d->opacity_label), buf);
+    }
+    rebuild_order(d);
     const JieqiCfg *jc = d->jieqi ? jieqi_get(d->jieqi) : NULL;
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_jieqi_show),
         (jc ? jc->show : TRUE) &&
@@ -348,6 +370,100 @@ static GtkWidget *section(GtkWidget *parent, const char *title) {
     gtk_widget_set_margin_bottom(l, 4);
     gtk_box_pack_start(GTK_BOX(parent), l, FALSE, FALSE, 0);
     return l;
+}
+
+static void clear_container(GtkWidget *box) {
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(box));
+    for (GList *i = ch; i; i = i->next) gtk_widget_destroy(GTK_WIDGET(i->data));
+    g_list_free(ch);
+}
+
+/* ---------- 浮窗背景透明度 ---------- */
+
+static void on_opacity_changed(GtkWidget *w, gpointer data) {
+    (void)w;
+    WidgetCfgDlg *d = (WidgetCfgDlg *)data;
+    if (!d || d->loading) return;
+    double v = gtk_range_get_value(GTK_RANGE(d->opacity_scale));
+    widgetstyle_set_opacity(d->wstyle, v);
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%d%%", (int)(v * 100.0 + 0.5));
+    if (d->opacity_label) gtk_label_set_text(GTK_LABEL(d->opacity_label), buf);
+    notify_changed(d);
+}
+
+static void on_opacity_reset(GtkButton *b, gpointer data) {
+    (void)b;
+    WidgetCfgDlg *d = (WidgetCfgDlg *)data;
+    if (!d) return;
+    d->loading = TRUE;
+    gtk_range_set_value(GTK_RANGE(d->opacity_scale), 0.94);
+    d->loading = FALSE;
+    widgetstyle_set_opacity(d->wstyle, 0.94);
+    notify_changed(d);
+}
+
+/* ---------- 浮窗模块上下次序 ---------- */
+
+static void rebuild_order(WidgetCfgDlg *d) {
+    if (!d || !d->ord_list) return;
+    widgetstyle_order(d->wstyle, d->ord);
+    clear_container(d->ord_list);
+    for (int i = 0; i < WIDGET_ORDER_COUNT; i++) {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%d. %s", i + 1,
+                 widgetstyle_block_name(d->ord[i]));
+        GtkWidget *l = gtk_label_new(buf);
+        gtk_widget_set_name(l, "qlabel");
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0);
+        gtk_box_pack_start(GTK_BOX(row), l, TRUE, TRUE, 0);
+
+        GtkWidget *up = gtk_button_new_with_label("↑");
+        gtk_widget_set_name(up, "ord_up");
+        gtk_widget_set_sensitive(up, i > 0);
+        g_object_set_data(G_OBJECT(up), "pos", GINT_TO_POINTER(i));
+        g_object_set_data(G_OBJECT(up), "delta", GINT_TO_POINTER(-1));
+        g_signal_connect(up, "clicked", G_CALLBACK(on_ord_move), d);
+        gtk_box_pack_start(GTK_BOX(row), up, FALSE, FALSE, 0);
+
+        GtkWidget *dn = gtk_button_new_with_label("↓");
+        gtk_widget_set_name(dn, "ord_down");
+        gtk_widget_set_sensitive(dn, i + 1 < WIDGET_ORDER_COUNT);
+        g_object_set_data(G_OBJECT(dn), "pos", GINT_TO_POINTER(i));
+        g_object_set_data(G_OBJECT(dn), "delta", GINT_TO_POINTER(1));
+        g_signal_connect(dn, "clicked", G_CALLBACK(on_ord_move), d);
+        gtk_box_pack_start(GTK_BOX(row), dn, FALSE, FALSE, 0);
+
+        gtk_box_pack_start(GTK_BOX(d->ord_list), row, FALSE, FALSE, 0);
+        gtk_widget_show_all(row);
+    }
+}
+
+static void on_ord_move(GtkButton *b, gpointer data) {
+    WidgetCfgDlg *d = (WidgetCfgDlg *)data;
+    if (!d || d->loading) return;
+    int pos = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "pos"));
+    int delta = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "delta"));
+    int target = pos + delta;
+    if (pos < 0 || pos >= WIDGET_ORDER_COUNT ||
+        target < 0 || target >= WIDGET_ORDER_COUNT) return;
+    widgetstyle_order(d->wstyle, d->ord);
+    int tmp = d->ord[pos];
+    d->ord[pos] = d->ord[target];
+    d->ord[target] = tmp;
+    widgetstyle_set_order(d->wstyle, d->ord);
+    rebuild_order(d);
+    notify_changed(d);
+}
+
+static void on_ord_reset(GtkButton *b, gpointer data) {
+    (void)b;
+    WidgetCfgDlg *d = (WidgetCfgDlg *)data;
+    if (!d) return;
+    widgetstyle_reset_order(d->wstyle);
+    rebuild_order(d);
+    notify_changed(d);
 }
 
 WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb_data) {
@@ -412,6 +528,39 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
                      G_CALLBACK(on_jieqi_show_toggled), d);
     gtk_grid_attach(GTK_GRID(grid_show), d->ck_jieqi_show, 1, 3, 1, 1);
     gtk_box_pack_start(GTK_BOX(box), grid_show, FALSE, FALSE, 0);
+
+    /* ===== 浮窗背景透明度 ===== */
+    section(box, "浮窗背景透明度");
+    GtkWidget *orow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *ol = gtk_label_new("不透明度");
+    gtk_widget_set_name(ol, "qlabel");
+    gtk_box_pack_start(GTK_BOX(orow), ol, FALSE, FALSE, 0);
+    d->opacity_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL,
+                                                0.30, 1.00, 0.01);
+    gtk_scale_set_draw_value(GTK_SCALE(d->opacity_scale), FALSE);
+    gtk_widget_set_size_request(d->opacity_scale, 220, -1);
+    g_signal_connect(d->opacity_scale, "value-changed",
+                     G_CALLBACK(on_opacity_changed), d);
+    gtk_box_pack_start(GTK_BOX(orow), d->opacity_scale, FALSE, FALSE, 0);
+    d->opacity_label = gtk_label_new("94%");
+    gtk_widget_set_name(d->opacity_label, "qlabel");
+    gtk_box_pack_start(GTK_BOX(orow), d->opacity_label, FALSE, FALSE, 4);
+    GtkWidget *orst = gtk_button_new_with_label("恢复默认");
+    gtk_widget_set_name(orst, "mini");
+    g_signal_connect(orst, "clicked", G_CALLBACK(on_opacity_reset), d);
+    gtk_box_pack_start(GTK_BOX(orow), orst, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), orow, FALSE, FALSE, 0);
+
+    /* ===== 模块排列次序 ===== */
+    section(box, "信息模块排列次序（从上到下，点击 ↑ ↓ 调整）");
+    d->ord_list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_box_pack_start(GTK_BOX(box), d->ord_list, FALSE, FALSE, 0);
+    GtkWidget *orow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *ordrst = gtk_button_new_with_label("恢复默认次序");
+    gtk_widget_set_name(ordrst, "mini");
+    g_signal_connect(ordrst, "clicked", G_CALLBACK(on_ord_reset), d);
+    gtk_box_pack_start(GTK_BOX(orow2), ordrst, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), orow2, FALSE, FALSE, 0);
 
     /* ===== 组件独立样式 ===== */
     section(box, "各组件字体 / 字号 / 颜色（留空 = 与主界面相同）");
@@ -507,6 +656,23 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
     g_signal_connect(trst, "clicked", G_CALLBACK(on_todo_reset), d);
     gtk_box_pack_start(GTK_BOX(mr), trst, FALSE, FALSE, 8);
     gtk_box_pack_start(GTK_BOX(box), mr, FALSE, FALSE, 0);
+
+    /* 待办标题超过设定字数时，限期文字才另起一行（默认同行） */
+    GtkWidget *wr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *wl = gtk_label_new("标题与限期同行，标题超过字数时限期换行");
+    gtk_widget_set_name(wl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(wr), wl, FALSE, FALSE, 0);
+    d->title_wrap_spin = gtk_spin_button_new_with_range(0, 60, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(d->title_wrap_spin), 3);
+    gtk_widget_set_tooltip_text(d->title_wrap_spin,
+        "标题超过此字数时限期文字换行；0 = 始终同行，默认 12 字");
+    g_signal_connect(d->title_wrap_spin, "value-changed",
+                     G_CALLBACK(on_todo_changed), d);
+    gtk_box_pack_start(GTK_BOX(wr), d->title_wrap_spin, FALSE, FALSE, 0);
+    GtkWidget *wul = gtk_label_new("字（0 = 不换行）");
+    gtk_widget_set_name(wul, "qlabel");
+    gtk_box_pack_start(GTK_BOX(wr), wul, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), wr, FALSE, FALSE, 0);
 
     /* ===== 主界面待办 / 提示语字体与颜色 ===== */
     section(box, "待办与提示语字体 / 颜色（主界面，浮窗各组件可单独覆盖）");

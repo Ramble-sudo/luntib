@@ -48,10 +48,21 @@ FestKind widgetstyle_inherit_kind(WidgetKind k) {
     return (k >= 0 && k < WIDGETK_COUNT) ? g_kinds[k].inherit : FESTK_COUNT;
 }
 
+static const char *const g_block_ids[WIDGET_ORDER_COUNT] = {
+    "solar", "lunar", "tibetan", "fest", "todo", "quote"
+};
+static const char *const g_block_names[WIDGET_ORDER_COUNT] = {
+    "公历", "农历", "藏历", "节日", "待办事项", "提示语"
+};
+
+#define WIDGET_DEFAULT_OPACITY 0.94
+
 struct WidgetStyleModel {
     char *path;
     FestStyle rules[WIDGETK_COUNT];
     gboolean has[WIDGETK_COUNT];
+    double opacity;
+    int order[WIDGET_ORDER_COUNT];
     gint64 mtime;
 };
 
@@ -83,13 +94,50 @@ static void style_from_json(const Json *node, FestStyle *out) {
         snprintf(out->color, sizeof(out->color), "%s", cl);
 }
 
+static void default_order(int out[WIDGET_ORDER_COUNT]) {
+    for (int i = 0; i < WIDGET_ORDER_COUNT; i++) out[i] = i;
+}
+
+/* 把 JSON 里的 order 数组规整成 0..5 的一个排列：去重 + 补齐缺省模块 */
+static void parse_order(const Json *node, int out[WIDGET_ORDER_COUNT]) {
+    default_order(out);
+    if (!node) return;
+    int res[WIDGET_ORDER_COUNT];
+    gboolean used[WIDGET_ORDER_COUNT] = { FALSE };
+    int n = 0;
+    for (int i = 0; i < json_len(node); i++) {
+        const char *id = json_get_str(json_at(node, i), "");
+        for (int b = 0; b < WIDGET_ORDER_COUNT; b++) {
+            if (strcmp(id, g_block_ids[b]) == 0 && !used[b]) {
+                used[b] = TRUE;
+                res[n++] = b;
+                break;
+            }
+        }
+    }
+    for (int b = 0; b < WIDGET_ORDER_COUNT; b++)
+        if (!used[b]) res[n++] = b;
+    memcpy(out, res, sizeof(res));
+}
+
 static void model_load(WidgetStyleModel *ws) {
     memset(ws->rules, 0, sizeof(ws->rules));
     memset(ws->has, 0, sizeof(ws->has));
+    ws->opacity = WIDGET_DEFAULT_OPACITY;
+    default_order(ws->order);
     char *txt = NULL;
     if (g_file_get_contents(ws->path, &txt, NULL, NULL) && txt) {
         Json *root = json_parse(txt, NULL, 0);
         if (root) {
+            const Json *op = json_get(root, "opacity");
+            if (op && json_type(op) == JSON_NUM) {
+                double v = json_num_value(op);
+                if (v > 1.0) v /= 100.0;    /* 兼容 0~100 百分比写法 */
+                if (v < 0.30) v = 0.30;
+                if (v > 1.00) v = 1.00;
+                ws->opacity = v;
+            }
+            parse_order(json_get(root, "order"), ws->order);
             const Json *styles = json_get(root, "styles");
             for (int i = 0; i < json_len(styles); i++) {
                 const char *key = json_key_at(styles, i);
@@ -111,7 +159,13 @@ static void model_load(WidgetStyleModel *ws) {
 }
 
 static void model_save(WidgetStyleModel *ws) {
-    GString *b = g_string_new("{\"styles\":{");
+    GString *b = g_string_new(NULL);
+    g_string_append_printf(b, "{\"opacity\":%.2f,\"order\":[", ws->opacity);
+    for (int i = 0; i < WIDGET_ORDER_COUNT; i++) {
+        if (i) g_string_append(b, ",");
+        g_string_append_printf(b, "\"%s\"", g_block_ids[ws->order[i]]);
+    }
+    g_string_append(b, "],\"styles\":{");
     int first = 1;
     for (int k = 0; k < WIDGETK_COUNT; k++) {
         if (!ws->has[k]) continue;
@@ -197,6 +251,60 @@ void widgetstyle_reset_all(WidgetStyleModel *ws) {
     if (!ws) return;
     memset(ws->rules, 0, sizeof(ws->rules));
     memset(ws->has, 0, sizeof(ws->has));
+    model_save(ws);
+}
+
+const char *widgetstyle_block_id(int b) {
+    return (b >= 0 && b < WIDGET_ORDER_COUNT) ? g_block_ids[b] : "";
+}
+
+const char *widgetstyle_block_name(int b) {
+    return (b >= 0 && b < WIDGET_ORDER_COUNT) ? g_block_names[b] : "";
+}
+
+void widgetstyle_order(WidgetStyleModel *ws, int out[WIDGET_ORDER_COUNT]) {
+    if (!out) return;
+    if (!ws) { default_order(out); return; }
+    widgetstyle_reload_if_changed(ws);
+    memcpy(out, ws->order, sizeof(ws->order));
+}
+
+void widgetstyle_set_order(WidgetStyleModel *ws, const int *order) {
+    if (!ws || !order) return;
+    widgetstyle_reload_if_changed(ws);
+    gboolean used[WIDGET_ORDER_COUNT] = { FALSE };
+    int n = 0;
+    for (int i = 0; i < WIDGET_ORDER_COUNT; i++) {
+        int b = order[i];
+        if (b >= 0 && b < WIDGET_ORDER_COUNT && !used[b]) {
+            used[b] = TRUE;
+            ws->order[n++] = b;
+        }
+    }
+    for (int b = 0; b < WIDGET_ORDER_COUNT; b++)
+        if (!used[b]) ws->order[n++] = b;
+    model_save(ws);
+}
+
+void widgetstyle_reset_order(WidgetStyleModel *ws) {
+    if (!ws) return;
+    widgetstyle_reload_if_changed(ws);
+    default_order(ws->order);
+    model_save(ws);
+}
+
+double widgetstyle_opacity(WidgetStyleModel *ws) {
+    if (!ws) return WIDGET_DEFAULT_OPACITY;
+    widgetstyle_reload_if_changed(ws);
+    return ws->opacity;
+}
+
+void widgetstyle_set_opacity(WidgetStyleModel *ws, double opacity) {
+    if (!ws) return;
+    widgetstyle_reload_if_changed(ws);
+    if (opacity < 0.30) opacity = 0.30;
+    if (opacity > 1.00) opacity = 1.00;
+    ws->opacity = opacity;
     model_save(ws);
 }
 

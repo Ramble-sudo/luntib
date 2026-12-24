@@ -41,6 +41,7 @@ typedef struct {
     char color_recurring[32];
     int deadline_mode;   /* 0=倒计时 1=终止日期 */
     int precision;       /* 0=天 1=天+小时 */
+    int title_wrap;      /* 浮窗待办标题超过此字数时限期另起一行；0=始终同行 */
     int show[TODOVIEW_SHOW_COUNT];
 } TodoViewCfg;
 

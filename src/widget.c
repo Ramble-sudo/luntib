@@ -35,8 +35,12 @@ struct WidgetCtx {
     GtkWidget *fest_row;      /* 统一风格小图标 + 节日文字 */
     GtkWidget *fest_icon;
     GtkWidget *sep;
-    GtkWidget *lab_quote;     /* 每日/每小时随机提示语 */
+    GtkWidget *lab_quote;     /* 每日/每小时提示语正文 */
+    GtkWidget *lab_quote_meta;/* 作品/标题/典籍与作者（居中） */
     GtkWidget *quote_sep;
+    GtkWidget *quote_box;     /* 提示语正文 + 出处块 */
+    GtkWidget *block[WIDGET_ORDER_COUNT]; /* 可排序的 6 个顶层模块 */
+    char order_sig[64];       /* 上次应用的模块次序签名 */
     GtkWidget *inner_box;     /* 内容容器，用于计算贴合内容的自然高度 */
     gboolean auto_height;     /* 内容变化时自动贴合高度，避免下方空白累积 */
     Quotes *quotes;           /* 提示语系统 */
@@ -579,7 +583,7 @@ GtkWidget *widget_last_window(void) {
 static WidgetQuitFn g_quit_cb = NULL;
 static gpointer g_quit_data = NULL;
 static void apply_quote_style(struct WidgetCtx *ctx);
-static void show_quote_text(struct WidgetCtx *ctx, const char *q);
+static void show_quote_text(struct WidgetCtx *ctx, const char *q, const char *meta);
 
 /* 在浮窗里临时预览一条提示语（提示语管理对话框点「预览」时调用）。
  * 样式仍取当前 quotes 的字体/字号/斜体；下一次时段切换或再次编辑后恢复。 */
@@ -595,7 +599,7 @@ void widget_preview_quote(GtkWidget *win, const char *text) {
         return;
     }
     apply_quote_style(ctx);
-    show_quote_text(ctx, ctx->preview_text ? ctx->preview_text : "");
+    show_quote_text(ctx, ctx->preview_text ? ctx->preview_text : "", "");
 }
 
 /* ---------- JSON 取值（够用即可，非完整解析） ---------- */
@@ -638,6 +642,28 @@ static void scan_json_str(const char *s, const char *e, const char *key,
         out[k++] = *c++;
     }
     out[k] = 0;
+}
+
+/* 读 JSON 对象片段里的数值字段（如 "days": 1），找不到返回 def */
+static int scan_json_int(const char *s, const char *e, const char *key, int def) {
+    if (!s || !e || e <= s) return def;
+    char pat[48];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *c = strstr(s, pat);
+    if (!c || c + strlen(pat) >= e) return def;
+    c += strlen(pat);
+    while (c < e && (*c == ':' || *c == ' ')) c++;
+    if (c >= e) return def;
+    char num[32];
+    size_t k = 0;
+    gboolean has_digit = FALSE;
+    if (*c == '-' && k + 1 < sizeof(num)) num[k++] = *c++;
+    while (c < e && *c >= '0' && *c <= '9' && k + 1 < sizeof(num)) {
+        num[k++] = *c++;
+        has_digit = TRUE;
+    }
+    num[k] = 0;
+    return has_digit ? atoi(num) : def;
 }
 
 /* 从节日对象里取图标类别（自定义生日/纪念日返回 ICONK_*） */
@@ -738,11 +764,10 @@ static void first_upcoming(const char *json, FestStyleModel *fest,
         char name[128];
         scan_json_str(q, e, "name", name, sizeof(name));
         if (!name[0]) { q = e + 1; continue; }
-        char dstr[16] = "";
-        scan_json_str(q, e, "days", dstr, sizeof(dstr));
-        int days = dstr[0] ? atoi(dstr) : -1;
+        int days = scan_json_int(q, e, "days", -1);
         if (days == 0)       snprintf(buf, buflen, "%s（今天）", name);
-        else if (days > 0)   snprintf(buf, buflen, "%s（%d天后）", name, days);
+        else if (days == 1)  snprintf(buf, buflen, "%s（明天）", name);
+        else if (days > 1)   snprintf(buf, buflen, "%s（%d天后）", name, days);
         else                 snprintf(buf, buflen, "%s", name);
         if (first_kind) *first_kind = fest_obj_kind(q, e);
         return;
@@ -804,15 +829,24 @@ static void apply_quote_style(struct WidgetCtx *ctx) {
     int size = st ? st->size : 0;
     int italic = st ? st->italic : 1;
 
+    double base = size > 0 ? (double)size : 11.0;
+    double ms = size > 0 ? base * 0.82 : 9.5;
     GString *s = g_string_new(NULL);
     g_string_append(s, "#wquote { color: #8a7f6f; padding-top: 2px; ");
     if (fam[0])
         g_string_append_printf(s, "font-family: '%s', 'Noto Serif CJK SC', serif; ", fam);
     else
         g_string_append(s, "font-family: 'Noto Serif CJK SC', serif; ");
-    if (size > 0) g_string_append_printf(s, "font-size: %dpx; ", size);
-    else g_string_append(s, "font-size: 10.5px; ");
-    g_string_append_printf(s, "font-style: %s; }\n", italic ? "italic" : "normal");
+    g_string_append_printf(s, "font-size: %.1fpx; font-style: %s; }\n",
+                           base, italic ? "italic" : "normal");
+    /* 出处 / 作者：同字体、略小字号，居中显示 */
+    g_string_append_printf(s, "#wquotemeta { color: #9a8e7c; padding-top: 1px; "
+                              "font-size: %.1fpx; font-style: normal; ", ms);
+    if (fam[0])
+        g_string_append_printf(s, "font-family: '%s', 'Noto Serif CJK SC', serif; ", fam);
+    else
+        g_string_append(s, "font-family: 'Noto Serif CJK SC', serif; ");
+    g_string_append(s, "}\n");
 
     if (ctx->quote_css_text && strcmp(ctx->quote_css_text, s->str) == 0) {
         g_string_free(s, TRUE);
@@ -901,7 +935,8 @@ static void apply_widget_theme(struct WidgetCtx *ctx, const char *id,
     if (!ctx || !ctx->window) return;
     const Theme *t = theme_by_id(id);
     snprintf(ctx->theme_id, sizeof(ctx->theme_id), "%s", t->id);
-    char *css = theme_make_widget_css(t, composited);
+    char *css = theme_make_widget_css_alpha(t, composited,
+                                            widgetstyle_opacity(ctx->wstyle));
     if (ctx->theme_css_text && strcmp(ctx->theme_css_text, css) == 0) {
         g_free(css);
         return;
@@ -989,26 +1024,70 @@ static void maybe_notify_overdue(struct WidgetCtx *ctx);
 
 /* ---------- 刷新 ---------- */
 
-/* 单行提示语保留中文弯引号；多行（诗词等）不加整体引号，
- * 否则首行被开引号顶进去一格、末行被闭引号挤到右边，各行对不齐。 */
-static gchar *format_quote_text(const char *q) {
+/* 单行提示语且无出处时保留中文弯引号；多行或带出处/作者时不加整体引号，
+ * 让正文与出处上下居中对齐。 */
+static gchar *format_quote_text(const char *q, gboolean plain) {
     if (!q) return g_strdup("");
-    if (strchr(q, '\n')) return g_strdup(q);
+    if (plain || strchr(q, '\n')) return g_strdup(q);
     return g_strdup_printf("“%s”", q);
 }
 
-/* 把一条提示语写到挂件标签上；空串则隐藏整块提示语区域 */
-static void show_quote_text(struct WidgetCtx *ctx, const char *q) {
+/* 组装出处（作品/标题/典籍）与作者，居中显示在正文下方 */
+static gchar *format_quote_meta(const char *source, const char *author) {
+    gboolean hs = source && source[0];
+    gboolean ha = author && author[0];
+    if (!hs && !ha) return g_strdup("");
+    if (hs && ha) return g_strdup_printf("《%s》 · %s", source, author);
+    if (hs) return g_strdup_printf("《%s》", source);
+    return g_strdup(author);
+}
+
+/* 把一条提示语及其出处/作者写到挂件上；空串则隐藏整块提示语区域 */
+static void show_quote_text(struct WidgetCtx *ctx, const char *q, const char *meta) {
     if (!ctx || !ctx->lab_quote) return;
     if (q && q[0]) {
-        gchar *line = format_quote_text(q);
+        gboolean has_meta = meta && meta[0];
+        gchar *line = format_quote_text(q, has_meta);
         gtk_label_set_text(GTK_LABEL(ctx->lab_quote), line);
         g_free(line);
+        if (ctx->lab_quote_meta) {
+            gtk_label_set_text(GTK_LABEL(ctx->lab_quote_meta), has_meta ? meta : "");
+            gtk_widget_set_visible(ctx->lab_quote_meta, has_meta);
+        }
         gtk_widget_show(ctx->quote_sep);
         gtk_widget_show(ctx->lab_quote);
     } else {
         gtk_widget_hide(ctx->quote_sep);
         gtk_widget_hide(ctx->lab_quote);
+        if (ctx->lab_quote_meta) gtk_widget_hide(ctx->lab_quote_meta);
+    }
+}
+
+/* 按 widgetstyle.json 里的 order 重新排列浮窗六个模块（变化时才动） */
+static void apply_widget_order(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->inner_box) return;
+    int ord[WIDGET_ORDER_COUNT];
+    widgetstyle_order(ctx->wstyle, ord);
+    char sig[64] = "";
+    for (int i = 0; i < WIDGET_ORDER_COUNT; i++) {
+        char tmp[8];
+        snprintf(tmp, sizeof(tmp), "%d,", ord[i]);
+        strncat(sig, tmp, sizeof(sig) - strlen(sig) - 1);
+    }
+    if (strcmp(sig, ctx->order_sig) == 0) return;
+    gboolean first = (ctx->order_sig[0] == 0);
+    snprintf(ctx->order_sig, sizeof(ctx->order_sig), "%s", sig);
+    /* 首次 pack 六个模块；之后仅重排，避免对已有 parent 的子控件再 pack */
+    if (first) {
+        for (int i = 0; i < WIDGET_ORDER_COUNT; i++) {
+            if (ctx->block[ord[i]])
+                gtk_box_pack_start(GTK_BOX(ctx->inner_box), ctx->block[ord[i]],
+                                   FALSE, FALSE, 0);
+        }
+    }
+    for (int i = 0; i < WIDGET_ORDER_COUNT; i++) {
+        if (ctx->block[ord[i]])
+            gtk_box_reorder_child(GTK_BOX(ctx->inner_box), ctx->block[ord[i]], i);
     }
 }
 
@@ -1112,24 +1191,29 @@ void widget_refresh(GtkWidget *win) {
     apply_fest_style(ctx);
     apply_widget_style(ctx);
 
-    /* 提示语：同一时段内 quotes_pick 稳定，刷新不会乱跳。 */
+    /* 提示语：同一时段内 quotes_pick 稳定，刷新不会乱跳；顺序模式跨重启续播。 */
     if (ctx->quotes) quotes_reload_if_changed(ctx->quotes);
     if (ctx->quotes && ctx->lab_quote) {
         apply_quote_style(ctx);
         if (SHOW(TODOVIEW_SHOW_QUOTE)) {
-            if (ctx->preview_text) show_quote_text(ctx, ctx->preview_text);
+            if (ctx->preview_text) show_quote_text(ctx, ctx->preview_text, "");
             else {
-                char *q = quotes_pick(ctx->quotes);
-                show_quote_text(ctx, q ? q : "");
-                free(q);
+                char *q = NULL, *src = NULL, *aut = NULL;
+                q = quotes_pick_ex(ctx->quotes, &src, &aut);
+                gchar *meta = format_quote_meta(src, aut);
+                show_quote_text(ctx, q ? q : "", meta);
+                g_free(meta);
+                free(q); free(src); free(aut);
             }
         } else {
             gtk_widget_hide(ctx->quote_sep);
             gtk_widget_hide(ctx->lab_quote);
+            if (ctx->lab_quote_meta) gtk_widget_hide(ctx->lab_quote_meta);
         }
         ctx->quote_slot = quote_slot(ctx->quotes);
         schedule_quote_timer(ctx);
     }
+    apply_widget_order(ctx);
 
     /* 跨天/启动时提醒昨日未完成待办（有通知回调时才会真正弹） */
     maybe_notify_overdue(ctx);
@@ -1328,6 +1412,7 @@ static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc) {
     guint32 h = g_str_hash(today);
     h = h * 31u + g_str_hash(hourkey);
     h = h * 31u + (guint32)(tvc ? (tvc->deadline_mode * 2 + tvc->precision) : 0);
+    h = h * 31u + (guint32)(tvc ? tvc->title_wrap : 12);
     for (guint i = 0; i < arr->len; i++) {
         const TodoItem *it = g_ptr_array_index(arr, i);
         h = h * 31u + (guint32)it->done + (guint32)it->type;
@@ -1384,15 +1469,21 @@ static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc) {
         g_signal_connect(chk, "clicked", G_CALLBACK(on_w_todo_check), ctx);
         gtk_box_pack_start(GTK_BOX(row), chk, FALSE, FALSE, 0);
 
-        /* 标题 + 期限（两行） */
-        GtkWidget *mid = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        /* 标题 + 期限：默认同一行；仅当标题字数超过设定阈值时才把期限放到第二行 */
+        int twrap = tvc ? tvc->title_wrap : 12;
+        int tchars = (int)g_utf8_strlen(it->title, -1);
+        gboolean stacked = (twrap > 0 && tchars > twrap);
+        GtkWidget *mid = gtk_box_new(stacked ? GTK_ORIENTATION_VERTICAL
+                                             : GTK_ORIENTATION_HORIZONTAL,
+                                     stacked ? 0 : 5);
         GtkWidget *open = gtk_button_new_with_label(it->title);
         gtk_widget_set_name(open, "wtodotitle");
         GtkWidget *lab = gtk_bin_get_child(GTK_BIN(open));
         if (lab && GTK_IS_LABEL(lab)) {
             gtk_label_set_xalign(GTK_LABEL(lab), 0.0);
             gtk_label_set_ellipsize(GTK_LABEL(lab), PANGO_ELLIPSIZE_END);
-            gtk_label_set_max_width_chars(GTK_LABEL(lab), 24);
+            gtk_label_set_max_width_chars(GTK_LABEL(lab),
+                                          stacked ? 24 : (twrap > 0 ? twrap : 24));
         }
         /* 类型颜色：用户自定义，按类型给按钮加静态 class + provider */
         const char *color = todoview_color_for(tvc, (int)it->type);
@@ -1424,13 +1515,15 @@ static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc) {
         }
         g_object_set_data_full(G_OBJECT(open), "tid", g_strdup(it->id), g_free);
         g_signal_connect(open, "clicked", G_CALLBACK(on_w_todo_click), ctx);
-        gtk_box_pack_start(GTK_BOX(mid), open, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(mid), open, stacked ? FALSE : TRUE, TRUE, 0);
 
         if (tvc ? tvc->show[TODOVIEW_SHOW_DEADLINE] : 1) {
             char *dl = todo_deadline_text(it, tvc ? tvc->deadline_mode : 0,
                                           tvc ? tvc->precision : 0);
             GtkWidget *dlab = gtk_label_new(dl ? dl : "");
             gtk_widget_set_name(dlab, "wtododue");
+            if (!stacked)
+                gtk_style_context_add_class(gtk_widget_get_style_context(dlab), "inline");
             if (it->done)
                 gtk_style_context_add_class(gtk_widget_get_style_context(dlab), "done");
             gtk_label_set_xalign(GTK_LABEL(dlab), 0.0);
@@ -1634,9 +1727,12 @@ static void on_menu_quote_next(GtkMenuItem *i, gpointer data) {
     g_free(ctx->preview_text);
     ctx->preview_text = NULL;
     quotes_rotate(ctx->quotes);
-    char *q = quotes_pick(ctx->quotes);
-    show_quote_text(ctx, q ? q : "");
-    free(q);
+    char *q = NULL, *src = NULL, *aut = NULL;
+    q = quotes_pick_ex(ctx->quotes, &src, &aut);
+    gchar *meta = format_quote_meta(src, aut);
+    show_quote_text(ctx, q ? q : "", meta);
+    g_free(meta);
+    free(q); free(src); free(aut);
 }
 
 /* 打开「提示语管理」图形界面 */
@@ -2098,24 +2194,28 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_box_pack_start(GTK_BOX(frame), box, TRUE, TRUE, 0);
     ctx->inner_box = box;
 
+    /* 六个可自定义上下次序的模块：公历 / 农历 / 藏历 / 节日 / 待办 / 提示语 */
     ctx->lab_solar = gtk_label_new("");
     gtk_widget_set_name(ctx->lab_solar, "wsolar");
     gtk_label_set_xalign(GTK_LABEL(ctx->lab_solar), 0.0);
-    gtk_box_pack_start(GTK_BOX(box), ctx->lab_solar, FALSE, FALSE, 0);
+    ctx->block[WIDGET_BLOCK_SOLAR] = ctx->lab_solar;
 
     ctx->lab_lunar = gtk_label_new("");
     gtk_widget_set_name(ctx->lab_lunar, "wlunar");
     gtk_label_set_xalign(GTK_LABEL(ctx->lab_lunar), 0.0);
-    gtk_box_pack_start(GTK_BOX(box), ctx->lab_lunar, FALSE, FALSE, 0);
+    ctx->block[WIDGET_BLOCK_LUNAR] = ctx->lab_lunar;
 
     ctx->lab_tibetan = gtk_label_new("");
     gtk_widget_set_name(ctx->lab_tibetan, "wtibetan");
     gtk_label_set_xalign(GTK_LABEL(ctx->lab_tibetan), 0.0);
-    gtk_box_pack_start(GTK_BOX(box), ctx->lab_tibetan, FALSE, FALSE, 0);
+    ctx->block[WIDGET_BLOCK_TIBETAN] = ctx->lab_tibetan;
 
+    /* 节日模块：分隔线 + 节日行 + 节气行 */
+    GtkWidget *fest_block = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(fest_block, "wblockfest");
     ctx->sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_widget_set_name(ctx->sep, "wsep");
-    gtk_box_pack_start(GTK_BOX(box), ctx->sep, FALSE, FALSE, 2);
+    gtk_box_pack_start(GTK_BOX(fest_block), ctx->sep, FALSE, FALSE, 2);
 
     ctx->fest_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
     gtk_widget_set_name(ctx->fest_row, "wfestrow");
@@ -2128,7 +2228,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_ellipsize(GTK_LABEL(ctx->lab_fest), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_fest), 22);
     gtk_box_pack_start(GTK_BOX(ctx->fest_row), ctx->lab_fest, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(box), ctx->fest_row, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(fest_block), ctx->fest_row, FALSE, FALSE, 0);
 
     /* 二十四节气行：统一风格小图标 + 名称（颜色随类别设置） */
     ctx->jieqi_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
@@ -2142,12 +2242,15 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_ellipsize(GTK_LABEL(ctx->lab_jieqi), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_jieqi), 22);
     gtk_box_pack_start(GTK_BOX(ctx->jieqi_row), ctx->lab_jieqi, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(box), ctx->jieqi_row, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(fest_block), ctx->jieqi_row, FALSE, FALSE, 0);
+    ctx->block[WIDGET_BLOCK_FEST] = fest_block;
 
-    /* 每日待办：分隔线 + 标题行（计数 + ＋按钮）+ 清单 */
+    /* 待办模块：分隔线 + 标题行（计数 + ＋按钮）+ 清单 */
+    GtkWidget *todo_block = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(todo_block, "wblocktodo");
     ctx->todo_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_widget_set_name(ctx->todo_sep, "wsep");
-    gtk_box_pack_start(GTK_BOX(box), ctx->todo_sep, FALSE, FALSE, 2);
+    gtk_box_pack_start(GTK_BOX(todo_block), ctx->todo_sep, FALSE, FALSE, 2);
 
     ctx->todo_section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
     gtk_widget_set_name(ctx->todo_section, "wtodos");
@@ -2170,20 +2273,35 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     ctx->todo_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
     gtk_widget_set_name(ctx->todo_box, "wtodolist");
     gtk_box_pack_start(GTK_BOX(ctx->todo_section), ctx->todo_box, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(box), ctx->todo_section, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(todo_block), ctx->todo_section, FALSE, FALSE, 0);
+    ctx->block[WIDGET_BLOCK_TODO] = todo_block;
 
-    /* 提示语：分隔线 + 一行小字 */
+    /* 提示语模块：分隔线 + 正文 + 出处/作者（均居中） */
+    GtkWidget *quote_block = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(quote_block, "wblockquote");
     ctx->quote_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_widget_set_name(ctx->quote_sep, "wsep");
-    gtk_box_pack_start(GTK_BOX(box), ctx->quote_sep, FALSE, FALSE, 2);
+    gtk_box_pack_start(GTK_BOX(quote_block), ctx->quote_sep, FALSE, FALSE, 2);
 
+    ctx->quote_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(ctx->quote_box, "wquotebox");
     ctx->lab_quote = gtk_label_new("");
     gtk_widget_set_name(ctx->lab_quote, "wquote");
-    gtk_label_set_xalign(GTK_LABEL(ctx->lab_quote), 0.0);
-    gtk_label_set_justify(GTK_LABEL(ctx->lab_quote), GTK_JUSTIFY_LEFT);
+    gtk_label_set_xalign(GTK_LABEL(ctx->lab_quote), 0.5);
+    gtk_label_set_justify(GTK_LABEL(ctx->lab_quote), GTK_JUSTIFY_CENTER);
     gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_quote), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_quote), 26);
-    gtk_box_pack_start(GTK_BOX(box), ctx->lab_quote, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ctx->quote_box), ctx->lab_quote, FALSE, FALSE, 0);
+
+    ctx->lab_quote_meta = gtk_label_new("");
+    gtk_widget_set_name(ctx->lab_quote_meta, "wquotemeta");
+    gtk_label_set_xalign(GTK_LABEL(ctx->lab_quote_meta), 0.5);
+    gtk_label_set_justify(GTK_LABEL(ctx->lab_quote_meta), GTK_JUSTIFY_CENTER);
+    gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_quote_meta), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_quote_meta), 26);
+    gtk_box_pack_start(GTK_BOX(ctx->quote_box), ctx->lab_quote_meta, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(quote_block), ctx->quote_box, FALSE, FALSE, 0);
+    ctx->block[WIDGET_BLOCK_QUOTE] = quote_block;
 
     /* 浮窗主题与主窗/对话框共用 Theme 字段，随配置一起换肤 */
     apply_widget_theme(ctx, theme_saved_id(), composited);

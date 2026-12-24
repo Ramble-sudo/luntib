@@ -10,6 +10,8 @@
 #include "iconstyle.h"
 #include "theme.h"
 #include "todo.h"
+#include "todoview.h"
+#include "json.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #ifdef GDK_WINDOWING_X11
@@ -414,9 +416,31 @@ int main(int argc, char **argv) {
         g_list_free(st);
         CHECK(lq != NULL, "找到浮窗提示语标签 #wquote");
         if (lq) {
-            CHECK(gtk_label_get_xalign(GTK_LABEL(lq)) == 0.0 &&
-                  gtk_label_get_justify(GTK_LABEL(lq)) == GTK_JUSTIFY_LEFT,
-                  "提示语逐行左对齐（不按引号居中）");
+            CHECK(gtk_label_get_xalign(GTK_LABEL(lq)) == 0.5 &&
+                  gtk_label_get_justify(GTK_LABEL(lq)) == GTK_JUSTIFY_CENTER,
+                  "提示语正文居中显示");
+            GtkWidget *lqm = NULL;
+            GList *mq = g_list_append(NULL, w);
+            while (mq && !lqm) {
+                GtkWidget *x = mq->data;
+                mq = g_list_remove(mq, x);
+                if (GTK_IS_LABEL(x)) {
+                    const char *nm = gtk_widget_get_name(x);
+                    if (nm && strcmp(nm, "wquotemeta") == 0) { lqm = x; break; }
+                }
+                if (GTK_IS_CONTAINER(x)) {
+                    GList *ch = gtk_container_get_children(GTK_CONTAINER(x));
+                    for (GList *i = ch; i; i = i->next) mq = g_list_append(mq, i->data);
+                    g_list_free(ch);
+                }
+            }
+            g_list_free(mq);
+            CHECK(lqm != NULL, "浮窗有出处/作者标签 #wquotemeta");
+            if (lqm) {
+                CHECK(gtk_label_get_xalign(GTK_LABEL(lqm)) == 0.5 &&
+                      gtk_label_get_justify(GTK_LABEL(lqm)) == GTK_JUSTIFY_CENTER,
+                      "作品/标题与作者居中显示");
+            }
             CHECK(gtk_label_get_line_wrap(GTK_LABEL(lq)), "长文本自动换行");
 
             const char *poem = "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡";
@@ -1026,6 +1050,163 @@ int main(int argc, char **argv) {
         feststyle_set_kind_visible(fs, FESTK_JIEQI, TRUE);
         feststyle_free(fs);
         feststyle_free(fs2);
+    }
+
+    printf("\n[S] 浮窗背景透明度与模块次序\n");
+    {
+        WidgetStyleModel *ws = widgetstyle_new(NULL);
+        CHECK(widgetstyle_opacity(ws) > 0.90 && widgetstyle_opacity(ws) <= 1.0,
+              "浮窗默认背景不透明度约 0.94");
+        widgetstyle_set_opacity(ws, 0.60);
+        WidgetStyleModel *ws2 = widgetstyle_new(NULL);
+        CHECK(widgetstyle_opacity(ws2) > 0.59 && widgetstyle_opacity(ws2) < 0.61,
+              "浮窗透明度落盘后新实例读回为 0.60");
+        char *css = theme_make_widget_css_alpha(theme_default(), TRUE, 0.60);
+        CHECK(css && strstr(css, "rgba(") && strstr(css, "0.60"),
+              "半透明浮窗背景 CSS 按配置输出 rgba alpha");
+        g_free(css);
+        int ord[WIDGET_ORDER_COUNT];
+        widgetstyle_order(ws, ord);
+        CHECK(ord[0] == WIDGET_BLOCK_SOLAR && ord[5] == WIDGET_BLOCK_QUOTE,
+              "默认模块次序为公历→…→提示语");
+        int custom[WIDGET_ORDER_COUNT] = {
+            WIDGET_BLOCK_QUOTE, WIDGET_BLOCK_SOLAR, WIDGET_BLOCK_LUNAR,
+            WIDGET_BLOCK_TIBETAN, WIDGET_BLOCK_FEST, WIDGET_BLOCK_TODO
+        };
+        widgetstyle_set_order(ws, custom);
+        int rd[WIDGET_ORDER_COUNT];
+        widgetstyle_order(ws2, rd);
+        CHECK(rd[0] == WIDGET_BLOCK_QUOTE && rd[1] == WIDGET_BLOCK_SOLAR,
+              "自定义模块次序落盘后读回（提示语可置顶）");
+        /* 应用到真实浮窗，检查 inner 容器首个子块为提示语块 */
+        WidgetStyleModel *ws3 = widgetstyle_new(NULL);
+        widgetstyle_set_order(ws3, custom);
+        widget_refresh(w);
+        GList *wf = NULL;
+        GList *q = g_list_append(NULL, w);
+        while (q) {
+            GtkWidget *x = q->data;
+            q = g_list_remove(q, x);
+            if (GTK_IS_CONTAINER(x) && gtk_widget_get_name(x) &&
+                strcmp(gtk_widget_get_name(x), "inner") == 0) {
+                wf = gtk_container_get_children(GTK_CONTAINER(x));
+                break;
+            }
+            GList *ch = gtk_container_get_children(GTK_CONTAINER(x));
+            for (GList *i = ch; i; i = i->next) q = g_list_append(q, i->data);
+            g_list_free(ch);
+        }
+        CHECK(wf && wf->data &&
+              gtk_widget_get_name(GTK_WIDGET(wf->data)) &&
+              strstr(gtk_widget_get_name(GTK_WIDGET(wf->data)), "quote") != NULL,
+              "浮窗按自定义次序把提示语模块排到最上方");
+        g_list_free(wf);
+        widgetstyle_reset_order(ws3);
+        widgetstyle_set_opacity(ws3, 0.94);
+        widget_refresh(w);
+        widgetstyle_free(ws); widgetstyle_free(ws2); widgetstyle_free(ws3);
+    }
+
+    printf("\n[T] 提示语分类、作品/作者与顺序续播\n");
+    {
+        char *qp = g_build_filename("/tmp/luntib-widget-test", "luntib",
+                                    "quotes-order-test.json", NULL);
+        Quotes *q = quotes_new(qp);
+        CHECK(quotes_category_from_id("quote") == QUOTES_CAT_QUOTE &&
+              quotes_category_from_id("proverb") == QUOTES_CAT_PROVERB &&
+              quotes_category_from_id("poem") == QUOTES_CAT_POEM &&
+              quotes_category_from_id("gatha") == QUOTES_CAT_GATHA,
+              "四类提示语 ID 正确解析");
+        CHECK(quotes_category_guess("名言") == QUOTES_CAT_QUOTE &&
+              quotes_category_guess("格言/谚语") == QUOTES_CAT_PROVERB &&
+              quotes_category_guess("诗词") == QUOTES_CAT_POEM &&
+              quotes_category_guess("佛语偈颂") == QUOTES_CAT_GATHA,
+              "旧组名可按四类推断");
+        int gi = quotes_group_add(q, "诗词测试");
+        CHECK(gi >= 0, "新建提示语组成功");
+        quotes_group_set_category(q, gi, QUOTES_CAT_POEM);
+        for (int i = 0; i < quotes_group_count(q); i++)
+            quotes_group_set_enabled(q, i, i == gi);
+        int a = quotes_item_add_full(q, gi, "但愿人长久，千里共婵娟", "水调歌头", "苏轼");
+        int b = quotes_item_add_full(q, gi, "行到水穷处，坐看云起时", "终南别业", "王维");
+        int c = quotes_item_add_full(q, gi, "采菊东篱下，悠然见南山", "饮酒", "陶渊明");
+        CHECK(a == 0 && b == 1 && c == 2, "可添加带标题/典籍与作者的条目");
+        CHECK(strcmp(quotes_item_source(q, gi, 0), "水调歌头") == 0 &&
+              strcmp(quotes_item_author(q, gi, 0), "苏轼") == 0,
+              "条目出处与作者读回一致");
+        quotes_set_mode(q, QUOTES_MODE_ORDER);
+        quotes_set_cursor(q, 0);
+        char *src = NULL, *aut = NULL, *txt = quotes_pick_ex(q, &src, &aut);
+        CHECK(txt && strstr(txt, "但愿人长久") && strcmp(src, "水调歌头") == 0 &&
+              strcmp(aut, "苏轼") == 0,
+              "顺序模式首条返回正文、标题与作者");
+        free(txt); free(src); free(aut);
+        quotes_rotate(q);
+        Quotes *q2 = quotes_new(qp);   /* 模拟重启：重新读取同一文件 */
+        CHECK(quotes_get_mode(q2) == QUOTES_MODE_ORDER && quotes_get_cursor(q2) == 1,
+              "顺序模式重启后恢复上次位置");
+        txt = quotes_pick_ex(q2, &src, &aut);
+        CHECK(txt && strstr(txt, "行到水穷处") && strcmp(src, "终南别业") == 0,
+              "重启后按序显示下一条及其出处");
+        free(txt); free(src); free(aut);
+        quotes_set_mode(q2, QUOTES_MODE_RANDOM);
+        CHECK(quotes_get_mode(q2) == QUOTES_MODE_RANDOM, "可切回随机显示");
+        quotes_free(q); quotes_free(q2);
+        g_unlink(qp);
+    }
+
+    printf("\n[U] 待办标题换行字数阈值\n");
+    {
+        TodoViewModel *tv = todoview_new(NULL);
+        const TodoViewCfg *c = todoview_get(tv);
+        CHECK(c && c->title_wrap == 12, "待办标题默认 12 字（默认与限期同行）");
+        TodoViewCfg mod = *c;
+        mod.title_wrap = 8;
+        todoview_set(tv, &mod);
+        TodoViewModel *tv2 = todoview_new(NULL);
+        CHECK(todoview_get(tv2)->title_wrap == 8, "换行字数阈值落盘后读回一致");
+        mod.title_wrap = 12;
+        todoview_set(tv, &mod);
+        todoview_free(tv); todoview_free(tv2);
+    }
+
+    printf("\n[V] 临近节日明日标记与图标类别透传\n");
+    {
+        widget_refresh(w);
+        char *pj = engine_panel_json(e);
+        CHECK(pj && strstr(pj, "\"category\"") != NULL,
+              "panel_json 透传 category（浮窗与主界面图标一致）");
+        Json *p = json_parse(pj, NULL, 0);
+        const Json *up = p ? json_get(p, "upcoming") : NULL;
+        if (up && json_len(up) > 0) {
+            const Json *first = json_at(up, 0);
+            int days = json_get_int(first, "days");
+            if (days == 1) {
+                GtkWidget *lf = NULL;
+                GList *qq = g_list_append(NULL, w);
+                while (qq && !lf) {
+                    GtkWidget *x = qq->data;
+                    qq = g_list_remove(qq, x);
+                    if (GTK_IS_LABEL(x) && gtk_widget_get_name(x) &&
+                        (strcmp(gtk_widget_get_name(x), "wfest") == 0 ||
+                         strcmp(gtk_widget_get_name(x), "wfestnear") == 0)) {
+                        lf = x; break;
+                    }
+                    if (GTK_IS_CONTAINER(x)) {
+                        GList *ch = gtk_container_get_children(GTK_CONTAINER(x));
+                        for (GList *i = ch; i; i = i->next) qq = g_list_append(qq, i->data);
+                        g_list_free(ch);
+                    }
+                }
+                g_list_free(qq);
+                const char *t = lf ? gtk_label_get_text(GTK_LABEL(lf)) : "";
+                printf("     临近节日标签: %s\n", t ? t : "(null)");
+                CHECK(t && strstr(t, "（明天）") != NULL,
+                      "提前一天显示的临近节日明确标注「明天」");
+            }
+        }
+        if (p) json_free(p);
+        free(pj);
     }
 
     g_unlink(pos_file());

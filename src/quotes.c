@@ -26,15 +26,23 @@
  *   raw/rawlen  指向 Quotes.raw_text 里的原始 JSON 字符串片段（不含引号）
  *   text        解码后的字符串；NULL 表示尚未解码，首次需要时再解
  * 调用方拿到的一律是 text 指针（惰性缓存后长期有效，直到该条被改/删或重载）。 */
+/* 单条提示语支持出处（作品/标题/典籍）与作者，同样懒解码 */
 typedef struct {
     const char *raw;
     size_t rawlen;
+    const char *sraw;
+    size_t srawlen;
+    const char *araw;
+    size_t arawlen;
     char *text;
+    char *source;
+    char *author;
 } QItem;
 
 typedef struct {
     char *name;
     gboolean enabled;
+    QuotesCategory category;
     GPtrArray *items;   /* QItem* */
 } QGroup;
 
@@ -44,6 +52,9 @@ struct Quotes {
     QuotesUnit unit;     /* 更新单位：秒/分/时/天 */
     int value;           /* 更新数值，>= 1 */
     QuotesStyle style;   /* 显示样式：字体/字号/斜体 */
+    QuotesMode mode;     /* 随机 / 顺序 */
+    int cursor;          /* 顺序模式当前游标（持久化，重启续播） */
+    gint64 order_slot;   /* 顺序模式上次换条的时间槽 */
     GPtrArray *groups;   /* QGroup* */
     int rotate;          /* 「换一条」的偏移量 */
     gint64 mtime;        /* 上次载入时文件的 mtime（usec），用于检测外部修改 */
@@ -51,42 +62,70 @@ struct Quotes {
     gboolean loaded;     /* 是否已按需完成首次载入 */
 };
 
-/* 内置默认语料：五组，覆盖中文、英文、藏文 */
+static const struct { const char *id; const char *name; } g_cats[QUOTES_CAT_COUNT] = {
+    { "quote",   "名言类" },
+    { "proverb", "格言/谚语类" },
+    { "poem",    "诗词类" },
+    { "gatha",   "佛语偈颂类" },
+    { "other",   "其他" }
+};
+
+const char *quotes_category_id(QuotesCategory c) {
+    return (c >= 0 && c < QUOTES_CAT_COUNT) ? g_cats[c].id : "other";
+}
+const char *quotes_category_name(QuotesCategory c) {
+    return (c >= 0 && c < QUOTES_CAT_COUNT) ? g_cats[c].name : "其他";
+}
+QuotesCategory quotes_category_from_id(const char *id) {
+    if (!id) return QUOTES_CAT_OTHER;
+    for (int i = 0; i < QUOTES_CAT_COUNT; i++)
+        if (strcmp(id, g_cats[i].id) == 0) return (QuotesCategory)i;
+    return QUOTES_CAT_OTHER;
+}
+QuotesCategory quotes_category_guess(const char *name) {
+    if (!name) return QUOTES_CAT_OTHER;
+    if (strstr(name, "名言")) return QUOTES_CAT_QUOTE;
+    if (strstr(name, "格言") || strstr(name, "谚语")) return QUOTES_CAT_PROVERB;
+    if (strstr(name, "诗词") || strstr(name, "诗")) return QUOTES_CAT_POEM;
+    if (strstr(name, "偈颂") || strstr(name, "佛")) return QUOTES_CAT_GATHA;
+    return QUOTES_CAT_OTHER;
+}
+
+/* 内置默认语料：按四类组织（名言 / 格言谚语 / 诗词 / 佛语偈颂），
+ * 每条可带 source（作品/标题/典籍）与 author（作者）。 */
 static const char *DEFAULT_JSON =
     "{\n"
     "  \"freq\": \"hourly\",\n"
-    "  \"active\": [\"格言\", \"诗词\", \"偈颂\", \"藏文\", \"English\"],\n"
+    "  \"unit\": \"hour\",\n"
+    "  \"value\": 1,\n"
+    "  \"mode\": \"random\",\n"
+    "  \"cursor\": 0,\n"
+    "  \"display\": {\"font\": \"\", \"size\": 0, \"italic\": false},\n"
+    "  \"active\": [\"名言\", \"格言/谚语\", \"诗词\", \"佛语偈颂\"],\n"
     "  \"groups\": [\n"
-    "    {\"name\":\"格言\", \"items\":[\n"
+    "    {\"name\":\"名言\", \"category\":\"quote\", \"items\":[\n"
+    "      {\"text\":\"生活不是等待暴风雨过去，而是学会在雨中跳舞\", \"source\":\"\", \"author\":\"维维安·格林\"},\n"
+    "      {\"text\":\"人不能两次踏进同一条河流\", \"source\":\"\", \"author\":\"赫拉克利特\"},\n"
+    "      {\"text\":\"我们终将遇见自己，在任何一段旅途的尽头\", \"source\":\"\", \"author\":\"保罗·柯艾略\"}\n"
+    "    ]},\n"
+    "    {\"name\":\"格言/谚语\", \"category\":\"proverb\", \"items\":[\n"
     "      \"勿以善小而不为，勿以恶小而为之\",\n"
     "      \"己所不欲，勿施于人\",\n"
     "      \"千里之行，始于足下\",\n"
     "      \"静以修身，俭以养德\",\n"
     "      \"海纳百川，有容乃大\"\n"
     "    ]},\n"
-    "    {\"name\":\"诗词\", \"items\":[\n"
-    "      \"春有百花秋有月，夏有凉风冬有雪\",\n"
-    "      \"但愿人长久，千里共婵娟\",\n"
-    "      \"行到水穷处，坐看云起时\",\n"
-    "      \"采菊东篱下，悠然见南山\",\n"
-    "      \"长风破浪会有时，直挂云帆济沧海\"\n"
+    "    {\"name\":\"诗词\", \"category\":\"poem\", \"items\":[\n"
+    "      {\"text\":\"春有百花秋有月，夏有凉风冬有雪\", \"source\":\"颂平常心是道\", \"author\":\"无门慧开\"},\n"
+    "      {\"text\":\"但愿人长久，千里共婵娟\", \"source\":\"水调歌头·明月几时有\", \"author\":\"苏轼\"},\n"
+    "      {\"text\":\"行到水穷处，坐看云起时\", \"source\":\"终南别业\", \"author\":\"王维\"},\n"
+    "      {\"text\":\"采菊东篱下，悠然见南山\", \"source\":\"饮酒·其五\", \"author\":\"陶渊明\"}\n"
     "    ]},\n"
-    "    {\"name\":\"偈颂\", \"items\":[\n"
-    "      \"诸行无常，是生灭法\",\n"
-    "      \"身是菩提树，心如明镜台\",\n"
-    "      \"菩提本无树，明镜亦非台\",\n"
-    "      \"慈悲为怀，智慧为灯\"\n"
-    "    ]},\n"
-    "    {\"name\":\"藏文\", \"items\":[\n"
-    "      \"བཀྲ་ཤིས་བདེ་ལེགས།\",\n"
-    "      \"སེམས་ཅན་ཐམས་ཅད་བདེ་བར་གྱུར།\",\n"
-    "      \"དགེ་བ་ཅུང་ཡང་མ་བྱེད་ཅིག\"\n"
-    "    ]},\n"
-    "    {\"name\":\"English\", \"items\":[\n"
-    "      \"Carpe diem — seize the day\",\n"
-    "      \"Be the change you wish to see\",\n"
-    "      \"Every day is a new beginning\",\n"
-    "      \"Small steps, steady progress\"\n"
+    "    {\"name\":\"佛语偈颂\", \"category\":\"gatha\", \"items\":[\n"
+    "      {\"text\":\"诸行无常，是生灭法\", \"source\":\"大般涅槃经\", \"author\":\"\"},\n"
+    "      {\"text\":\"身是菩提树，心如明镜台\", \"source\":\"六祖坛经\", \"author\":\"神秀\"},\n"
+    "      {\"text\":\"菩提本无树，明镜亦非台\", \"source\":\"六祖坛经\", \"author\":\"惠能\"},\n"
+    "      {\"text\":\"慈悲为怀，智慧为灯\", \"source\":\"\", \"author\":\"\"}\n"
     "    ]}\n"
     "  ]\n"
     "}\n";
@@ -109,23 +148,35 @@ static void qitem_free(gpointer p) {
     QItem *it = p;
     if (!it) return;
     g_free(it->text);
+    g_free(it->source);
+    g_free(it->author);
     g_free(it);
 }
 
-static QItem *qitem_new_text(const char *text) {
+static QItem *qitem_new_text(const char *text, const char *source, const char *author) {
     QItem *it = g_new0(QItem, 1);
     it->text = g_strdup(text ? text : "");
+    it->source = g_strdup(source ? source : "");
+    it->author = g_strdup(author ? author : "");
     return it;
 }
 
 /* 取条目文本，首次访问时才把 raw 片段解码并缓存 */
-static const char *qitem_text(QItem *it) {
-    if (!it) return "";
-    if (!it->text) {
-        if (it->raw) it->text = json_unescape(it->raw, it->rawlen);
-        else it->text = g_strdup("");
+static const char *qitem_decode(const char *raw, size_t rawlen, char **cache) {
+    if (!*cache) {
+        if (raw) *cache = json_unescape(raw, rawlen);
+        else *cache = g_strdup("");
     }
-    return it->text;
+    return *cache;
+}
+static const char *qitem_text(QItem *it) {
+    return it ? qitem_decode(it->raw, it->rawlen, &it->text) : "";
+}
+static const char *qitem_source(QItem *it) {
+    return it ? qitem_decode(it->sraw, it->srawlen, &it->source) : "";
+}
+static const char *qitem_author(QItem *it) {
+    return it ? qitem_decode(it->araw, it->arawlen, &it->author) : "";
 }
 
 static void qgroup_free(gpointer p) {
@@ -136,10 +187,11 @@ static void qgroup_free(gpointer p) {
     g_free(g);
 }
 
-static QGroup *qgroup_new(const char *name, gboolean enabled) {
+static QGroup *qgroup_new(const char *name, gboolean enabled, QuotesCategory cat) {
     QGroup *g = g_new0(QGroup, 1);
     g->name = g_strdup(name);
     g->enabled = enabled;
+    g->category = cat;
     g->items = g_ptr_array_new_with_free_func(qitem_free);
     return g;
 }
@@ -198,9 +250,22 @@ int quotes_group_add(Quotes *q, const char *name) {
     while (*p == ' ' || *p == '\t' || *p == '\n') p++;
     if (!*p) return -1;
     if (group_index(q, name) >= 0) return -1;
-    g_ptr_array_add(q->groups, qgroup_new(name, TRUE));
+    g_ptr_array_add(q->groups, qgroup_new(name, TRUE, quotes_category_guess(name)));
     q->rotate = 0;
     return (int)q->groups->len - 1;
+}
+
+QuotesCategory quotes_group_category(Quotes *q, int gi) {
+    ensure_loaded(q);
+    if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return QUOTES_CAT_OTHER;
+    return ((QGroup *)g_ptr_array_index(q->groups, gi))->category;
+}
+
+void quotes_group_set_category(Quotes *q, int gi, QuotesCategory c) {
+    ensure_loaded(q);
+    if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return;
+    if (c < 0 || c >= QUOTES_CAT_COUNT) c = QUOTES_CAT_OTHER;
+    ((QGroup *)g_ptr_array_index(q->groups, gi))->category = c;
 }
 
 gboolean quotes_group_rename(Quotes *q, int gi, const char *name) {
@@ -240,19 +305,25 @@ const char *quotes_item_get(Quotes *q, int gi, int ii) {
     return qitem_text((QItem *)g_ptr_array_index(g->items, ii));
 }
 
-int quotes_item_add(Quotes *q, int gi, const char *text) {
+int quotes_item_add_full(Quotes *q, int gi, const char *text,
+                         const char *source, const char *author) {
     ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len || !text) return -1;
     const char *p = text;
     while (*p == ' ' || *p == '\t' || *p == '\n') p++;
     if (!*p) return -1;
     QGroup *g = g_ptr_array_index(q->groups, gi);
-    g_ptr_array_add(g->items, qitem_new_text(text));
+    g_ptr_array_add(g->items, qitem_new_text(text, source, author));
     q->rotate = 0;
     return (int)g->items->len - 1;
 }
 
-gboolean quotes_item_set(Quotes *q, int gi, int ii, const char *text) {
+int quotes_item_add(Quotes *q, int gi, const char *text) {
+    return quotes_item_add_full(q, gi, text, "", "");
+}
+
+gboolean quotes_item_set_full(Quotes *q, int gi, int ii, const char *text,
+                              const char *source, const char *author) {
     ensure_loaded(q);
     if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len || !text) return FALSE;
     QGroup *g = g_ptr_array_index(q->groups, gi);
@@ -261,9 +332,29 @@ gboolean quotes_item_set(Quotes *q, int gi, int ii, const char *text) {
     while (*p == ' ' || *p == '\t' || *p == '\n') p++;
     if (!*p) return FALSE;
     qitem_free(g_ptr_array_index(g->items, ii));
-    g_ptr_array_index(g->items, ii) = qitem_new_text(text);
+    g_ptr_array_index(g->items, ii) = qitem_new_text(text, source, author);
     q->rotate = 0;
     return TRUE;
+}
+
+gboolean quotes_item_set(Quotes *q, int gi, int ii, const char *text) {
+    return quotes_item_set_full(q, gi, ii, text, "", "");
+}
+
+const char *quotes_item_source(Quotes *q, int gi, int ii) {
+    ensure_loaded(q);
+    if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return "";
+    QGroup *g = g_ptr_array_index(q->groups, gi);
+    if (ii < 0 || (guint)ii >= g->items->len) return "";
+    return qitem_source((QItem *)g_ptr_array_index(g->items, ii));
+}
+
+const char *quotes_item_author(Quotes *q, int gi, int ii) {
+    ensure_loaded(q);
+    if (!q || !q->groups || gi < 0 || (guint)gi >= q->groups->len) return "";
+    QGroup *g = g_ptr_array_index(q->groups, gi);
+    if (ii < 0 || (guint)ii >= g->items->len) return "";
+    return qitem_author((QItem *)g_ptr_array_index(g->items, ii));
 }
 
 gboolean quotes_item_remove(Quotes *q, int gi, int ii) {
@@ -281,9 +372,7 @@ static void import_flush(QGroup *g, GString *cur, int *added) {
     if (cur->len == 0) return;
     char *s = g_strstrip(g_strdup(cur->str));
     if (s && *s) {
-        QItem *it = g_new0(QItem, 1);
-        it->text = s;
-        g_ptr_array_add(g->items, it);
+        g_ptr_array_add(g->items, qitem_new_text(s, "", ""));
         (*added)++;
     } else {
         g_free(s);
@@ -382,6 +471,9 @@ static void model_from_json(Quotes *q, const char *txt) {
     q->freq = QUOTES_HOURLY;
     q->unit = QUOTES_UNIT_HOUR;
     q->value = 1;
+    q->mode = QUOTES_MODE_RANDOM;
+    q->cursor = 0;
+    q->order_slot = 0;
     memset(&q->style, 0, sizeof(q->style));
     if (!txt) return;
     q->raw_text = g_strdup(txt);
@@ -407,6 +499,18 @@ static void model_from_json(Quotes *q, const char *txt) {
     sync_legacy_freq(q);
 
     /* 显示样式：字体 / 字号 / 斜体 */
+    const char *ms = json_get_str(root, "mode");
+    if (strcmp(ms, "order") == 0 || strcmp(ms, "sequential") == 0)
+        q->mode = QUOTES_MODE_ORDER;
+    const Json *jcur = json_get(root, "cursor");
+    if (jcur && json_type(jcur) == JSON_NUM) {
+        int c = (int)json_num_value(jcur);
+        if (c >= 0) q->cursor = c;
+    }
+    const Json *jslot = json_get(root, "order_slot");
+    if (jslot && json_type(jslot) == JSON_NUM)
+        q->order_slot = (gint64)json_num_value(jslot);
+
     const Json *disp = json_get(root, "display");
     if (disp) {
         const char *fn = json_get_str(disp, "font");
@@ -434,18 +538,28 @@ static void model_from_json(Quotes *q, const char *txt) {
                 break;
             }
         }
-        QGroup *g = qgroup_new(name, enabled);
+        QuotesCategory cat = quotes_category_from_id(json_get_str(jg, "category"));
+        /* 兼容旧文件：没有 category 字段时按组名推断 */
+        if (!json_get(jg, "category")) cat = quotes_category_guess(name);
+        QGroup *g = qgroup_new(name, enabled, cat);
         const Json *its = json_get(jg, "items");
         int nitems = json_len(its);
         if (nitems > 0) g_ptr_array_set_size(g->items, 0);
         for (int ii = 0; ii < nitems; ii++) {
             const Json *jit = json_at(its, ii);
-            const char *raw = NULL;
-            size_t rawlen = 0;
-            if (!json_str_raw(jit, &raw, &rawlen) || rawlen == 0) continue;
+            if (!jit) continue;
             QItem *it = g_new0(QItem, 1);
-            it->raw = raw;
-            it->rawlen = rawlen;
+            if (json_type(jit) == JSON_OBJ) {
+                const Json *jt = json_get(jit, "text");
+                const Json *js = json_get(jit, "source");
+                const Json *ja = json_get(jit, "author");
+                json_str_raw(jt, &it->raw, &it->rawlen);
+                json_str_raw(js, &it->sraw, &it->srawlen);
+                json_str_raw(ja, &it->araw, &it->arawlen);
+            } else {
+                json_str_raw(jit, &it->raw, &it->rawlen);
+            }
+            if (!it->raw || it->rawlen == 0) { qitem_free(it); continue; }
             g_ptr_array_add(g->items, it);
         }
         g_ptr_array_add(q->groups, g);
@@ -518,6 +632,10 @@ gboolean quotes_save(Quotes *q) {
                            q->freq == QUOTES_DAILY ? "daily" : "hourly");
     g_string_append_printf(s, "  \"unit\": \"%s\",\n", unit_id(q->unit));
     g_string_append_printf(s, "  \"value\": %d,\n", q->value < 1 ? 1 : q->value);
+    g_string_append_printf(s, "  \"mode\": \"%s\",\n",
+                           q->mode == QUOTES_MODE_ORDER ? "order" : "random");
+    g_string_append_printf(s, "  \"cursor\": %d,\n", q->cursor < 0 ? 0 : q->cursor);
+    g_string_append_printf(s, "  \"order_slot\": %lld,\n", (long long)q->order_slot);
     g_string_append(s, "  \"display\": {");
     char *efont = json_escape(q->style.font);
     g_string_append_printf(s, "\"font\": \"%s\", \"size\": %d, \"italic\": %s},\n",
@@ -542,14 +660,26 @@ gboolean quotes_save(Quotes *q) {
     for (guint i = 0; i < q->groups->len; i++) {
         QGroup *g = g_ptr_array_index(q->groups, i);
         char *esc = json_escape(g->name);
-        g_string_append_printf(s, "    {\"name\": \"%s\", \"items\": [\n", esc);
+        g_string_append_printf(s, "    {\"name\": \"%s\", \"category\": \"%s\", \"items\": [\n",
+                               esc, quotes_category_id(g->category));
         g_free(esc);
         for (guint j = 0; j < g->items->len; j++) {
-            /* 保存才需要把条目全部解码出来（要转义/统计长度） */
-            const char *it = qitem_text((QItem *)g_ptr_array_index(g->items, j));
+            QItem *qi = (QItem *)g_ptr_array_index(g->items, j);
+            const char *it = qitem_text(qi);
+            const char *src = qitem_source(qi);
+            const char *aut = qitem_author(qi);
             char *e = json_escape(it);
-            g_string_append_printf(s, "      \"%s\"%s\n", e,
-                                   (j + 1 < g->items->len) ? "," : "");
+            if (src[0] || aut[0]) {
+                char *es = json_escape(src);
+                char *ea = json_escape(aut);
+                g_string_append_printf(s,
+                    "      {\"text\": \"%s\", \"source\": \"%s\", \"author\": \"%s\"}%s\n",
+                    e, es, ea, (j + 1 < g->items->len) ? "," : "");
+                g_free(es); g_free(ea);
+            } else {
+                g_string_append_printf(s, "      \"%s\"%s\n", e,
+                                       (j + 1 < g->items->len) ? "," : "");
+            }
             g_free(e);
         }
         g_string_append_printf(s, "    ]}%s\n", (i + 1 < q->groups->len) ? "," : "");
@@ -623,6 +753,37 @@ void quotes_set_style(Quotes *q, const QuotesStyle *st) {
     q->style.italic = st->italic ? 1 : 0;
 }
 
+static gint64 current_slot(Quotes *q);
+static int count_active_items(Quotes *q);
+
+QuotesMode quotes_get_mode(Quotes *q) {
+    ensure_loaded(q);
+    return q ? q->mode : QUOTES_MODE_RANDOM;
+}
+
+void quotes_set_mode(Quotes *q, QuotesMode mode) {
+    ensure_loaded(q);
+    if (!q) return;
+    q->mode = (mode == QUOTES_MODE_ORDER) ? QUOTES_MODE_ORDER : QUOTES_MODE_RANDOM;
+    q->rotate = 0;
+    /* 切到顺序模式时把当前槽位设为现在，避免下个周期一次跳多条 */
+    q->order_slot = current_slot(q);
+    quotes_save(q);
+}
+
+int quotes_get_cursor(Quotes *q) {
+    ensure_loaded(q);
+    return q ? (q->cursor < 0 ? 0 : q->cursor) : 0;
+}
+
+void quotes_set_cursor(Quotes *q, int cursor) {
+    ensure_loaded(q);
+    if (!q) return;
+    q->cursor = cursor < 0 ? 0 : cursor;
+    q->order_slot = current_slot(q);
+    quotes_save(q);
+}
+
 /* 当前时段的槽位号：每 period 秒换一格。周期越长，同一槽内越稳定。 */
 static gint64 current_slot(Quotes *q) {
     gint64 now = (gint64)time(NULL);
@@ -646,7 +807,16 @@ int quotes_seconds_to_next(Quotes *q) {
 void quotes_rotate(Quotes *q) {
     if (!q) return;
     ensure_loaded(q);   /* 未载入先载入，否则首次载入会把 rotate 清零 */
-    q->rotate++;
+    if (q->mode == QUOTES_MODE_ORDER) {
+        int n = count_active_items(q);
+        if (n > 0) {
+            q->cursor = (q->cursor + 1) % n;
+            q->order_slot = current_slot(q);
+            quotes_save(q);   /* 顺序模式下「换一条」也跨重启记住 */
+        }
+    } else {
+        q->rotate++;
+    }
 }
 
 char *quotes_active_names(Quotes *q) {
@@ -686,19 +856,49 @@ static int count_active_items(Quotes *q) {
     return n;
 }
 
-char *quotes_pick(Quotes *q) {
+/* 取当前应显示的一条，并同时返回其出处与作者（都需调用方 free）。
+ * 随机模式：时段槽位做种子，同槽内稳定；rotate 可临时换条。
+ * 顺序模式：按持久化 cursor 逐条推进，每个新槽位 cursor+1 并写回配置，
+ *           因此应用重启后仍从上次的位置继续。 */
+char *quotes_pick_ex(Quotes *q, char **source, char **author) {
+    if (source) *source = g_strdup("");
+    if (author) *author = g_strdup("");
     ensure_loaded(q);
     if (!q) return g_strdup("");
     int n = count_active_items(q);
     if (n == 0) return g_strdup("");
 
-    /* 时段种子：按「每 value 个 unit（秒/分/时/天）」切槽，槽位号做种子。
-     * 同一槽内稳定；rotate 偏移把结果拨到同槽里的另一条，不改槽位本身。 */
     gint64 slot = current_slot(q);
-    srand((unsigned int)(slot < 0 ? -slot : slot));
-    int base = rand() % n;
-    int idx = ((base + q->rotate) % n + n) % n;
-    QItem *it = active_item_at(q, idx);
+    QItem *it = NULL;
+    if (q->mode == QUOTES_MODE_ORDER) {
+        /* 重启后仍处于同一槽位时 cursor 不变；跨过一个或多个槽位时同步前进 */
+        if (q->order_slot > 0 && slot > q->order_slot) {
+            gint64 step = slot - q->order_slot;
+            if (step > n) step = n;
+            q->cursor = (q->cursor + (int)step) % n;
+        }
+        if (slot != q->order_slot) {
+            q->order_slot = slot;
+            quotes_save(q);   /* 落盘，保证下次重启恢复当前顺序 */
+        }
+        int idx = ((q->cursor % n) + n) % n;
+        it = active_item_at(q, idx);
+    } else {
+        srand((unsigned int)(slot < 0 ? -slot : slot));
+        int base = rand() % n;
+        int idx = ((base + q->rotate) % n + n) % n;
+        it = active_item_at(q, idx);
+    }
+    if (source) *source = g_strdup(it ? qitem_source(it) : "");
+    if (author) *author = g_strdup(it ? qitem_author(it) : "");
     /* 只解码被选中的这一条，其余条目保持原始切片 */
     return g_strdup(it ? qitem_text(it) : "");
+}
+
+char *quotes_pick(Quotes *q) {
+    char *src = NULL, *aut = NULL;
+    char *text = quotes_pick_ex(q, &src, &aut);
+    g_free(src);
+    g_free(aut);
+    return text;
 }

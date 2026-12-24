@@ -527,6 +527,7 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
         gtk_grid_attach(GTK_GRID(cg), d->cal_font[row], 1, row + 1, 1, 1);
 
         d->cal_size[row] = gtk_spin_button_new_with_range(0, 48, 1);
+        gtk_widget_set_name(d->cal_size[row], "calsize");
         gtk_entry_set_width_chars(GTK_ENTRY(d->cal_size[row]), 3);
         g_object_set_data(G_OBJECT(d->cal_size[row]), "calrow", GINT_TO_POINTER(row));
         g_signal_connect(d->cal_size[row], "value-changed", G_CALLBACK(on_cal_changed), d);

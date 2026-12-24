@@ -54,4 +54,33 @@ void widgetstyle_reset_all(WidgetStyleModel *ws);
 /* 生成只覆盖已配置组件的 CSS；全默认时返回空串 */
 char *widgetstyle_make_css(WidgetStyleModel *ws);
 
+/* ===== 浮窗整体布局（背景透明度 + 模块排列次序） =====
+ * 存在同一份 widgetstyle.json 顶层：
+ *   "opacity": 0.94,                     // 0.30~1.00，默认 0.94
+ *   "order": ["solar","lunar","tibetan","fest","todo","quote"]
+ */
+#define WIDGET_ORDER_COUNT 6
+
+/* 模块下标（order 数组里的值） */
+enum {
+    WIDGET_BLOCK_SOLAR = 0,
+    WIDGET_BLOCK_LUNAR,
+    WIDGET_BLOCK_TIBETAN,
+    WIDGET_BLOCK_FEST,     /* 节日行 + 节气行 + 分隔线 */
+    WIDGET_BLOCK_TODO,     /* 待办事项（含分隔线/标题/清单） */
+    WIDGET_BLOCK_QUOTE     /* 提示语（含分隔线） */
+};
+
+const char *widgetstyle_block_id(int b);
+const char *widgetstyle_block_name(int b);
+/* 取当前从上到下的模块次序，写入 out[WIDGET_ORDER_COUNT] */
+void widgetstyle_order(WidgetStyleModel *ws, int out[WIDGET_ORDER_COUNT]);
+/* 设置模块次序（自动去重并补齐缺省模块） */
+void widgetstyle_set_order(WidgetStyleModel *ws, const int *order);
+void widgetstyle_reset_order(WidgetStyleModel *ws);
+
+/* 背景不透明度，0.30~1.00，默认 0.94 */
+double widgetstyle_opacity(WidgetStyleModel *ws);
+void widgetstyle_set_opacity(WidgetStyleModel *ws, double opacity);
+
 #endif /* LUNTIB_WIDGETSTYLE_H */

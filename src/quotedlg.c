@@ -39,10 +39,15 @@ struct QuoteDlg {
     GtkWidget *font_entry;    /* 字体族，留空 = 默认 */
     GtkWidget *size_spin;     /* 字号（px），0 = 默认 */
     GtkWidget *italic_check;  /* 是否斜体 */
+    GtkWidget *mode_combo;    /* 显示模式：随机 / 按顺序 */
+    GtkWidget *cursor_label;  /* 顺序模式当前位置 */
+    GtkWidget *cat_combo;     /* 当前选中组的类别 */
     GtkWidget *group_list;    /* GtkBox 装组行 */
     GtkWidget *item_title;    /* 右栏标题：当前组名 */
     GtkWidget *item_list;     /* GtkBox 装条目行 */
     GtkWidget *item_view;     /* 新条目输入（多行 GtkTextView） */
+    GtkWidget *src_entry;     /* 新条目出处：作品 / 标题 / 典籍 */
+    GtkWidget *aut_entry;     /* 新条目作者 */
     GtkWidget *preview;       /* 预览提示标签 */
     GtkWidget *preview_btn;   /* 底部「预览」按钮 */
     GtkWidget *status;        /* 底部小字提示 */
@@ -59,6 +64,8 @@ static void rebuild_items(QuoteDlg *d);
 static void refresh_preview(QuoteDlg *d);
 static void refresh_freq_controls(QuoteDlg *d);
 static void refresh_style_controls(QuoteDlg *d);
+static void refresh_mode_controls(QuoteDlg *d);
+static void refresh_cat_controls(QuoteDlg *d);
 
 void quotedlg_set_preview_cb(QuoteDlg *d,
                              void (*cb)(const char *text, const QuotesStyle *style, void *data),
@@ -104,6 +111,67 @@ static void refresh_freq_controls(QuoteDlg *d) {
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->value_spin),
                               quotes_get_value(d->q));
     d->lock = old;
+    refresh_mode_controls(d);
+}
+
+/* ---------- 显示模式（随机 / 按顺序，顺序模式重启续播） ---------- */
+
+static void refresh_mode_controls(QuoteDlg *d) {
+    if (!d || !d->mode_combo) return;
+    gboolean old = d->lock;
+    d->lock = TRUE;
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->mode_combo),
+                             quotes_get_mode(d->q) == QUOTES_MODE_ORDER ? 1 : 0);
+    int n = 0;
+    for (int gi = 0; gi < quotes_group_count(d->q); gi++)
+        if (quotes_group_enabled(d->q, gi)) n += quotes_item_count(d->q, gi);
+    int cur = quotes_get_cursor(d->q);
+    char buf[80];
+    if (n > 0) snprintf(buf, sizeof(buf), "顺序位置：%d / %d", (cur % n) + 1, n);
+    else snprintf(buf, sizeof(buf), "顺序位置：—");
+    if (d->cursor_label) gtk_label_set_text(GTK_LABEL(d->cursor_label), buf);
+    d->lock = old;
+}
+
+static void on_mode_changed(GtkComboBox *c, gpointer data) {
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (!d || d->lock) return;
+    int idx = gtk_combo_box_get_active(c);
+    quotes_set_mode(d->q, idx == 1 ? QUOTES_MODE_ORDER : QUOTES_MODE_RANDOM);
+    refresh_mode_controls(d);
+    commit(d, idx == 1 ? "已改为按顺序显示（重启后继续上次位置）" : "已改为随机显示");
+}
+
+static void on_cursor_reset(GtkButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (!d) return;
+    quotes_set_cursor(d->q, 0);
+    refresh_mode_controls(d);
+    commit(d, "顺序显示已回到第一条");
+}
+
+/* ---------- 组类别 ---------- */
+
+static void refresh_cat_controls(QuoteDlg *d) {
+    if (!d || !d->cat_combo) return;
+    gboolean old = d->lock;
+    d->lock = TRUE;
+    if (d->sel_group >= 0 && d->sel_group < quotes_group_count(d->q))
+        gtk_combo_box_set_active(GTK_COMBO_BOX(d->cat_combo),
+                                 (int)quotes_group_category(d->q, d->sel_group));
+    d->lock = old;
+}
+
+static void on_cat_combo_changed(GtkComboBox *c, gpointer data) {
+    QuoteDlg *d = (QuoteDlg *)data;
+    if (!d || d->lock || d->sel_group < 0) return;
+    int idx = gtk_combo_box_get_active(c);
+    if (idx < 0 || idx >= QUOTES_CAT_COUNT) return;
+    quotes_group_set_category(d->q, d->sel_group, (QuotesCategory)idx);
+    rebuild_groups(d);
+    rebuild_items(d);
+    commit(d, "组类别已保存");
 }
 
 static void on_unit_changed(GtkComboBox *c, gpointer data) {
@@ -415,10 +483,16 @@ static void rebuild_groups(QuoteDlg *d) {
         }
         gtk_box_pack_start(GTK_BOX(line), sel, TRUE, TRUE, 0);
 
+        GtkWidget *cl = gtk_label_new(
+            quotes_category_name(quotes_group_category(d->q, gi)));
+        gtk_widget_set_name(cl, "qstatus");
+        gtk_box_pack_start(GTK_BOX(line), cl, FALSE, FALSE, 2);
+
         gtk_box_pack_start(GTK_BOX(d->group_list), line, FALSE, FALSE, 0);
         gtk_widget_show_all(line);
     }
     d->lock = old_lock;
+    refresh_cat_controls(d);
 }
 
 /* ---------- 右栏：条目列表 ---------- */
@@ -428,12 +502,17 @@ static void on_item_edit_open(GtkButton *b, gpointer data) {
     int ii = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "ii"));
     if (d->sel_group < 0) return;
     const char *cur = quotes_item_get(d->q, d->sel_group, ii);
+    const char *csrc = quotes_item_source(d->q, d->sel_group, ii);
+    const char *caut = quotes_item_author(d->q, d->sel_group, ii);
+    QuotesCategory cat = quotes_group_category(d->q, d->sel_group);
+    const char *src_label = (cat == QUOTES_CAT_POEM) ? "标题" :
+                            (cat == QUOTES_CAT_GATHA) ? "典籍" : "作品";
 
-    GtkWidget *dlg = gtk_dialog_new_with_buttons("编辑条目（可多行）",
+    GtkWidget *dlg = gtk_dialog_new_with_buttons("编辑条目（正文 / 出处 / 作者）",
         GTK_WINDOW(d->win),
         GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
         "取消", GTK_RESPONSE_CANCEL, "确定", GTK_RESPONSE_OK, NULL);
-    gtk_window_set_default_size(GTK_WINDOW(dlg), 440, 200);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 460, 300);
     GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_container_set_border_width(GTK_CONTAINER(box), 12);
@@ -457,11 +536,33 @@ static void on_item_edit_open(GtkButton *b, gpointer data) {
     textview_set_text(tv, cur);
     gtk_container_add(GTK_CONTAINER(sw), tv);
     gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
+
+    GtkWidget *mrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *sl = gtk_label_new(src_label);
+    gtk_widget_set_name(sl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(mrow), sl, FALSE, FALSE, 0);
+    GtkWidget *se = gtk_entry_new();
+    gtk_entry_set_text(GTK_ENTRY(se), csrc ? csrc : "");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(se), "作品 / 标题 / 典籍（可留空）");
+    gtk_box_pack_start(GTK_BOX(mrow), se, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), mrow, FALSE, FALSE, 0);
+
+    GtkWidget *arow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *al = gtk_label_new("作者");
+    gtk_widget_set_name(al, "qlabel");
+    gtk_box_pack_start(GTK_BOX(arow), al, FALSE, FALSE, 0);
+    GtkWidget *ae = gtk_entry_new();
+    gtk_entry_set_text(GTK_ENTRY(ae), caut ? caut : "");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(ae), "作者（可留空）");
+    gtk_box_pack_start(GTK_BOX(arow), ae, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), arow, FALSE, FALSE, 0);
     gtk_widget_show_all(dlg);
 
     if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
         char *txt = textview_get_text(tv);
-        if (quotes_item_set(d->q, d->sel_group, ii, txt)) {
+        if (quotes_item_set_full(d->q, d->sel_group, ii, txt,
+                                 gtk_entry_get_text(GTK_ENTRY(se)),
+                                 gtk_entry_get_text(GTK_ENTRY(ae)))) {
             commit(d, "已修改");
         }
         g_free(txt);
@@ -486,10 +587,15 @@ static void on_item_add(GtkButton *b, gpointer data) {
     if (d->sel_group < 0 || !d->item_view) return;
     char *t = textview_get_text(d->item_view);
     if (t && *t) {
-        if (quotes_item_add(d->q, d->sel_group, t) >= 0) {
+        const char *src = d->src_entry ? gtk_entry_get_text(GTK_ENTRY(d->src_entry)) : "";
+        const char *aut = d->aut_entry ? gtk_entry_get_text(GTK_ENTRY(d->aut_entry)) : "";
+        if (quotes_item_add_full(d->q, d->sel_group, t, src, aut) >= 0) {
             textview_set_text(d->item_view, "");
+            if (d->src_entry) gtk_entry_set_text(GTK_ENTRY(d->src_entry), "");
+            if (d->aut_entry) gtk_entry_set_text(GTK_ENTRY(d->aut_entry), "");
             commit(d, "已添加条目");
             rebuild_items(d);
+            refresh_mode_controls(d);
         } else {
             commit(d, "添加失败：内容为空白");
         }
@@ -642,7 +748,20 @@ static void rebuild_items(QuoteDlg *d) {
         gtk_widget_set_valign(num, GTK_ALIGN_START);
         gtk_box_pack_start(GTK_BOX(row), num, FALSE, FALSE, 2);
 
-        GtkWidget *lab = gtk_label_new(quotes_item_get(d->q, d->sel_group, ii));
+        const char *src = quotes_item_source(d->q, d->sel_group, ii);
+        const char *aut = quotes_item_author(d->q, d->sel_group, ii);
+        gchar *meta = NULL;
+        if (src && src[0] && aut && aut[0])
+            meta = g_strdup_printf("《%s》 · %s", src, aut);
+        else if (src && src[0])
+            meta = g_strdup_printf("《%s》", src);
+        else if (aut && aut[0])
+            meta = g_strdup(aut);
+        const char *body = quotes_item_get(d->q, d->sel_group, ii);
+        gchar *disp = meta ? g_strdup_printf("%s\n%s", body, meta) : g_strdup(body);
+        g_free(meta);
+        GtkWidget *lab = gtk_label_new(disp);
+        g_free(disp);
         gtk_widget_set_name(lab, "qitem");
         gtk_label_set_xalign(GTK_LABEL(lab), 0.0);
         gtk_label_set_line_wrap(GTK_LABEL(lab), TRUE);
@@ -860,6 +979,28 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     gtk_box_pack_start(GTK_BOX(srow), breset, FALSE, FALSE, 0);
 
     gtk_box_pack_start(GTK_BOX(cfg), srow, FALSE, FALSE, 0);
+
+    /* 第三行：显示模式 —— 随机 / 按顺序（顺序模式跨重启续播） */
+    GtkWidget *mrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *ml2 = gtk_label_new("显示模式");
+    gtk_widget_set_name(ml2, "qhead");
+    gtk_box_pack_start(GTK_BOX(mrow), ml2, FALSE, FALSE, 0);
+    d->mode_combo = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->mode_combo), "随机显示");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->mode_combo), "按顺序显示（重启续播）");
+    gtk_widget_set_tooltip_text(d->mode_combo,
+        "按顺序显示时每隔一个周期推进一条，并记住位置，下次启动从上次继续");
+    g_signal_connect(d->mode_combo, "changed", G_CALLBACK(on_mode_changed), d);
+    gtk_box_pack_start(GTK_BOX(mrow), d->mode_combo, FALSE, FALSE, 0);
+    d->cursor_label = gtk_label_new("");
+    gtk_widget_set_name(d->cursor_label, "qlabel");
+    gtk_box_pack_start(GTK_BOX(mrow), d->cursor_label, FALSE, FALSE, 6);
+    GtkWidget *bcurst = gtk_button_new_with_label("从头开始");
+    gtk_widget_set_name(bcurst, "mini");
+    g_signal_connect(bcurst, "clicked", G_CALLBACK(on_cursor_reset), d);
+    gtk_box_pack_start(GTK_BOX(mrow), bcurst, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(cfg), mrow, FALSE, FALSE, 0);
+
     gtk_box_pack_start(GTK_BOX(root), cfg, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(root), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL),
                        FALSE, FALSE, 0);
@@ -902,6 +1043,21 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     g_signal_connect(bdel, "clicked", G_CALLBACK(on_group_remove), d);
     gtk_box_pack_start(GTK_BOX(gb), bdel, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(left), gb, FALSE, FALSE, 0);
+
+    /* 当前选中组的类别（决定出处/作者标签与归类） */
+    GtkWidget *catrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *catl = gtk_label_new("组类别");
+    gtk_widget_set_name(catl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(catrow), catl, FALSE, FALSE, 0);
+    d->cat_combo = gtk_combo_box_text_new();
+    for (int c = 0; c < QUOTES_CAT_COUNT; c++)
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->cat_combo),
+                                       quotes_category_name((QuotesCategory)c));
+    gtk_widget_set_tooltip_text(d->cat_combo,
+        "名言类=作品+作者；格言/谚语一般无出处；诗词类=标题+作者；佛语偈颂=典籍+作者");
+    g_signal_connect(d->cat_combo, "changed", G_CALLBACK(on_cat_combo_changed), d);
+    gtk_box_pack_start(GTK_BOX(catrow), d->cat_combo, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(left), catrow, FALSE, FALSE, 0);
 
     /* 右栏 */
     GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -948,6 +1104,22 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     g_signal_connect(badditem, "clicked", G_CALLBACK(on_item_add), d);
     gtk_box_pack_start(GTK_BOX(addrow), badditem, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(right), addrow, FALSE, FALSE, 0);
+
+    /* 新条目的出处（作品/标题/典籍）与作者：留空表示不显示 */
+    GtkWidget *metarow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *srcl = gtk_label_new("作品 / 标题 / 典籍");
+    gtk_widget_set_name(srcl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(metarow), srcl, FALSE, FALSE, 0);
+    d->src_entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->src_entry), "可留空");
+    gtk_box_pack_start(GTK_BOX(metarow), d->src_entry, TRUE, TRUE, 0);
+    GtkWidget *autl = gtk_label_new("作者");
+    gtk_widget_set_name(autl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(metarow), autl, FALSE, FALSE, 4);
+    d->aut_entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->aut_entry), "可留空");
+    gtk_box_pack_start(GTK_BOX(metarow), d->aut_entry, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(right), metarow, FALSE, FALSE, 0);
 
     /* 批量导入：文本框/文件，按独立一行 "---" 分隔条目 */
     GtkWidget *improw = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);

@@ -463,13 +463,18 @@ char *theme_make_dialog_css(const Theme *t) {
 /* 桌面挂件（浮窗）主题样式：与 theme_make_css / theme_make_dialog_css 用同一套
  * Theme 字段，切主题时重新生成即可让浮窗和主窗、对话框一起换肤。 */
 char *theme_make_widget_css(const Theme *t, gboolean composited) {
+    return theme_make_widget_css_alpha(t, composited, 0.94);
+}
+
+char *theme_make_widget_css_alpha(const Theme *t, gboolean composited, double opacity) {
     if (!t) t = theme_default();
+    if (opacity <= 0.0 || opacity > 1.0) opacity = 0.94;
     int pr = 0xfa, pg = 0xf7, pb = 0xf1;
     if (sscanf(t->paper, "#%02x%02x%02x", &pr, &pg, &pb) != 3) {
         pr = 0xfa; pg = 0xf7; pb = 0xf1;
     }
     char bg[48];
-    if (composited) snprintf(bg, sizeof(bg), "rgba(%d,%d,%d,0.94)", pr, pg, pb);
+    if (composited) snprintf(bg, sizeof(bg), "rgba(%d,%d,%d,%.2f)", pr, pg, pb, opacity);
     else snprintf(bg, sizeof(bg), "%s", t->paper);
 
     GString *s = g_string_new(NULL);
@@ -511,6 +516,7 @@ char *theme_make_widget_css(const Theme *t, gboolean composited) {
         "button#wtodotitle-recur { background: transparent; border: none; box-shadow: none;"
         "  padding: 0 2px; min-height: 0; font-size: 11.5px; color: %s; }\n"
         "#wtododue { color: %s; font-size: 9.5px; padding-left: 16px; }\n"
+        "#wtododue.inline { padding-left: 0; }\n"
         "#wtododue.done { opacity: 0.55; }\n"
         "#wtodoempty { color: %s; font-size: 10.5px; padding: 1px 0 0 2px; }\n",
         bg, t->line,

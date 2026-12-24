@@ -37,6 +37,28 @@ typedef struct {
     int  italic;        /* 是否斜体 */
 } QuotesStyle;
 
+/* 提示语分类 */
+typedef enum {
+    QUOTES_CAT_QUOTE = 0,   /* 名言类：作品 + 作者 */
+    QUOTES_CAT_PROVERB,     /* 格言 / 谚语类：一般无作品与作者 */
+    QUOTES_CAT_POEM,        /* 诗词类：标题 + 作者 */
+    QUOTES_CAT_GATHA,       /* 佛语偈颂类：典籍 + 作者 */
+    QUOTES_CAT_OTHER,       /* 其他 / 自定义 */
+    QUOTES_CAT_COUNT
+} QuotesCategory;
+
+/* 显示模式：随机 / 按顺序（顺序模式跨重启续播） */
+typedef enum {
+    QUOTES_MODE_RANDOM = 0,
+    QUOTES_MODE_ORDER = 1
+} QuotesMode;
+
+const char *quotes_category_id(QuotesCategory c);
+const char *quotes_category_name(QuotesCategory c);
+QuotesCategory quotes_category_from_id(const char *id);
+/* 按组名推断类别，用于兼容没有 category 字段的旧配置 */
+QuotesCategory quotes_category_guess(const char *group_name);
+
 /* 不透明上下文 */
 typedef struct Quotes Quotes;
 
@@ -47,6 +69,8 @@ void quotes_free(Quotes *q);
 /* 取当前应显示的一条（按频率与当前时间确定，同一时段内稳定）。
  * 返回 malloc 字符串，调用方 free；无可用语料时返回空串。 */
 char *quotes_pick(Quotes *q);
+/* 同上，并输出当前条目的出处（作品/标题/典籍）与作者（均为 malloc，调用方 free） */
+char *quotes_pick_ex(Quotes *q, char **source, char **author);
 
 /* 「换一条」：把游标往后拨一格，使下一次 quotes_pick 落到同一时段里的
  * 另一条上。不落盘 —— 这只是本次会话的临时偏移。 */
@@ -68,6 +92,12 @@ int quotes_seconds_to_next(Quotes *q);
 /* 取/设显示样式（字体、字号、斜体） */
 const QuotesStyle *quotes_get_style(Quotes *q);
 void quotes_set_style(Quotes *q, const QuotesStyle *st);
+
+/* 取/设显示模式（随机 / 顺序）与顺序游标（持久化） */
+QuotesMode quotes_get_mode(Quotes *q);
+void quotes_set_mode(Quotes *q, QuotesMode mode);
+int quotes_get_cursor(Quotes *q);
+void quotes_set_cursor(Quotes *q, int cursor);
 
 /* 重新载入配置（外部编辑 quotes.json 后调用） */
 void quotes_reload(Quotes *q);
@@ -94,11 +124,22 @@ gboolean    quotes_group_rename(Quotes *q, int gi, const char *name);
 /* 删除整组（不允许删到一组不剩，否则返回 FALSE） */
 gboolean    quotes_group_remove(Quotes *q, int gi);
 
+/* 组的类别（名言 / 格言谚语 / 诗词 / 佛语偈颂 / 其他） */
+QuotesCategory quotes_group_category(Quotes *q, int gi);
+void           quotes_group_set_category(Quotes *q, int gi, QuotesCategory c);
+
 int         quotes_item_count(Quotes *q, int gi);
 const char *quotes_item_get(Quotes *q, int gi, int ii); /* 内部指针，勿 free */
+/* 出处：作品 / 标题 / 典籍；作者。内部指针，勿 free */
+const char *quotes_item_source(Quotes *q, int gi, int ii);
+const char *quotes_item_author(Quotes *q, int gi, int ii);
 /* 追加一条，返回新条目下标；空串返回 -1。text 可含换行 */
 int         quotes_item_add(Quotes *q, int gi, const char *text);
+int         quotes_item_add_full(Quotes *q, int gi, const char *text,
+                                 const char *source, const char *author);
 gboolean    quotes_item_set(Quotes *q, int gi, int ii, const char *text);
+gboolean    quotes_item_set_full(Quotes *q, int gi, int ii, const char *text,
+                                 const char *source, const char *author);
 gboolean    quotes_item_remove(Quotes *q, int gi, int ii);
 
 /* 批量导入一段纯文本到组 gi，返回新增条目数；参数非法返回 -1。

@@ -40,10 +40,13 @@ gboolean todoview_valid_color(const char *color) {
     return TRUE;
 }
 
+#define TODOVIEW_DEFAULT_TITLE_WRAP 12
+
 static void cfg_defaults(TodoViewCfg *c) {
     memset(c, 0, sizeof(*c));
     c->deadline_mode = 0;
     c->precision = 0;
+    c->title_wrap = TODOVIEW_DEFAULT_TITLE_WRAP;
     for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++) c->show[i] = 1;
 }
 
@@ -77,6 +80,10 @@ static void cfg_load(TodoViewModel *tv) {
             int p = json_get_int(root, "precision");
             if (p == 0 || p == 1) tv->cfg.precision = p;
         }
+        if (json_get(root, "title_wrap")) {
+            int w = json_get_int(root, "title_wrap");
+            if (w >= 0 && w <= 60) tv->cfg.title_wrap = w;
+        }
         const Json *show = json_get(root, "show");
         if (show) {
             for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
@@ -96,9 +103,9 @@ static void cfg_save(TodoViewModel *tv) {
         "    \"daily\": \"%s\",\n    \"longterm\": \"%s\",\n"
         "    \"recurring\": \"%s\"\n  },\n"
         "  \"deadline_mode\": %d,\n  \"precision\": %d,\n"
-        "  \"show\": {\n",
+        "  \"title_wrap\": %d,\n  \"show\": {\n",
         tv->cfg.color_daily, tv->cfg.color_longterm, tv->cfg.color_recurring,
-        tv->cfg.deadline_mode, tv->cfg.precision);
+        tv->cfg.deadline_mode, tv->cfg.precision, tv->cfg.title_wrap);
     for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
         g_string_append_printf(b, "    \"%s\": %d%s\n", show_keys[i],
                                tv->cfg.show[i] ? 1 : 0,
@@ -156,6 +163,8 @@ void todoview_set(TodoViewModel *tv, const TodoViewCfg *cfg) {
         tv->cfg.deadline_mode = 0;
     if (tv->cfg.precision != 0 && tv->cfg.precision != 1)
         tv->cfg.precision = 0;
+    if (tv->cfg.title_wrap < 0 || tv->cfg.title_wrap > 60)
+        tv->cfg.title_wrap = TODOVIEW_DEFAULT_TITLE_WRAP;
     for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
         tv->cfg.show[i] = tv->cfg.show[i] ? 1 : 0;
     cfg_save(tv);

@@ -39,6 +39,8 @@ char *theme_make_dialog_css(const Theme *t);
  * 换主题后只有主窗口变色，浮窗仍是旧纸色，这里让所有窗口统一换肤。
  * composited 为真时用半透明纸色（带阴影），否则用实底纸色。 */
 char *theme_make_widget_css(const Theme *t, gboolean composited);
+/* 同上，但可指定浮窗背景不透明度（0.30~1.00；<=0 时用默认 0.94） */
+char *theme_make_widget_css_alpha(const Theme *t, gboolean composited, double opacity);
 
 /* 读取已保存的界面主题 id（view.json），读不到或非法时回退默认主题。
  * 返回指向静态缓冲区的指针，调用方不要 free。 */
