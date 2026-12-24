@@ -79,8 +79,8 @@ prepare_tarball() {
         return 0
     fi
     say "下载 tag tarball ……"
-    curl -fsSL --retry 3 --retry-delay 2 -o "$out" \
-      "https://github.com/Ramble-sudo/luntib/archive/refs/tags/v$ver.tar.gz" \
+    curl --http1.1 -fsSL --retry 6 --retry-delay 3 --retry-all-errors \
+      -o "$out" "https://github.com/Ramble-sudo/luntib/archive/refs/tags/v$ver.tar.gz" \
       || die "源码下载失败"
 }
 

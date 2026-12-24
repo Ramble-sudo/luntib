@@ -43,6 +43,12 @@ is a JS core embedded via Duktape. Zero network access at runtime.
 # build.sh install 支持 PREFIX，装进 buildroot。
 PREFIX=%{buildroot}/usr ./build.sh install
 PREFIX=%{buildroot}/usr ./build.sh install-panel
+# install-panel 按 pkg-config libdir 选目录，归一到 RPM 的 %{_libdir} 便于 %files 精确匹配。
+PANEL_SO="$(find %{buildroot}/usr -name libluntib-panel.so -print -quit)"
+if [ -n "$PANEL_SO" ] && [ "$PANEL_SO" != "%{buildroot}%{_libdir}/xfce4/panel/plugins/libluntib-panel.so" ]; then
+  mkdir -p %{buildroot}%{_libdir}/xfce4/panel/plugins
+  mv "$PANEL_SO" %{buildroot}%{_libdir}/xfce4/panel/plugins/libluntib-panel.so
+fi
 # desktop 文件里的绝对路径改回系统规范路径。
 sed -i 's|%{buildroot}/usr/bin/luntib|/usr/bin/luntib|g' \
     %{buildroot}/usr/share/applications/luntib.desktop
@@ -58,7 +64,7 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 %license LICENSE
 /usr/bin/luntib
 /usr/share/applications/luntib.desktop
-/usr/lib*/xfce4/panel/plugins/libluntib-panel.so
+%{_libdir}/xfce4/panel/plugins/libluntib-panel.so
 /usr/share/xfce4/panel/plugins/luntib-panel.desktop
 /usr/share/luntib/
 /usr/share/icons/hicolor/*/apps/luntib.png
