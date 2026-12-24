@@ -72,7 +72,12 @@ export_src() {
 prepare_tarball() {
     local ver="$1" out="$2" head_ver
     head_ver="$(grep -m1 '^pkgver=' pack/arch/PKGBUILD 2>/dev/null | cut -d= -f2)"
-    if [ "$head_ver" = "$ver" ] &&
+    # 桌面版：HEAD pkgver 与构建版本一致；网页版：CI 检出的 tag 已含最新
+    # luntib-web/，可直接按网页版期望的 luntib-$ver/ 前缀归档。
+    local local_ok=0
+    { [ "$head_ver" = "$ver" ] || [ "$COMPONENT" = web -a -f luntib-web/index.html ]; } \
+        && local_ok=1
+    if [ "$local_ok" = 1 ] &&
        git -c safe.directory='*' archive --format=tar.gz \
            --prefix="luntib-$ver/" HEAD -o "$out" 2>/dev/null; then
         say "已从当前源码生成 $out（免下载）"
