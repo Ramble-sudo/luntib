@@ -226,23 +226,27 @@ int main(int argc, char **argv) {
     if (nb) {
         int np = gtk_notebook_get_n_pages(GTK_NOTEBOOK(nb));
         printf("     页数: %d\n", np);
-        CHECK(np == 2, "共 2 个分页（节日样式已移至节日管理，浮窗样式独立成页）");
-        if (np >= 2) {
+        CHECK(np == 3, "共 3 个分页（新增 Panel 插件配置页）");
+        if (np >= 3) {
             GtkWidget *l0 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
                                gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 0));
             GtkWidget *l1 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
                                gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 1));
+            GtkWidget *l2 = gtk_notebook_get_tab_label(GTK_NOTEBOOK(nb),
+                               gtk_notebook_get_nth_page(GTK_NOTEBOOK(nb), 2));
             const char *t0 = gtk_label_get_text(GTK_LABEL(l0));
             const char *t1 = gtk_label_get_text(GTK_LABEL(l1));
+            const char *t2 = gtk_label_get_text(GTK_LABEL(l2));
             CHECK(strcmp(t0, "显示与历法") == 0, "第 1 页标题为『显示与历法』");
             CHECK(strcmp(t1, "主题与背景") == 0, "第 2 页标题为『主题与背景』");
+            CHECK(strcmp(t2, "Panel 插件") == 0, "第 3 页标题为『Panel 插件』");
 
             /* 逐页切换不崩溃 */
             for (int i = 0; i < np; i++) {
                 gtk_notebook_set_current_page(GTK_NOTEBOOK(nb), i);
                 pump(2);
             }
-            CHECK(TRUE, "两个分页依次切换正常");
+            CHECK(TRUE, "三个分页依次切换正常");
             const char *vis_ids[] = {"festlunar", "festtibetan", "jieqi",
                                      "festhan", "festhanfast", "festtibspecial"};
             int nv = 0;

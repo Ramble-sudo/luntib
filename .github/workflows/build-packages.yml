@@ -79,7 +79,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm
           pacman -S --noconfirm --needed \
-            gtk3 libayatana-appindicator libnotify duktape librsvg hicolor-icon-theme
+            gtk3 libayatana-appindicator libnotify duktape librsvg hicolor-icon-theme xfce4-panel
       - name: 构建（非 root 用户，makepkg 要求）
         run: |
           useradd -m builder
@@ -127,7 +127,7 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             git dpkg-dev debhelper pkg-config \
-            libgtk-3-dev libayatana-appindicator3-dev libnotify-dev duktape-dev
+            libgtk-3-dev libayatana-appindicator3-dev libnotify-dev libxfce4panel-2.4-dev duktape-dev
       - name: 构建
         run: bash pack/ci/build-package.sh deb desktop "${{ steps.ver.outputs.ver }}"
       - name: 上传产物
@@ -170,7 +170,7 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False \
             git curl rpm-build gcc pkgconf-pkg-config tzdata \
-            gtk3-devel libayatana-appindicator-gtk3-devel libnotify-devel duktape-devel
+            gtk3-devel libayatana-appindicator-gtk3-devel libnotify-devel libxfce4panel-devel duktape-devel
       - name: 构建
         run: bash pack/ci/build-package.sh rpm desktop "${{ steps.ver.outputs.ver }}"
       - name: 上传产物
@@ -353,7 +353,7 @@ jobs:
           pacman -Syu --noconfirm
           pacman -S --noconfirm --needed \
             gtk3 libayatana-appindicator libnotify duktape librsvg hicolor-icon-theme \
-            patchelf squashfs-tools curl binutils
+            patchelf squashfs-tools curl binutils xfce4-panel
       - name: 构建 AppImage 与 .run
         run: bash pack/ci/build-package.sh appimage desktop "${{ steps.ver.outputs.ver }}"
       - name: 上传产物

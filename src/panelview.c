@@ -1,0 +1,268 @@
+/* panelview.c —— XFCE Panel 插件显示配置（见 panelview.h）
+ * 读用 json.h 解析，写手工序列化；与 todoview 同样的 mtime 重载模式。
+ */
+#include "panelview.h"
+#include "json.h"
+#include "filemtime.h"
+#include <gio/gio.h>
+#include <glib/gstdio.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct PanelViewModel {
+    char *path;
+    PanelViewCfg cfg;
+    gint64 mtime;
+};
+
+static const char *item_ids[PANELVIEW_ITEM_COUNT] = {
+    "solar", "lunar", "tibetan",
+    "fest_lunar", "fest_tibetan", "jieqi",
+    "fest_han", "fest_hanfast", "fest_tibspecial",
+    "custom", "upcoming",
+    "quote", "todo", "todo_count", "todo_due"
+};
+
+static const char *item_names[PANELVIEW_ITEM_COUNT] = {
+    "公历（月日 + 星期）",
+    "农历（月日）",
+    "藏历（月日）",
+    "农历传统节日",
+    "藏历传统节日",
+    "二十四节气",
+    "汉传佛教节日",
+    "汉传每月斋日",
+    "藏传佛教殊胜日",
+    "生日 / 纪念日",
+    "临近节日",
+    "提示语",
+    "今日待办",
+    "待办数量",
+    "待办限期"
+};
+
+/* 分组：0=日期，1=节日，2=其他 */
+static const int item_groups[PANELVIEW_ITEM_COUNT] = {
+    0, 0, 0,
+    1, 1, 1, 1, 1, 1, 1, 1,
+    2, 2, 2, 2
+};
+
+/* 对应 feststyle 的类别下标（FESTK_*），用于取该组件的语义色。
+ * 与 feststyle.h 的枚举保持一致，避免依赖顺序漂移用显式初始化。 */
+#include "feststyle.h"
+static const int item_festkind[PANELVIEW_ITEM_COUNT] = {
+    FESTK_SOLAR, FESTK_LUNAR, FESTK_TIBETAN,
+    FESTK_FEST_LUNAR, FESTK_FEST_TIBETAN, FESTK_JIEQI,
+    FESTK_FEST_HAN, FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL,
+    FESTK_FEST_LUNAR, FESTK_FEST_LUNAR,
+    FESTK_QUOTE,
+    FESTK_TODO_DAILY, FESTK_TODO_DAILY, FESTK_TODO_DAILY
+};
+
+/* 默认勾选的组件：日期三历 + 主要节日 + 提示语与待办标题 */
+static const int item_default_show[PANELVIEW_ITEM_COUNT] = {
+    1, 1, 1,
+    1, 1, 1, 1, 0, 1,
+    1, 1,
+    1, 1, 0, 0
+};
+
+const char *panelview_item_id(int i) {
+    return (i >= 0 && i < PANELVIEW_ITEM_COUNT) ? item_ids[i] : "";
+}
+
+const char *panelview_item_name(int i) {
+    return (i >= 0 && i < PANELVIEW_ITEM_COUNT) ? item_names[i] : "";
+}
+
+int panelview_item_group(int i) {
+    return (i >= 0 && i < PANELVIEW_ITEM_COUNT) ? item_groups[i] : -1;
+}
+
+int panelview_item_festkind(int i) {
+    return (i >= 0 && i < PANELVIEW_ITEM_COUNT) ? item_festkind[i] : FESTK_COUNT;
+}
+
+int panelview_item_from_id(const char *id) {
+    if (!id) return -1;
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+        if (strcmp(id, item_ids[i]) == 0) return i;
+    return -1;
+}
+
+void panelview_cfg_defaults(PanelViewCfg *c) {
+    memset(c, 0, sizeof(*c));
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+        c->show[i] = item_default_show[i];
+    g_snprintf(c->sep, sizeof(c->sep), "  ·  ");
+    c->scroll = TRUE;
+    c->always_scroll = FALSE;
+    c->pause_hover = TRUE;
+    c->interval_ms = 60;
+    c->step_px = 2;
+    c->refresh_sec = 60;
+    c->font_size = 0;
+    c->click_action = 0;
+}
+
+char *panelview_default_path(void) {
+    char *dir = g_build_filename(g_get_user_config_dir(), "luntib", NULL);
+    g_mkdir_with_parents(dir, 0700);
+    char *p = g_build_filename(dir, "panelview.json", NULL);
+    g_free(dir);
+    return p;
+}
+
+gboolean panelview_valid_color(const char *color) {
+    if (!color || color[0] != '#' || strlen(color) != 7) return FALSE;
+    for (int i = 1; i < 7; i++)
+        if (!g_ascii_isxdigit(color[i])) return FALSE;
+    return TRUE;
+}
+
+static void cfg_load(PanelViewModel *pv) {
+    panelview_cfg_defaults(&pv->cfg);
+    char *txt = NULL;
+    if (!g_file_get_contents(pv->path, &txt, NULL, NULL) || !txt) {
+        pv->mtime = luntib_file_mtime(pv->path);
+        return;
+    }
+    Json *root = json_parse(txt, NULL, 0);
+    if (root) {
+        const char *v;
+        v = json_get_str(root, "sep");
+        if (v && v[0]) g_snprintf(pv->cfg.sep, sizeof(pv->cfg.sep), "%s", v);
+        if (json_get(root, "scroll"))
+            pv->cfg.scroll = json_get_bool(root, "scroll") ? 1 : 0;
+        if (json_get(root, "always_scroll"))
+            pv->cfg.always_scroll = json_get_bool(root, "always_scroll") ? 1 : 0;
+        if (json_get(root, "pause_hover"))
+            pv->cfg.pause_hover = json_get_bool(root, "pause_hover") ? 1 : 0;
+        if (json_get(root, "interval_ms")) {
+            int n = json_get_int(root, "interval_ms");
+            if (n >= 30 && n <= 500) pv->cfg.interval_ms = n;
+        }
+        if (json_get(root, "step_px")) {
+            int n = json_get_int(root, "step_px");
+            if (n >= 1 && n <= 6) pv->cfg.step_px = n;
+        }
+        if (json_get(root, "refresh_sec")) {
+            int n = json_get_int(root, "refresh_sec");
+            if (n >= 10 && n <= 3600) pv->cfg.refresh_sec = n;
+        }
+        if (json_get(root, "font_size")) {
+            int n = json_get_int(root, "font_size");
+            if (n == 0 || (n >= 8 && n <= 24)) pv->cfg.font_size = n;
+        }
+        v = json_get_str(root, "font");
+        if (v && v[0]) g_snprintf(pv->cfg.font, sizeof(pv->cfg.font), "%s", v);
+        v = json_get_str(root, "color");
+        if (panelview_valid_color(v))
+            g_snprintf(pv->cfg.color, sizeof(pv->cfg.color), "%s", v);
+        if (json_get(root, "click_action")) {
+            int n = json_get_int(root, "click_action");
+            if (n == 0 || n == 1) pv->cfg.click_action = n;
+        }
+        const Json *show = json_get(root, "show");
+        if (show) {
+            for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+                if (json_get(show, item_ids[i]))
+                    pv->cfg.show[i] = json_get_bool(show, item_ids[i]) ? 1 : 0;
+        }
+        json_free(root);
+    }
+    g_free(txt);
+    pv->mtime = luntib_file_mtime(pv->path);
+}
+
+static void cfg_save(PanelViewModel *pv) {
+    PanelViewCfg *c = &pv->cfg;
+    GString *b = g_string_new(NULL);
+    g_string_append_printf(b,
+        "{\n  \"show\": {\n");
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+        g_string_append_printf(b, "    \"%s\": %d%s\n", item_ids[i],
+                               c->show[i] ? 1 : 0,
+                               i + 1 < PANELVIEW_ITEM_COUNT ? "," : "");
+    char *sep_esc = json_escape(c->sep);
+    char *font_esc = json_escape(c->font);
+    g_string_append_printf(b,
+        "  },\n"
+        "  \"sep\": \"%s\",\n"
+        "  \"scroll\": %s,\n"
+        "  \"always_scroll\": %s,\n"
+        "  \"pause_hover\": %s,\n"
+        "  \"interval_ms\": %d,\n"
+        "  \"step_px\": %d,\n"
+        "  \"refresh_sec\": %d,\n"
+        "  \"font_size\": %d,\n"
+        "  \"font\": \"%s\",\n"
+        "  \"color\": \"%s\",\n"
+        "  \"click_action\": %d\n}\n",
+        sep_esc ? sep_esc : "",
+        c->scroll ? "true" : "false",
+        c->always_scroll ? "true" : "false",
+        c->pause_hover ? "true" : "false",
+        c->interval_ms, c->step_px, c->refresh_sec,
+        c->font_size, font_esc ? font_esc : "",
+        c->color, c->click_action);
+    g_free(sep_esc);
+    g_free(font_esc);
+    g_file_set_contents(pv->path, b->str, (gssize)b->len, NULL);
+    g_string_free(b, TRUE);
+    pv->mtime = luntib_file_mtime(pv->path);
+}
+
+PanelViewModel *panelview_new(const char *path) {
+    PanelViewModel *pv = g_new0(PanelViewModel, 1);
+    pv->path = path ? g_strdup(path) : panelview_default_path();
+    cfg_load(pv);
+    return pv;
+}
+
+void panelview_free(PanelViewModel *pv) {
+    if (!pv) return;
+    g_free(pv->path);
+    g_free(pv);
+}
+
+const PanelViewCfg *panelview_get(PanelViewModel *pv) {
+    return pv ? &pv->cfg : NULL;
+}
+
+gboolean panelview_reload_if_changed(PanelViewModel *pv) {
+    if (!pv) return FALSE;
+    gint64 now = luntib_file_mtime(pv->path);
+    if (now == pv->mtime) return FALSE;
+    cfg_load(pv);
+    return TRUE;
+}
+
+void panelview_set(PanelViewModel *pv, const PanelViewCfg *cfg) {
+    if (!pv || !cfg) return;
+    pv->cfg = *cfg;
+    /* 数值越界兜底，保证无论从哪个界面写入都安全 */
+    if (pv->cfg.interval_ms < 30 || pv->cfg.interval_ms > 500)
+        pv->cfg.interval_ms = 60;
+    if (pv->cfg.step_px < 1 || pv->cfg.step_px > 6) pv->cfg.step_px = 2;
+    if (pv->cfg.refresh_sec < 10 || pv->cfg.refresh_sec > 3600)
+        pv->cfg.refresh_sec = 60;
+    if (pv->cfg.font_size != 0 && (pv->cfg.font_size < 8 || pv->cfg.font_size > 24))
+        pv->cfg.font_size = 0;
+    if (pv->cfg.click_action < 0 || pv->cfg.click_action > 1)
+        pv->cfg.click_action = 0;
+    if (!panelview_valid_color(pv->cfg.color)) pv->cfg.color[0] = 0;
+    cfg_save(pv);
+}
+
+void panelview_reset(PanelViewModel *pv) {
+    if (!pv) return;
+    panelview_cfg_defaults(&pv->cfg);
+    cfg_save(pv);
+}
+
+const char *panelview_path(PanelViewModel *pv) {
+    return pv ? pv->path : NULL;
+}

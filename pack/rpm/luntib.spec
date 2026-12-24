@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.9.1
+Version:        1.10.0
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -17,14 +17,16 @@ BuildRequires:  pkgconf-pkg-config
 BuildRequires:  gtk3-devel
 BuildRequires:  libayatana-appindicator-gtk3-devel
 BuildRequires:  libnotify-devel
+BuildRequires:  libxfce4panel-devel
 BuildRequires:  duktape-devel
 Requires:       gtk3
 Requires:       libayatana-appindicator-gtk3
 Requires:       libnotify
+Requires:       libxfce4panel
 Requires:       duktape
 Requires:       librsvg2
 Requires:       hicolor-icon-theme
-Recommends:     notification-daemon
+Recommends:     notification-daemon, xfce4-panel
 
 %description
 luntib (藏汉双历) overlays Gregorian, Chinese lunar and Tibetan calendars in
@@ -41,6 +43,7 @@ is a JS core embedded via Duktape. Zero network access at runtime.
 %install
 # build.sh install 支持 PREFIX，装进 buildroot。
 PREFIX=%{buildroot}/usr ./build.sh install
+PREFIX=%{buildroot}/usr ./build.sh install-panel
 # desktop 文件里的绝对路径改回系统规范路径。
 sed -i 's|%{buildroot}/usr/bin/luntib|/usr/bin/luntib|g' \
     %{buildroot}/usr/share/applications/luntib.desktop
@@ -56,14 +59,19 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 %license LICENSE
 /usr/bin/luntib
 /usr/share/applications/luntib.desktop
+/usr/lib*/xfce4/panel/plugins/libluntib-panel.so
+/usr/share/xfce4/panel/plugins/luntib-panel.desktop
 /usr/share/luntib/
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
-* Thu Dec 24 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.9.1-1
-- 修复浮窗透明度设置不生效（widget_refresh 重建 rgba 背景，滑块即时生效）；
-  修复「自动贴合内容高度」后底部留白（提示语标签改固定宽度请求，消除
-  height-for-width 最小高度虚高）。
+* Thu Dec 24 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.10.0-1
+- 新增原生 XFCE Panel 滚动插件（libluntib-panel.so）：勾选组合显示农历/藏历/
+  节日/节气/汉藏佛教节日/提示语/待办等浮窗全部内容，滚动间隔、字号、颜色可配；
+  左键可打开主界面或在 Panel 旁弹出浮窗。
+- Panel 插件与桌面浮窗互斥：左键设为「在 Panel 旁打开浮窗」时桌面浮窗平时隐藏、
+  点开再点收起，始终只有一个浮窗实例；系统设置新增「Panel 插件」配置页，
+  与插件右键属性共享 panelview.json。
 
 * Thu Dec 24 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.9.0-1
 - 待办复选框随字号自动缩放并可配置；周视图按类别逐行、一行一个节日/待办且

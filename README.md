@@ -168,45 +168,45 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.9.1-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.9.1-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.10.0-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.10.0-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.9.1/luntib-1.9.1-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.9.1/luntib-1.9.1-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.10.0/luntib-1.10.0-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.10.0/luntib-1.10.0-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.9.1-x86_64.AppImage
-./luntib-1.9.1-x86_64.AppImage
+chmod +x luntib-1.10.0-x86_64.AppImage
+./luntib-1.10.0-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.9.1-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.9.1-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.9.1-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.10.0-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.10.0-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.10.0-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：发行版原生包（推荐，自动装依赖）
 
-原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、duktape 等依赖会自动装好**，
+原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、libxfce4panel、duktape 等依赖会自动装好**，
 并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
-`v1.9.1` 同时发布，可一起装。
+`v1.10.0` 同时发布，可一起装。
 
 | 发行版 | 安装命令 | 依赖怎么来 |
 | --- | --- | --- |
 | Arch / Manjaro | `yay -S luntib luntib-web` | PKGBUILD `depends` → pacman 自动装 |
-| Debian / Ubuntu | `sudo apt install ./luntib_1.9.1-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
-| Fedora | `sudo dnf install ./luntib-1.9.1-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
-| openSUSE | `sudo zypper install ./luntib-1.9.1-1.x86_64.rpm` | 同上 |
+| Debian / Ubuntu | `sudo apt install ./luntib_1.10.0-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
+| Fedora | `sudo dnf install ./luntib-1.10.0-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
+| openSUSE | `sudo zypper install ./luntib-1.10.0-1.x86_64.rpm` | 同上 |
 
 打包配方在 [`pack/`](pack/README.md)（含各发行版的构建步骤与 AUR 提交说明）。
 想要免安装、不动系统的用户仍可用上面的 AppImage / .run。
@@ -217,17 +217,38 @@ chmod +x luntib-1.9.1-x86_64.AppImage
 
 | 发行版 | 安装命令 |
 | --- | --- |
-| Arch / Manjaro | `sudo pacman -S base-devel gtk3 libayatana-appindicator duktape libnotify` |
-| Debian / Ubuntu | `sudo apt install build-essential libgtk-3-dev libayatana-appindicator3-dev duktape-dev libnotify-dev` |
-| Fedora | `sudo dnf install gcc gtk3-devel libayatana-appindicator-gtk3-devel duktape-devel libnotify-devel` |
+| Arch / Manjaro | `sudo pacman -S base-devel gtk3 libayatana-appindicator duktape libnotify xfce4-panel` |
+| Debian / Ubuntu | `sudo apt install build-essential libgtk-3-dev libayatana-appindicator3-dev duktape-dev libnotify-dev libxfce4panel-2.4-dev` |
+| Fedora | `sudo dnf install gcc gtk3-devel libayatana-appindicator-gtk3-devel duktape-devel libnotify-devel libxfce4panel-devel` |
 
 ```bash
-./build.sh            # 编译，产出 ./luntib
-./build.sh run        # 编译并直接打开主界面
-./build.sh install    # 安装到 ~/.local（含图标与桌面项）
+./build.sh              # 编译，产出 ./luntib 与 build/libluntib-panel.so
+./build.sh run          # 编译并直接打开主界面
+./build.sh install      # 安装到 ~/.local（含图标与桌面项）
+sudo ./build.sh install-panel  # 安装 XFCE Panel 插件（.so + .desktop 到系统目录）
 ```
 
 安装后可从应用菜单启动「藏汉双历」，或在挂件右键菜单勾选「开机自动启动」。
+
+### XFCE Panel 滚动插件
+
+原生包和 `install-panel` 会把 `libluntib-panel.so` 与 `luntib-panel.desktop`
+装进 XFCE 的插件目录。在面板空白处右键 →「添加新项」→ 选择「藏汉双历」，
+或执行 `xfce4-panel --add luntib-panel` 即可添加（若列表未刷新先执行
+`xfce4-panel --restart`）。
+
+插件在 Panel 上滚动显示勾选组合的内容：公历/农历/藏历月日、农历与藏历传统节日、
+二十四节气、汉传佛教节日与每月斋日、藏传佛教殊胜日、生日/纪念日、临近节日、
+提示语、今日待办等，颜色沿用「显示与历法」里的类别样式。
+
+- **左键**：按配置打开主界面，或在紧贴 Panel 的位置打开桌面浮窗（再点收起）。
+- **与桌面浮窗的关系**：左键设为「在 Panel 旁打开浮窗」时，桌面浮窗平时自动隐藏，
+  由 Panel 按需弹出，避免两处同时显示重复内容；若需回到常驻浮窗，在托盘菜单勾选
+  「显示桌面挂件」，或在属性里把左键改回「打开主界面」。浮窗始终只有一个窗口实例，
+  不会与 Panel 各自生成第二个浮窗。
+- **右键 → 属性…**：勾选显示组件、调滚动间隔/步长、字号、字体族、统一颜色、
+  分隔符与左键行为；也可在主程序「系统设置 → Panel 插件」页配置，两处共享
+  `~/.config/luntib/panelview.json`，改动即时生效。
 若覆盖安装后 XFCE 应用菜单的图标未刷新，执行一次 `xfce4-panel --restart`
 （或重新登录）即可重建菜单缓存。
 
@@ -251,7 +272,7 @@ chmod +x luntib-1.9.1-x86_64.AppImage
 | 顶栏朱红三角 | 始终按天翻上一 / 下一日 |
 | `Page Up` `Page Down` | 同上 |
 | `T` 或 `Home` | 回到今天 |
-| 右上角「浮窗 / Panel」图标 | 显示 / 隐藏桌面挂件（浮窗），并为后续 Panel 组件预留开关 |
+| 右上角「浮窗 / Panel」图标 | 显示 / 隐藏桌面挂件（浮窗），并打开浮窗配置；原生 XFCE Panel 插件见上文 |
 | `☰ → 月/周/日视图` | 切换视图模式 |
 | `☰ → 显示详情栏` | 折叠 / 展开右侧详情（日视图下自动收起） |
 | `☰ → 系统设置 → 显示与历法` | 农历/藏历与 6 类节日显隐、月周日视图、详情栏开关、公历/农历/藏历字体字号颜色、当日详情独立字体字号 |
@@ -481,7 +502,7 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
 - 首次运行会联网取 AppImage runtime 并缓存到 `build/runtime-x86_64`，之后离线可用；
   若下载被网络中断，可手动把 runtime 放到该路径后重跑 `./pack.sh`
 - `./pack.sh --no-deps` 不打包系统库，体积小很多，但目标机须自备 GTK3
-- 版本号走环境变量：`VER=1.9.1 ./pack.sh`
+- 版本号走环境变量：`VER=1.10.0 ./pack.sh`
 
 ### 目录
 

@@ -22,6 +22,7 @@
 #include "json.h"
 #include "jieqi.h"
 #include <gtk/gtk.h>
+#include <gio/gio.h>
 #include <libayatana-appindicator/app-indicator.h>
 #include <libnotify/notify.h>
 #include <stdio.h>
@@ -47,6 +48,10 @@ static JieqiModel *g_jieqi = NULL;
 static int  g_last_hour = -1;   /* 提示语按小时更新用 */
 static gboolean g_want_mainwin = FALSE;   /* 本次启动是否要立刻开主界面 */
 static gboolean g_first_activate = TRUE;  /* 是否还没处理过首次 activate */
+static gboolean g_want_widget_near = FALSE; /* 由 Panel 插件传来的贴靠请求 */
+static int g_near_rect[5] = { 0, 0, 0, 0, 0 }; /* px,py,pw,ph,side */
+static gboolean g_panel_managed = FALSE;   /* Panel 插件已接管浮窗（click_action==1 按需显示） */
+static gboolean g_widget_shown_by_panel = FALSE; /* 当前浮窗是否由 Panel 左键弹出 */
 
 /* 提醒状态：每个节日当天记录"首次提醒时间"与"上次提醒时间"，跨天清零。
  * 用固定上限数组即可（节日数量有限），避免引入哈希表复杂度。 */
@@ -149,6 +154,101 @@ static void widget_open_cb(gpointer user_data) {
     open_mainwin();
 }
 
+/* ---------- D-Bus 服务（供 XFCE Panel 插件调用） ----------
+ * GtkApplication 已经占用 org.luntib.Luntib 总线名，在同一个连接上注册
+ * /org/luntib/Luntib 对象即可，无需再起一份服务或额外的总线名。
+ * Panel 插件是 xfce4-panel 进程内加载的 .so，通过这里唤醒主界面或把
+ * 浮窗贴到 Panel 旁边；主程序没运行时插件会回退到命令行启动。 */
+static const char *dbus_introspection =
+    "<node>"
+    "  <interface name=\"org.luntib.Luntib\">"
+    "    <method name=\"ShowMain\"/>"
+    "    <method name=\"OpenWidgetConfig\"/>"
+    "    <method name=\"ShowWidgetNear\">"
+    "      <arg name=\"px\" type=\"i\" direction=\"in\"/>"
+    "      <arg name=\"py\" type=\"i\" direction=\"in\"/>"
+    "      <arg name=\"pw\" type=\"i\" direction=\"in\"/>"
+    "      <arg name=\"ph\" type=\"i\" direction=\"in\"/>"
+    "      <arg name=\"side\" type=\"i\" direction=\"in\"/>"
+    "    </method>"
+    "    <method name=\"PanelAttached\">"
+    "      <arg name=\"managed\" type=\"b\" direction=\"in\"/>"
+    "    </method>"
+    "  </interface>"
+    "</node>";
+
+static void dbus_method_call(GDBusConnection *conn, const gchar *sender,
+                             const gchar *path, const gchar *iface,
+                             const gchar *method, GVariant *params,
+                             GDBusMethodInvocation *invocation, gpointer data) {
+    (void)conn; (void)sender; (void)path; (void)iface; (void)data;
+    if (g_strcmp0(method, "ShowMain") == 0) {
+        open_mainwin();
+        g_dbus_method_invocation_return_value(invocation, NULL);
+    } else if (g_strcmp0(method, "OpenWidgetConfig") == 0) {
+        open_widget_cfg(NULL);
+        g_dbus_method_invocation_return_value(invocation, NULL);
+    } else if (g_strcmp0(method, "ShowWidgetNear") == 0) {
+        gint px = 0, py = 0, pw = 0, ph = 0, side = 0;
+        g_variant_get(params, "(iiiii)", &px, &py, &pw, &ph, &side);
+        g_panel_managed = TRUE;
+        /* 浮窗始终只有 g_widget 这一个实例：若它已是「由 Panel 弹出」的状态，
+         * 再次左键点击 Panel 就收起，实现「平时不显示、点开、再点收」；
+         * 否则把它贴到 Panel 旁显示（含从托盘手动恢复常驻后首次点 Panel 的情形）。 */
+        if (g_widget && g_widget_shown_by_panel &&
+            gtk_widget_get_visible(g_widget)) {
+            widget_hide(g_widget);
+            g_widget_shown_by_panel = FALSE;
+        } else {
+            widget_set_show_near(px, py, pw, ph, side);
+            widget_show(g_widget);
+            g_widget_shown_by_panel = TRUE;
+        }
+        g_dbus_method_invocation_return_value(invocation, NULL);
+    } else if (g_strcmp0(method, "PanelAttached") == 0) {
+        gboolean managed = FALSE;
+        g_variant_get(params, "(b)", &managed);
+        g_panel_managed = managed;
+        /* Panel 插件接管浮窗后，把常驻浮窗隐藏，避免 Panel 与浮窗同时展示
+         * 两份几乎相同的内容；用户仍可从托盘「显示桌面挂件」手动恢复常驻。 */
+        if (managed && g_widget && gtk_widget_get_visible(g_widget)) {
+            widget_hide(g_widget);
+            g_widget_shown_by_panel = FALSE;
+        }
+        if (!managed) g_widget_shown_by_panel = FALSE;
+        g_dbus_method_invocation_return_value(invocation, NULL);
+    } else {
+        g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR,
+            G_DBUS_ERROR_UNKNOWN_METHOD, "Unknown method: %s", method);
+    }
+}
+
+static const GDBusInterfaceVTable dbus_vtable = {
+    dbus_method_call, NULL, NULL, { NULL }
+};
+
+static void setup_dbus_service(GApplication *app) {
+    GDBusConnection *conn = g_application_get_dbus_connection(app);
+    if (!conn) {
+        g_warning("无法取得 D-Bus 连接，Panel 插件将无法唤醒本程序");
+        return;
+    }
+    GError *err = NULL;
+    GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(dbus_introspection, &err);
+    if (!info) {
+        g_warning("D-Bus 接口描述解析失败: %s", err ? err->message : "");
+        g_clear_error(&err);
+        return;
+    }
+    g_dbus_connection_register_object(conn, "/org/luntib/Luntib",
+        info->interfaces[0], &dbus_vtable, NULL, NULL, &err);
+    if (err) {
+        g_warning("D-Bus 对象注册失败: %s", err->message);
+        g_clear_error(&err);
+    }
+    g_dbus_node_info_unref(info);
+}
+
 /* ---------- 定时刷新 ---------- */
 
 static void refresh_tooltip(void) {
@@ -239,6 +339,9 @@ static void on_widget_visibility(gboolean visible, gpointer data) {
 static void on_menu_widget(GtkCheckMenuItem *item, gpointer data) {
     (void)data;
     if (!g_widget) return;
+    /* 手动切换托盘「显示桌面挂件」时脱离 Panel 弹出态：
+     * 勾选＝按记忆位置常驻，取消＝隐藏，不再受 Panel 左键 toggle 影响。 */
+    g_widget_shown_by_panel = FALSE;
     if (gtk_check_menu_item_get_active(item)) {
         widget_show(g_widget);
     } else {
@@ -609,6 +712,7 @@ static void on_startup(GApplication *app, gpointer data) {
      * add_window，窗口隐藏就等于"没有窗口"，应用照样会被杀掉。hold 让常驻
      * 语义与窗口可见性彻底解耦。release 放在 on_shutdown 里配对。 */
     g_application_hold(app);
+    setup_dbus_service(app);
 
     /* 菜单里"打开主界面"用加粗，视觉上突出主入口 */
     GtkCssProvider *css = gtk_css_provider_new();
@@ -662,18 +766,35 @@ static void on_startup(GApplication *app, gpointer data) {
         g_debug("libnotify 初始化失败，节日桌面提醒不可用");
     }
 
-    /* 先显示再定位，保证拿到真实窗口尺寸；同时重新置顶 */
-    gtk_widget_show_all(g_widget);
-    while (gtk_events_pending()) gtk_main_iteration();
-    widget_place(g_widget);
-    widget_show(g_widget);
+    /* 由 Panel 插件带 --widget-near= 启动时，先登记贴靠请求，下面的
+     * widget_show() 会消费它并把浮窗放到 Panel 旁边 */
+    if (g_want_widget_near) {
+        widget_set_show_near(g_near_rect[0], g_near_rect[1], g_near_rect[2],
+                             g_near_rect[3], g_near_rect[4]);
+        g_widget_shown_by_panel = TRUE;
+    }
+
+    /* Panel 插件左键行为设为「在 Panel 旁打开浮窗」时，浮窗平时隐藏，
+     * 由 Panel 左键按需弹出，不与 Panel 滚动内容重复展示；
+     * 用户仍可从托盘「显示桌面挂件」手动恢复常驻。 */
+    if (g_panel_managed && !g_want_widget_near) {
+        widget_hide(g_widget);
+    } else {
+        /* 先显示再定位，保证拿到真实窗口尺寸；同时重新置顶 */
+        gtk_widget_show_all(g_widget);
+        while (gtk_events_pending()) gtk_main_iteration();
+        widget_place(g_widget);
+        widget_show(g_widget);
+    }
 
     refresh_everything();
     check_day_change(NULL);
     g_timeout_add_seconds(30, check_day_change, NULL);
 
-    g_message("藏汉双历已启动（%s%s）",
-              g_indicator ? "托盘图标 + 桌面挂件" : "桌面挂件",
+    g_message("藏汉双历已启动（%s%s%s）",
+              g_indicator ? "托盘图标" : "",
+              (g_panel_managed && !g_want_widget_near)
+                  ? " + Panel 按需浮窗" : " + 桌面挂件",
               g_want_mainwin ? " + 主界面" : "");
 }
 
@@ -717,11 +838,27 @@ static int parse_args(int *argc, char *argv[]) {
             g_want_mainwin = FALSE;
             continue;                        /* 摘掉 */
         }
+        if (g_str_has_prefix(argv[i], "--widget-near=")) {
+            /* 由 XFCE Panel 插件在主程序未运行时传入：px,py,pw,ph,side */
+            if (sscanf(argv[i] + strlen("--widget-near="),
+                       "%d,%d,%d,%d,%d", &g_near_rect[0], &g_near_rect[1],
+                       &g_near_rect[2], &g_near_rect[3], &g_near_rect[4]) == 5)
+                g_want_widget_near = TRUE;
+            g_panel_managed = TRUE;
+            continue;
+        }
+        if (strcmp(argv[i], "--panel-managed") == 0) {
+            /* 由 Panel 插件拉起但本次无需弹出浮窗：浮窗平时隐藏，等左键触发 */
+            g_panel_managed = TRUE;
+            continue;
+        }
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             printf("藏汉双历 —— 农历藏历与节日提醒\n\n"
                    "用法: %s [选项]\n"
                    "  --show, -s   启动后直接打开主界面\n"
                    "  --hidden     仅在托盘/挂件驻留（默认）\n"
+                   "  --panel-managed  Panel 插件已接管浮窗，启动时不常驻显示（插件内部用）\n"
+                   "  --widget-near=px,py,pw,ph,side  启动时把浮窗贴到 Panel 旁（插件内部用）\n"
                    "  --help, -h   显示本帮助\n\n"
                    "程序常驻后台，点托盘图标或双击挂件可打开主界面。\n",
                    argv[0]);

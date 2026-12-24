@@ -1,0 +1,96 @@
+/* panelview.h —— XFCE Panel 插件的显示配置
+ *
+ * 配置：~/.config/luntib/panelview.json
+ *   {
+ *     "show": { "solar":1, "lunar":1, ..., "todo_due":0 },
+ *     "sep": "  ·  ",
+ *     "scroll": true, "always_scroll": false, "pause_hover": true,
+ *     "interval_ms": 60, "step_px": 2, "refresh_sec": 60,
+ *     "font": "", "font_size": 0, "color": "", "click_action": 0
+ *   }
+ *
+ * 勾选组合决定 Panel 上滚动显示哪些内容（与浮窗同源，但不互相覆盖）：
+ *   日期：公历、农历、藏历
+ *   节日：农历传统节日、藏历传统节日、节气、汉传佛教节日、汉传每月斋日、
+ *         藏传佛教殊胜日、生日/纪念日、临近节日
+ *   其他：提示语、今日待办、待办数量、待办限期
+ *
+ * 留空 / 0 表示沿用主题默认；各组件文字颜色自动取 feststyle.json 里
+ * 对应类别的生效色，与浮窗保持一致。
+ *
+ * 插件与主程序各自持有一个 PanelViewModel 指向同一文件，靠 mtime 检测
+ * 外部修改：无论从插件右键「属性…」还是主程序「设置 → Panel 插件」
+ * 改动，另一侧在下一次刷新即可看到。
+ */
+#ifndef LUNTIB_PANELVIEW_H
+#define LUNTIB_PANELVIEW_H
+
+#include <glib.h>
+
+#define PANELVIEW_ITEM_COUNT 15
+
+enum {
+    PANELVIEW_SOLAR = 0,          /* 公历（月日 + 星期） */
+    PANELVIEW_LUNAR,              /* 农历（月日） */
+    PANELVIEW_TIBETAN,            /* 藏历（月日） */
+    PANELVIEW_FEST_LUNAR,         /* 农历传统节日 */
+    PANELVIEW_FEST_TIBETAN,       /* 藏历传统节日 */
+    PANELVIEW_JIEQI,              /* 二十四节气 */
+    PANELVIEW_FEST_HAN,           /* 汉传佛教节日 */
+    PANELVIEW_FEST_HANFAST,       /* 汉传每月斋日 */
+    PANELVIEW_FEST_TIBSPECIAL,    /* 藏传佛教殊胜日 */
+    PANELVIEW_CUSTOM,             /* 生日 / 纪念日 */
+    PANELVIEW_UPCOMING,           /* 临近节日（无当日节日时） */
+    PANELVIEW_QUOTE,              /* 提示语 */
+    PANELVIEW_TODO,               /* 今日待办 */
+    PANELVIEW_TODO_COUNT,         /* 待办数量 */
+    PANELVIEW_TODO_DUE            /* 待办限期 */
+};
+
+typedef struct {
+    int  show[PANELVIEW_ITEM_COUNT];   /* 0=隐藏 1=显示 */
+    char sep[32];                      /* 组件间分隔符 */
+    gboolean scroll;                   /* 是否滚动 */
+    gboolean always_scroll;            /* 文本未超宽时也滚动 */
+    gboolean pause_hover;              /* 鼠标悬停暂停 */
+    int  interval_ms;                  /* 滚动步进间隔 30~500，默认 60 */
+    int  step_px;                      /* 每步像素 1~6，默认 2 */
+    int  refresh_sec;                  /* 内容重取间隔 10~3600，默认 60 */
+    int  font_size;                    /* 0=按 panel 高度自适应；8~24 */
+    char font[64];                     /* 字体族，空=默认 */
+    char color[32];                    /* #RRGGBB，空=主题默认 */
+    int  click_action;                 /* 0=打开主界面；1=在 Panel 旁打开浮窗（与常驻浮窗互斥） */
+} PanelViewCfg;
+
+typedef struct PanelViewModel PanelViewModel;
+
+PanelViewModel *panelview_new(const char *path);
+void panelview_free(PanelViewModel *pv);
+
+/* 取当前配置（内部先做 mtime 检测） */
+const PanelViewCfg *panelview_get(PanelViewModel *pv);
+
+/* 文件是否被外部改动；是则重载并返回 TRUE */
+gboolean panelview_reload_if_changed(PanelViewModel *pv);
+
+/* 写入并落盘 */
+void panelview_set(PanelViewModel *pv, const PanelViewCfg *cfg);
+void panelview_reset(PanelViewModel *pv);
+
+char *panelview_default_path(void);
+const char *panelview_path(PanelViewModel *pv);
+
+/* 颜色合法性 #RRGGBB（大小写均可） */
+gboolean panelview_valid_color(const char *color);
+
+/* 组件元数据 */
+const char *panelview_item_id(int i);
+const char *panelview_item_name(int i);
+/* 分组：0=日期 1=节日 2=其他 */
+int  panelview_item_group(int i);
+/* 组件在 feststyle 中对应的语义类别（FESTK_*），用于取默认色 */
+int  panelview_item_festkind(int i);
+int  panelview_item_from_id(const char *id);
+void panelview_cfg_defaults(PanelViewCfg *c);
+
+#endif /* LUNTIB_PANELVIEW_H */

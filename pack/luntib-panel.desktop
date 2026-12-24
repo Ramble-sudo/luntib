@@ -1,0 +1,12 @@
+[Xfce Panel]
+Type=X-XFCE-PanelPlugin
+Encoding=UTF-8
+Name=Luntib
+Name[zh_CN]=藏汉双历
+Comment=Rolling Tibetan-Chinese calendar, festivals and quotes on the panel
+Comment[zh_CN]=在面板上滚动显示农历、藏历、节日、节气与提示语
+Icon=luntib
+X-XFCE-Internal=FALSE
+X-XFCE-Module=luntib-panel
+X-XFCE-Unique=true
+X-XFCE-API=2.0

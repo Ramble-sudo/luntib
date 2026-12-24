@@ -13,6 +13,8 @@ override_dh_auto_test:
 override_dh_auto_install:
 	# build.sh install 用 PREFIX 决定安装根，装进 debian/luntib/usr。
 	PREFIX=$(CURDIR)/debian/luntib/usr ./build.sh install
+	# 同时安装 XFCE Panel 插件（.so + .desktop）。
+	PREFIX=$(CURDIR)/debian/luntib/usr ./build.sh install-panel
 	# 把 desktop 文件里指向打包临时目录的绝对路径改回系统路径。
 	sed -i 's|$(CURDIR)/debian/luntib/usr/bin/luntib|/usr/bin/luntib|g' \
 		$(CURDIR)/debian/luntib/usr/share/applications/luntib.desktop

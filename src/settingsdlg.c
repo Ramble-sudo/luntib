@@ -1,8 +1,9 @@
-/* settingsdlg.c —— 「系统设置」对话框（显示与历法 / 主题与背景）
+/* settingsdlg.c —— 「系统设置」对话框（显示与历法 / 主题与背景 / Panel 插件）
  *
  * 配置入口按职责归位：
  *   · 本页：显示与历法（历法行、6 类节日显隐、月/周/日视图与详情栏、
- *           公历/农历/藏历字体字号颜色、当日详情独立字体字号）、主题与背景；
+ *           公历/农历/藏历字体字号颜色、当日详情独立字体字号）、主题与背景、
+ *           XFCE Panel 插件的勾选组合/滚动/字号/颜色/点击行为；
  *   · 节日管理 → 类别管理：6 类节日的字体/颜色/小图标/提醒/节日介绍；
  *   · 独立「浮窗（挂件）配置」：浮窗内容开关与各组件独立样式。
  *
@@ -15,6 +16,8 @@
 #include "detailstyle.h"
 #include "iconstyle.h"
 #include "widgetdlg.h"
+#include "panelview.h"
+#include "panelviewdlg.h"
 #include "jieqi.h"
 #include "bg.h"
 #include <gtk/gtk.h>
@@ -37,6 +40,7 @@ struct SettingsDlg {
     FestStyleModel *fest;
     DetailStyleModel *detail;    /* 当日详情独立字体/字号 */
     JieqiModel *jieqi;           /* 仅用于同步节气显示开关（旧版兼容） */
+    PanelViewModel *pv;          /* XFCE Panel 插件显示配置 */
     void (*changed_cb)(void *);
     void *cb_data;
     GtkWidget *win;
@@ -384,6 +388,7 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     d->fest = fest;
     d->detail = detailstyle_new(NULL);
     d->jieqi = jieqi_new(NULL);
+    d->pv = panelview_new(NULL);
     d->changed_cb = changed_cb;
     d->cb_data = cb_data;
 
@@ -619,6 +624,17 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     gtk_box_pack_start(GTK_BOX(b2), d->bg_current, FALSE, FALSE, 0);
     gtk_notebook_append_page(GTK_NOTEBOOK(nb), p2, gtk_label_new("主题与背景"));
 
+    /* ===== 页3：XFCE Panel 插件（与插件右键属性共用同一套控件） ===== */
+    GtkWidget *p3 = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(p3),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    GtkWidget *b3 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_container_set_border_width(GTK_CONTAINER(b3), 10);
+    gtk_container_add(GTK_CONTAINER(p3), b3);
+    GtkWidget *pv_ui = panelviewdlg_build(d->pv, NULL, NULL);
+    gtk_box_pack_start(GTK_BOX(b3), pv_ui, TRUE, TRUE, 0);
+    gtk_notebook_append_page(GTK_NOTEBOOK(nb), p3, gtk_label_new("Panel 插件"));
+
     /* 底部：独立浮窗配置入口 + 关闭 */
     GtkWidget *cb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_margin_top(cb, 8);
@@ -659,6 +675,7 @@ void settingsdlg_destroy(SettingsDlg *d) {
     }
     if (d->win) gtk_widget_destroy(d->win);
     if (d->jieqi) { jieqi_free(d->jieqi); d->jieqi = NULL; }
+    if (d->pv) { panelview_free(d->pv); d->pv = NULL; }
     if (d->detail) { detailstyle_free(d->detail); d->detail = NULL; }
     g_free(d);
 }

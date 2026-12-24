@@ -12,6 +12,7 @@
 #   ./build.sh render    离屏渲染四个界面成 PNG（无头环境可用）
 #   ./build.sh test      跑全部测试
 #   ./build.sh install   安装到 ~/.local（图标 + 桌面项 + 可执行文件）
+#   ./build.sh install-panel  安装 XFCE Panel 插件 .so 与 .desktop（需写系统目录）
 #   ./build.sh clean     清理产物
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -43,8 +44,12 @@ LIBS="-lduktape -lm"
 
 # 全部源码（不含测试）
 SRCS_CORE="src/engine.c src/cache.c src/json.c"
-SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c src/quotedlg.c src/feststyle.c src/detailstyle.c src/widgetstyle.c src/iconstyle.c src/jieqi.c src/settingsdlg.c src/widgetdlg.c src/todo.c src/tododlg.c src/todoview.c"
+SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c src/quotedlg.c src/feststyle.c src/detailstyle.c src/widgetstyle.c src/iconstyle.c src/jieqi.c src/settingsdlg.c src/widgetdlg.c src/todo.c src/tododlg.c src/todoview.c src/panelview.c src/panelviewdlg.c"
 SRCS_MAIN="$SRCS_CORE $SRCS_UI src/tray.c"
+# XFCE Panel 插件：与常驻程序共享历法引擎、提示语、待办与样式模型
+SRCS_PANEL="src/panel-plugin.c src/engine.c src/cache.c src/json.c src/quotes.c src/todo.c \
+src/feststyle.c src/theme.c src/jieqi.c src/todoview.c src/panelview.c src/panelviewdlg.c"
+PANEL_PKG="libxfce4panel-2.0"
 
 pkg_flags() { pkg-config --cflags --libs "$@" 2>/dev/null || return 1; }
 
@@ -66,12 +71,26 @@ check_deps() {
     }
 }
 
-# 编译主程序
+# 编译主程序（若系统有 libxfce4panel-2.0，顺带编译 XFCE Panel 插件）
 do_build() {
     check_deps
     echo "编译 luntib ……"
     $CC $CFLAGS $SRCS_MAIN $(pkg_flags $PKGS) $LIBS -o luntib
     echo "完成：$(ls -lh luntib | awk '{print $5}')  $PWD/luntib"
+    do_build_plugin
+}
+
+# 编译 XFCE Panel 插件（可选依赖：没有 xfce4-panel 开发库时跳过，不影响主程序）
+do_build_plugin() {
+    if ! pkg-config --exists "$PANEL_PKG" 2>/dev/null; then
+        echo "跳过 XFCE Panel 插件（缺少 $PANEL_PKG；Debian: libxfce4panel-2.4-dev，Arch: xfce4-panel，Fedora: libxfce4panel-devel）"
+        return 0
+    fi
+    mkdir -p build
+    echo "编译 luntib-panel.so ……"
+    $CC $CFLAGS -fPIC -shared $SRCS_PANEL $(pkg_flags "$PANEL_PKG") $LIBS \
+        -o build/libluntib-panel.so
+    echo "完成：$(ls -lh build/libluntib-panel.so | awk '{print $5}')  $PWD/build/libluntib-panel.so"
 }
 
 # 编译单个测试
@@ -140,11 +159,11 @@ test)
     # GUI 测试需要 X display（gtk_init）。无头环境（CI / 容器）下优先用
     # xvfb-run；若也没有，则跳过并明确提示，避免整个 test 流程误判失败。
     run_gui_test() {
-        local bin="$1"
+        local bin="$1"; shift
         if [ -n "${DISPLAY:-}" ]; then
-            "./build/$bin"
+            "./build/$bin" "$@"
         elif command -v xvfb-run >/dev/null 2>&1; then
-            xvfb-run -a "./build/$bin"
+            xvfb-run -a "./build/$bin" "$@"
         else
             echo "  (跳过 GUI 测试 $bin：无 DISPLAY 且未安装 xvfb-run)"
             return 0
@@ -160,6 +179,11 @@ test)
     echo "===== 4b. 二十四节气独立配置 ====="
     build_test test_jieqi src/test_jieqi.c src/jieqi.c src/json.c
     ./build/test_jieqi
+
+    echo ""
+    echo "===== 4c. XFCE Panel 插件显示配置 ====="
+    build_test test_panelview src/test_panelview.c src/panelview.c src/json.c
+    ./build/test_panelview
 
     echo ""
     echo "===== 4. 挂件行为 ====="
@@ -180,6 +204,15 @@ test)
     echo "===== 7. 每日待办事项 ====="
     build_test test_tododlg src/test_tododlg.c $SRCS_CORE $SRCS_UI
     run_gui_test test_tododlg
+
+    if pkg-config --exists "$PANEL_PKG" 2>/dev/null; then
+        echo ""
+        echo "===== 7. XFCE Panel 插件加载与内容 ====="
+        [ -f build/libluntib-panel.so ] || do_build_plugin
+        $CC $CFLAGS src/test_panel_plugin.c src/panelview.c src/json.c \
+            $(pkg_flags "$PANEL_PKG") $LIBS -o build/test_panel_plugin
+        run_gui_test test_panel_plugin build/libluntib-panel.so
+    fi
 
     echo ""
     echo "全部测试完成。"
@@ -239,8 +272,24 @@ install)
         echo "  提示：若应用菜单图标未更新，可执行 xfce4-panel --restart 刷新菜单缓存。"
     fi
     ;;
+install-panel)
+    [ -f build/libluntib-panel.so ] || do_build_plugin
+    [ -f build/libluntib-panel.so ] || { echo "Panel 插件编译失败或缺少依赖" >&2; exit 1; }
+    PREFIX="${PREFIX:-/usr}"
+    LIBDIR="$(pkg-config --variable=libdir "$PANEL_PKG" 2>/dev/null || echo /usr/lib)"
+    PANEL_DIR="$PREFIX/${LIBDIR#/}/xfce4/panel/plugins"
+    DESK_DIR="$PREFIX/share/xfce4/panel/plugins"
+    install -d "$PANEL_DIR" "$DESK_DIR"
+    install -m755 build/libluntib-panel.so "$PANEL_DIR/libluntib-panel.so"
+    install -m644 pack/luntib-panel.desktop "$DESK_DIR/luntib-panel.desktop"
+    echo "已安装 XFCE Panel 插件："
+    echo "  模块：$PANEL_DIR/libluntib-panel.so"
+    echo "  描述：$DESK_DIR/luntib-panel.desktop"
+    echo "  面板右键 → 添加新项 → 藏汉双历；或执行 xfce4-panel --add luntib-panel"
+    echo "  若列表未刷新，执行 xfce4-panel --restart"
+    ;;
 *)
-    echo "用法: $0 [build|run|render|test|install|clean]" >&2
+    echo "用法: $0 [build|run|render|test|install|install-panel|clean]" >&2
     exit 2
     ;;
 esac

@@ -544,6 +544,39 @@ void widget_hide(GtkWidget *win) {
     if (g_vis_cb) g_vis_cb(FALSE, g_vis_data);
 }
 
+/* 紧贴 Panel 摆放（由 widget_set_show_near 设置，下一次 widget_show 消费一次） */
+typedef struct {
+    gboolean active;
+    gint px, py, pw, ph, side;
+} NearPanelReq;
+static NearPanelReq g_near_req = { FALSE, 0, 0, 0, 0, 0 };
+
+void widget_set_show_near(int px, int py, int pw, int ph, int side) {
+    g_near_req.active = TRUE;
+    g_near_req.px = px;
+    g_near_req.py = py;
+    g_near_req.pw = pw;
+    g_near_req.ph = ph;
+    g_near_req.side = side;
+}
+
+static void place_near_panel(GtkWidget *win, const NearPanelReq *r) {
+    gint ww = 0, wh = 0;
+    gtk_window_get_size(GTK_WINDOW(win), &ww, &wh);
+    if (ww <= 1 || wh <= 1) { ww = 210; wh = 100; }
+    gint x = 0, y = 0;
+    /* 水平方向右对齐 Panel 插件，视觉上像从插件下方/上方展开 */
+    gint hx = r->px + r->pw - ww;
+    switch (r->side) {
+    case 1:  x = hx; y = r->py + r->ph + 4; break;   /* Panel 在顶部 */
+    case 2:  x = r->px + r->pw + 4; y = r->py + r->ph - wh; break; /* 左侧竖排 */
+    case 3:  x = r->px - ww - 4; y = r->py + r->ph - wh; break;    /* 右侧竖排 */
+    default: x = hx; y = r->py - wh - 4; break;      /* Panel 在底部（默认） */
+    }
+    clamp_to_monitors(&x, &y, ww, wh);
+    gtk_window_move(GTK_WINDOW(win), x, y);
+}
+
 void widget_show(GtkWidget *win) {
     if (!win) return;
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
@@ -554,7 +587,13 @@ void widget_show(GtkWidget *win) {
     gtk_widget_show_all(win);
     apply_saved_size(win);
     if (ctx && ctx->auto_height) fit_window_height(win, FALSE);
-    widget_place(win);
+    if (g_near_req.active) {
+        NearPanelReq req = g_near_req;
+        memset(&g_near_req, 0, sizeof(g_near_req));
+        place_near_panel(win, &req);
+    } else {
+        widget_place(win);
+    }
     if (ctx) {
         gtk_window_set_keep_above(GTK_WINDOW(win), ctx->keep_above);
         if (ctx->sticky) gtk_window_stick(GTK_WINDOW(win));

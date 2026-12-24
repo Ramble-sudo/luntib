@@ -38,6 +38,12 @@ void widget_place(GtkWidget *win);
  * 托盘菜单和启动流程都用它，避免 show_all 之后丢失 _NET_WM_STATE_ABOVE。 */
 void widget_show(GtkWidget *win);
 
+/* 让下一次 widget_show() 把浮窗紧贴指定 Panel 摆放，而不是回到记忆位置。
+ * px/py/pw/ph 为 Panel 插件在屏幕上的矩形；side 指示 Panel 所在屏幕边缘：
+ *   0=底部（浮窗贴其上方）、1=顶部（贴其下方）、2=左侧（贴其右侧）、3=右侧（贴其左侧）。
+ * 供 XFCE Panel 插件通过 D-Bus 触发「在 Panel 旁打开浮窗」。 */
+void widget_set_show_near(int px, int py, int pw, int ph, int side);
+
 /* 清除位置记忆，下次启动回到默认位置 */
 void widget_reset_position(void);
 
