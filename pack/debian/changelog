@@ -1,3 +1,13 @@
+luntib (1.9.1-1) unstable; urgency=medium
+
+  * 修复浮窗透明度设置不生效：widget_refresh 现按最新 widgetstyle.json
+    重建 #widget 的 rgba 背景，拖动透明度滑块即时生效。
+  * 修复开启「自动贴合内容高度」后底部仍留大块空白：提示语标签改用
+    固定宽度请求代替 max_width_chars，消除 height-for-width 造成的窗口
+    最小高度虚高，长藏文/多行诗词切换时窗口高度紧贴内容。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Thu, 24 Dec 2026 18:30:00 +0800
+
 luntib (1.9.0-1) unstable; urgency=medium
 
   * 待办事项复选框改为随标题字号 1.15em 自动缩放（约 15px），

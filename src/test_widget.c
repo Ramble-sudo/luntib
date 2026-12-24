@@ -83,6 +83,24 @@ static GtkWidget *find_by_name(GtkWidget *w, const char *name) {
     return NULL;
 }
 
+/* 离屏绘制浮窗并读取底部背景像素 alpha，用于验证透明度即时生效 */
+static double widget_bg_alpha(GtkWidget *win) {
+    GtkAllocation a;
+    gtk_widget_get_allocation(win, &a);
+    if (a.width < 20 || a.height < 20) return -1.0;
+    cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+                                                     a.width, a.height);
+    cairo_t *cr = cairo_create(s);
+    gtk_widget_draw(win, cr);
+    unsigned char *d = cairo_image_surface_get_data(s);
+    int stride = cairo_image_surface_get_stride(s);
+    unsigned char *p = d + (a.height - 8) * stride + (a.width / 2) * 4;
+    double alpha = p[3] / 255.0;
+    cairo_destroy(cr);
+    cairo_surface_destroy(s);
+    return alpha;
+}
+
 int main(int argc, char **argv) {
     /* 隔离配置（须在 gtk_init 之前，GLib 会缓存 config dir），
      * 避免与真实桌面实例的 widget.pos / quotes.json 互相干扰 */
@@ -1105,6 +1123,45 @@ int main(int argc, char **argv) {
         widgetstyle_set_opacity(ws3, 0.94);
         widget_refresh(w);
         widgetstyle_free(ws); widgetstyle_free(ws2); widgetstyle_free(ws3);
+    }
+
+    printf("\n[S2] 透明度即时生效与自动贴合高度不虚高（回归）\n");
+    {
+        WidgetStyleModel *ws4 = widgetstyle_new(NULL);
+        widgetstyle_set_opacity(ws4, 0.94);
+        widgetstyle_free(ws4);
+        widget_refresh(w);
+        pump();
+        double a94 = widget_bg_alpha(w);
+        ws4 = widgetstyle_new(NULL);
+        widgetstyle_set_opacity(ws4, 0.45);
+        widgetstyle_free(ws4);
+        widget_refresh(w);
+        pump();
+        double a45 = widget_bg_alpha(w);
+        printf("     背景 alpha: 0.94→%.2f, 0.45→%.2f\n", a94, a45);
+        CHECK(a94 > 0.90 && a45 > 0.40 && a45 < 0.50 && a45 < a94 - 0.3,
+              "改透明度后 widget_refresh 即时重绘 rgba 浮窗背景");
+
+        GtkWidget *q = find_by_name(w, "wquote");
+        GtkWidget *qm = find_by_name(w, "wquotemeta");
+        CHECK(q && qm &&
+              gtk_label_get_max_width_chars(GTK_LABEL(q)) == -1 &&
+              gtk_label_get_max_width_chars(GTK_LABEL(qm)) == -1 &&
+              gtk_label_get_width_chars(GTK_LABEL(q)) > 0,
+              "提示语标签固定宽度请求、不设 max_width_chars（避免最小高度虚高）");
+        if (q) {
+            gtk_label_set_text(GTK_LABEL(q),
+                "ཐམས་ཅད་སྐྱེ་བ་དང་འགྲོ་བ་ལ་ཕན་བདེ་བསྐྱེད་པའི་སེམས་བཟང་པོ་ནི་རྒྱལ་བའི་བདག་ཉིད་ཡིན་ལ།");
+            gint mn = 0, na = 0;
+            gtk_widget_get_preferred_height(w, &mn, &na);
+            printf("     长藏文提示语下窗口最小高度: %d（自然 %d）\n", mn, na);
+            CHECK(mn < 260, "长提示语不会把窗口最小高度虚撑导致底部留白");
+        }
+        ws4 = widgetstyle_new(NULL);
+        widgetstyle_set_opacity(ws4, 0.94);
+        widgetstyle_free(ws4);
+        widget_refresh(w);
     }
 
     printf("\n[T] 提示语分类、作品/作者与顺序续播\n");

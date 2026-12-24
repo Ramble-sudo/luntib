@@ -1186,6 +1186,16 @@ void widget_refresh(GtkWidget *win) {
         sync_todo_visibility(ctx, tvc);
     }
 
+    /* 浮窗主题与背景透明度：浮窗配置页改了 widgetstyle.json 的 opacity 后即时生效。
+     * apply_widget_theme 内部已按 mtime 读取最新 opacity 并重建 #widget 的 rgba 背景，
+     * 随后会连带调用 apply_fest_style / apply_widget_style（二者各有缓存比对）。 */
+    {
+        GdkScreen *scr = gtk_widget_get_screen(win);
+        gboolean comp = scr && gdk_screen_is_composited(scr) &&
+                        gtk_widget_get_app_paintable(win);
+        apply_widget_theme(ctx, ctx->theme_id[0] ? ctx->theme_id : theme_saved_id(),
+                           comp);
+    }
     /* 节日样式：设置对话框在别处改了 feststyle.json 就重载并换 CSS
      * （apply_fest_style 内的 feststyle_get 已做 mtime 检测与样式缓存比对） */
     apply_fest_style(ctx);
@@ -2290,7 +2300,11 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_xalign(GTK_LABEL(ctx->lab_quote), 0.5);
     gtk_label_set_justify(GTK_LABEL(ctx->lab_quote), GTK_JUSTIFY_CENTER);
     gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_quote), TRUE);
-    gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_quote), 26);
+    /* 用固定宽度请求代替 max_width_chars：后者会让 GtkLabel 成为
+     * height-for-width 控件，GTK 计算顶层窗口最小高度时按最窄宽度折行，
+     * 把一行藏文/诗词虚撑成多行，导致「自动贴合内容高度」留下一大块空白。
+     * width_chars 给出合理的最小宽度，长文本仍按容器实际宽度换行。 */
+    gtk_label_set_width_chars(GTK_LABEL(ctx->lab_quote), 22);
     gtk_box_pack_start(GTK_BOX(ctx->quote_box), ctx->lab_quote, FALSE, FALSE, 0);
 
     ctx->lab_quote_meta = gtk_label_new("");
@@ -2298,7 +2312,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_xalign(GTK_LABEL(ctx->lab_quote_meta), 0.5);
     gtk_label_set_justify(GTK_LABEL(ctx->lab_quote_meta), GTK_JUSTIFY_CENTER);
     gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_quote_meta), TRUE);
-    gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_quote_meta), 26);
+    gtk_label_set_width_chars(GTK_LABEL(ctx->lab_quote_meta), 22);
     gtk_box_pack_start(GTK_BOX(ctx->quote_box), ctx->lab_quote_meta, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(quote_block), ctx->quote_box, FALSE, FALSE, 0);
     ctx->block[WIDGET_BLOCK_QUOTE] = quote_block;
