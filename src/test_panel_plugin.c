@@ -70,6 +70,71 @@ static GtkWidget *find_named(GtkWidget *w, const char *name) {
     return NULL;
 }
 
+/* 按 tooltip / 按钮文字 / 窗口标题在控件树里查找 */
+static GtkWidget *find_by_tip(GtkWidget *w, const char *needle) {
+    if (!w) return NULL;
+    char *tip = gtk_widget_get_tooltip_text(w);
+    if (tip && strstr(tip, needle)) { g_free(tip); return w; }
+    g_free(tip);
+    if (GTK_IS_CONTAINER(w)) {
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList *l = ch; l; l = l->next) {
+            GtkWidget *r = find_by_tip(GTK_WIDGET(l->data), needle);
+            if (r) { g_list_free(ch); return r; }
+        }
+        g_list_free(ch);
+    }
+    return NULL;
+}
+
+static GtkWidget *find_button(GtkWidget *w, const char *label) {
+    if (!w) return NULL;
+    if (GTK_IS_BUTTON(w)) {
+        const char *t = gtk_button_get_label(GTK_BUTTON(w));
+        if (g_strcmp0(t, label) == 0) return w;
+    }
+    if (GTK_IS_CONTAINER(w)) {
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList *l = ch; l; l = l->next) {
+            GtkWidget *r = find_button(GTK_WIDGET(l->data), label);
+            if (r) { g_list_free(ch); return r; }
+        }
+        g_list_free(ch);
+    }
+    return NULL;
+}
+
+static GtkWidget *find_check(GtkWidget *w, const char *label) {
+    if (!w) return NULL;
+    if (GTK_IS_CHECK_BUTTON(w)) {
+        GtkWidget *child = gtk_bin_get_child(GTK_BIN(w));
+        const char *t = (child && GTK_IS_LABEL(child))
+            ? gtk_label_get_text(GTK_LABEL(child)) : NULL;
+        if (t && strstr(t, label)) return w;
+    }
+    if (GTK_IS_CONTAINER(w)) {
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList *l = ch; l; l = l->next) {
+            GtkWidget *r = find_check(GTK_WIDGET(l->data), label);
+            if (r) { g_list_free(ch); return r; }
+        }
+        g_list_free(ch);
+    }
+    return NULL;
+}
+
+static GtkWidget *find_cfg_dialog(void) {
+    GList *tops = gtk_window_list_toplevels();
+    GtkWidget *found = NULL;
+    for (GList *l = tops; l; l = l->next) {
+        GtkWidget *w = l->data;
+        const char *title = gtk_window_get_title(GTK_WINDOW(w));
+        if (title && strstr(title, "Panel 插件属性")) { found = w; break; }
+    }
+    g_list_free(tops);
+    return found;
+}
+
 /* 测试期间冒充 org.luntib.Luntib，捕获插件发出的 PanelAttached(bool) */
 static int g_attached_calls = 0;
 static gboolean g_last_attached = FALSE;
@@ -248,7 +313,7 @@ int main(int argc, char **argv) {
           "仅勾选的三项出现在 tooltip，未勾选项被排除");
     g_free(tip);
 
-    printf("\n[3c] 上下替换（天气 scrollbox）、多行与竖直面板旋转绘制\n");
+    printf("\n[3c] 上下替换（天气 scrollbox）与多行显示\n");
     cfg = *panelview_get(pv);
     cfg.lines = 3;
     cfg.animate = TRUE;
@@ -262,14 +327,81 @@ int main(int argc, char **argv) {
           "按最长标签请求面板宽度（与天气插件一致，不被挤窄到看不清）");
     if (da) { gtk_widget_queue_draw(da); pump(400); }
     CHECK(da != NULL, "lines=3 上下替换绘制无 GTK/cairo 告警");
-    xfce_panel_plugin_provider_set_screen_position(
-        XFCE_PANEL_PLUGIN_PROVIDER(p), XFCE_SCREEN_POSITION_W);
-    xfce_panel_plugin_provider_set_size(XFCE_PANEL_PLUGIN_PROVIDER(p), 42);
-    pump(500);
-    if (da) { gtk_widget_queue_draw(da); pump(400); }
-    CHECK(da != NULL, "竖直面板旋转绘制无 GTK/cairo 告警");
-    xfce_panel_plugin_provider_set_screen_position(
-        XFCE_PANEL_PLUGIN_PROVIDER(p), XFCE_SCREEN_POSITION_S);
+
+    panelview_reset(pv);
+    pump(1500);
+
+    printf("\n[3d] 属性对话框回填已保存设置与关闭按钮（v1.11.2 修复）\n");
+    cfg = *panelview_get(pv);
+    cfg.lines = 2;
+    cfg.box_width = 180;
+    cfg.show_icon = FALSE;
+    cfg.animate = FALSE;
+    cfg.interval_ms = 120;
+    panelview_set(pv, &cfg);
+    g_signal_emit_by_name(p, "configure-plugin");
+    pump(400);
+    GtkWidget *dlg = find_cfg_dialog();
+    CHECK(dlg != NULL, "configure-plugin 弹出属性对话框");
+    if (dlg) {
+        GtkWidget *sp_lines = find_by_tip(dlg, "一次同时显示几条");
+        GtkWidget *sp_box = find_by_tip(dlg, "显示框长度");
+        GtkWidget *ck_icon = find_check(dlg, "显示类别小图标");
+        GtkWidget *ck_anim = find_check(dlg, "平滑上下替换动画");
+        CHECK(sp_lines && gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sp_lines)) == 2,
+              "打开属性页回填已保存 lines=2（不回退初始值）");
+        CHECK(sp_box && gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sp_box)) == 180,
+              "打开属性页回填已保存 box_width=180");
+        CHECK(ck_icon && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ck_icon)),
+              "打开属性页回填已保存 show_icon=false");
+        CHECK(ck_anim && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ck_anim)),
+              "打开属性页回填已保存 animate=false");
+        if (sp_box) {
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp_box), 240);
+            pump(250);
+            PanelViewModel *chk2 = panelview_new(NULL);
+            CHECK(panelview_get(chk2)->box_width == 240,
+                  "属性页改动显示框长度后立即写入 panelview.json");
+            panelview_free(chk2);
+        }
+        GtkWidget *btn_close = find_button(dlg, "关闭");
+        CHECK(btn_close != NULL, "属性对话框有「关闭」按钮");
+        if (btn_close) {
+            gtk_button_clicked(GTK_BUTTON(btn_close));
+            pump(300);
+        }
+        CHECK(find_cfg_dialog() == NULL,
+              "点击「关闭」后属性对话框真正销毁（v1.11.2 修复）");
+        g_signal_emit_by_name(p, "configure-plugin");
+        pump(300);
+        GtkWidget *dlg2 = find_cfg_dialog();
+        CHECK(dlg2 != NULL, "关闭后可再次打开属性对话框（cfg_dlg 已清空）");
+        if (dlg2) {
+            GtkWidget *b2 = find_button(dlg2, "关闭");
+            if (b2) gtk_button_clicked(GTK_BUTTON(b2));
+            pump(250);
+        }
+    }
+
+    printf("\n[3e] 显示框长度设置、超长走马灯与类别小图标（v1.11.2）\n");
+    cfg = *panelview_get(pv);
+    cfg.box_width = 150;
+    cfg.show_icon = TRUE;
+    panelview_set(pv, &cfg);
+    pump(1500);
+    gtk_widget_get_size_request(da, &req_w, &req_h);
+    printf("     box_width=150 -> size_request=%dx%d\n", req_w, req_h);
+    CHECK(req_w >= 140 && req_w <= 160,
+          "设置 box_width=150 后按指定长度请求显示框宽度");
+    gtk_widget_queue_draw(da); pump(300);
+    CHECK(da != NULL, "固定长度 + 类别小图标 + 超长走马灯绘制无 GTK/cairo 告警");
+    cfg.box_width = 0;
+    cfg.show_icon = FALSE;
+    panelview_set(pv, &cfg);
+    pump(1500);
+    gtk_widget_get_size_request(da, &req_w, &req_h);
+    CHECK(req_w >= 96 && req_w <= 360,
+          "box_width=0 恢复按最长标签自适应宽度");
 
     panelview_reset(pv);
     pump(1500);

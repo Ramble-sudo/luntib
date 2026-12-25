@@ -28,6 +28,7 @@
 #include "theme.h"
 #include "panelview.h"
 #include "panelviewdlg.h"
+#include "iconstyle.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -36,8 +37,13 @@ typedef struct {
     char *markup;              /* 单条独立标签的 Pango markup */
     char *plain;               /* 纯文本，供 tooltip 用 */
     char color[32];            /* 该条的生效颜色 */
+    int item_id;               /* PANELVIEW_*，决定图标类别 */
+    GdkPixbuf *icon;           /* 类别小图标（show_icon 开启时） */
+    int icon_w, icon_h;        /* 图标尺寸 */
     PangoLayout *layout;       /* 按当前字号/字体构造的布局 */
     int w, h;                  /* 布局像素尺寸 */
+    int nat_w;                 /* 文字自然宽度（未省略） */
+    gboolean marquee;          /* 超出显示框长度，需条内从右往左走马灯 */
 } PanelItem;
 
 typedef struct {
@@ -60,6 +66,7 @@ typedef struct {
     gint phase;                /* 0=SLEEP 1=TRANSITION（上下替换） */
     gint frac;                 /* 当前替换进度千分比 0..1000 */
     gint64 phase_since;        /* 当前阶段起始单调时间(us) */
+    gint marquee;              /* 单条超宽时的条内走马灯水平偏移(px) */
     gboolean hovered;
     gboolean vertical;
     guint tick_id;
@@ -120,6 +127,7 @@ static void panel_item_free(gpointer p) {
     if (!it) return;
     g_free(it->markup);
     g_free(it->plain);
+    if (it->icon) g_object_unref(it->icon);
     if (it->layout) g_object_unref(it->layout);
     g_free(it);
 }
@@ -133,6 +141,7 @@ static void rebuild_content(PanelCtx *c) {
     c->active = 0;
     c->phase = 0;
     c->frac = 0;
+    c->marquee = 0;
     c->phase_since = g_get_monotonic_time();
 
     /* 若外部改了 panelview.json，先重载配置；字号/顺序与定时器在 apply_cfg 里按新值重建 */
@@ -296,6 +305,7 @@ static void rebuild_content(PanelCtx *c) {
         int item = cfg->order[k];
         if (item < 0 || item >= PANELVIEW_ITEM_COUNT || !slot[item]) continue;
         PanelItem *it = g_new0(PanelItem, 1);
+        it->item_id = item;
         char *esc = g_markup_escape_text(slot[item], -1);
         const char *col = item_color(c, item);
         it->markup = g_strdup_printf("<span foreground=\"%s\">%s</span>",
@@ -312,6 +322,7 @@ static void rebuild_content(PanelCtx *c) {
     /* 若一项都没勾，显示软件名，避免空面板 */
     if (c->items->len == 0) {
         PanelItem *it = g_new0(PanelItem, 1);
+        it->item_id = PANELVIEW_SOLAR;
         const char *col = item_color(c, PANELVIEW_SOLAR);
         it->markup = g_strdup_printf("<span foreground=\"%s\">藏汉双历</span>",
                                      col ? col : "#ffffff");
@@ -330,15 +341,38 @@ static void rebuild_content(PanelCtx *c) {
 /* 与 xfce4-weather-plugin weather-scrollbox.c 一致的参数 */
 #define WEATHER_PAD        3      /* LABEL_PADDING */
 #define WEATHER_SPEED_MS   25     /* LABEL_SPEED，动画帧间隔 */
+#define MARQUEE_GAP        24     /* 走马灯首尾衔接的间隔(px) */
 
-/* 按当前配置重建每条的 PangoLayout 与定时器。
- * 标签按 panel 长度截断并加省略号，绝不做横向跑马灯，保证完整看清。 */
+/* 为单条设置类别小图标（与文字颜色同源） */
+static void panel_item_set_icon(PanelItem *it, gboolean show_icon, gint size) {
+    if (it->icon) { g_object_unref(it->icon); it->icon = NULL; }
+    it->icon_w = it->icon_h = 0;
+    if (!show_icon || size <= 0) return;
+    FestKind k = (FestKind)panelview_item_festkind(it->item_id);
+    GdkPixbuf *pb = iconstyle_pixbuf(k, it->color[0] ? it->color : NULL, size);
+    if (pb) {
+        it->icon = g_object_ref(pb);   /* iconstyle 缓存为借用，需自行增引用 */
+        it->icon_w = gdk_pixbuf_get_width(pb);
+        it->icon_h = gdk_pixbuf_get_height(pb);
+    }
+}
+
+/* 按当前配置重建每条的 PangoLayout、类别小图标与定时器。
+ * box_width==0 时按最长标签请求宽度并对超长内容加省略号；
+ * box_width>0 时按指定长度请求宽度，超长内容在框内从右往左走马灯。
+ * lines>1 时逐级缩小字号以保证多行真正同屏显示且不重叠。 */
 static void apply_cfg(PanelCtx *c) {
     const PanelViewCfg *cfg = panelview_get(c->pv);
     if (!cfg || !c->da || !c->items) return;
 
     gint psize = xfce_panel_plugin_get_size(c->plugin);
+    gint thick = CLAMP(psize - 4, 12, 32);
+    gint rows = CLAMP(cfg->lines, 1, 3);
+    gint row_budget = MAX(6, thick / rows);
     gint font_px = cfg->font_size > 0 ? cfg->font_size : CLAMP(psize - 6, 9, 16);
+    gint icon_size = cfg->show_icon
+        ? CLAMP(MIN(font_px + 2, row_budget - 1), 8, 16) : 0;
+    gint icon_span = icon_size > 0 ? icon_size + 3 : 0;
 
     PangoContext *pc = gtk_widget_get_pango_context(c->da);
     PangoFontDescription *desc =
@@ -346,8 +380,6 @@ static void apply_cfg(PanelCtx *c) {
     pango_font_description_set_absolute_size(desc, font_px * PANGO_SCALE);
     if (cfg->font[0]) pango_font_description_set_family(desc, cfg->font);
 
-    /* 先按自然宽度排版，取最长一条作为请求宽度（与天气插件
-     * gtk_scrollbox_get_preferred_width 一致，保证标签完整可读）。 */
     gint max_w = 64;
     for (guint i = 0; i < c->items->len; i++) {
         PanelItem *it = g_ptr_array_index(c->items, i);
@@ -356,28 +388,66 @@ static void apply_cfg(PanelCtx *c) {
         pango_layout_set_font_description(it->layout, desc);
         pango_layout_set_markup(it->layout, it->markup, -1);
         pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
-        max_w = MAX(max_w, it->w);
+        it->nat_w = it->w;
+        max_w = MAX(max_w, it->w + icon_span);
+        panel_item_set_icon(it, cfg->show_icon, icon_size);
     }
 
-    /* 向 panel 请求恰好容纳最长标签的尺寸（上限 360px 防止过长提示语撑爆面板） */
-    gint want_len = CLAMP(max_w + 2 * WEATHER_PAD, 96, 360);
-    gint thick = CLAMP(psize - 4, 12, 32);
+    /* 多行时逐级缩小字号，确保所有条目高度不超过单行预算，绝不上下重叠 */
+    for (int guard = 0; rows > 1 && font_px > 6 && guard < 20; guard++) {
+        gint max_h = 0;
+        for (guint i = 0; i < c->items->len; i++) {
+            PanelItem *it = g_ptr_array_index(c->items, i);
+            max_h = MAX(max_h, MAX(it->h, it->icon_h));
+        }
+        if (max_h <= row_budget) break;
+        font_px--;
+        pango_font_description_set_absolute_size(desc, font_px * PANGO_SCALE);
+        icon_size = cfg->show_icon
+            ? CLAMP(MIN(font_px + 2, row_budget - 1), 8, 16) : 0;
+        icon_span = icon_size > 0 ? icon_size + 3 : 0;
+        max_w = 64;
+        for (guint i = 0; i < c->items->len; i++) {
+            PanelItem *it = g_ptr_array_index(c->items, i);
+            pango_layout_set_font_description(it->layout, desc);
+            pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
+            it->nat_w = it->w;
+            max_w = MAX(max_w, it->w + icon_span);
+            panel_item_set_icon(it, cfg->show_icon, icon_size);
+        }
+    }
+    pango_font_description_free(desc);
+
+    /* 显示框长度：0=按最长标签自动适配（上限 360px）；>0=固定长度 */
+    gint want_len = cfg->box_width > 0
+        ? CLAMP(cfg->box_width, 80, 1200)
+        : CLAMP(max_w + 2 * WEATHER_PAD, 96, 360);
     if (c->vertical) gtk_widget_set_size_request(c->da, thick, want_len);
     else             gtk_widget_set_size_request(c->da, want_len, thick);
 
-    /* 再对超长标签加省略号，避免极端内容越过实际分配宽度 */
+    /* 依据实际分配宽度决定省略号或条内走马灯 */
     gint along = c->vertical
         ? gtk_widget_get_allocated_height(c->da)
         : gtk_widget_get_allocated_width(c->da);
     if (along <= 0) along = want_len;
-    gint cap = MAX(1, along - 2 * WEATHER_PAD);
+    gint cap = MAX(1, along - 2 * WEATHER_PAD - icon_span);
     for (guint i = 0; i < c->items->len; i++) {
         PanelItem *it = g_ptr_array_index(c->items, i);
-        pango_layout_set_width(it->layout, cap * PANGO_SCALE);
-        pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_END);
-        pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
+        it->marquee = FALSE;
+        if (it->nat_w > cap) {
+            if (cfg->box_width > 0) {
+                /* 固定显示框长度：保留自然宽度，由 draw_row 做从右往左走马灯 */
+                pango_layout_set_width(it->layout, -1);
+                pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_NONE);
+                it->w = it->nat_w;
+                it->marquee = TRUE;
+            } else {
+                pango_layout_set_width(it->layout, cap * PANGO_SCALE);
+                pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_END);
+                pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
+            }
+        }
     }
-    pango_font_description_free(desc);
 
     sync_mode_menu(c);   /* 主程序设置页改了 click_action 时，右键单选同步 */
 
@@ -387,11 +457,12 @@ static void apply_cfg(PanelCtx *c) {
     gtk_widget_queue_draw(c->da);
 }
 
-/* ---------- 绘制与「上下替换」（严格对齐 weather-scrollbox.c） ----------
+/* ---------- 绘制与「上下替换」（对齐 weather-scrollbox.c） ----------
  *
  * 一次显示 1~3 行完整标签（lines），每条停留 3s（关闭动画 6s）后整组沿
  * 面板厚度方向上移一行：旧行移出、新行自下方移入（animate=false 瞬间替换）。
- * 水平面板上即直观的「上下替换」，文字始终水平静止、完整可读，绝不横向跑马灯。
+ * 水平面板上即直观的「上下替换」，文字默认水平静止；若设置了 box_width
+ * 且某条超出该长度，仅该条在框内从右往左走马灯滚动。
  * 竖直面板整体旋转 -90°，替换方向沿面板宽度，与天气插件一致。
  */
 
@@ -409,34 +480,53 @@ static WeatherGeom weather_geom(PanelCtx *c, GtkWidget *da, const PanelViewCfg *
     g.h = gtk_widget_get_allocated_height(da);
     g.along = c->vertical ? g.h : g.w;
     g.across = c->vertical ? g.w : g.h;
-    gint max_h = 12;
-    for (guint i = 0; i < c->items->len; i++) {
-        PanelItem *it = g_ptr_array_index(c->items, i);
-        max_h = MAX(max_h, it->h + 2);
-    }
-    g.rows = cfg->lines >= 1 && cfg->lines <= 3 ? cfg->lines : 1;
-    /* 面板过矮时自动减少行数，保证每行至少容得下文字，绝不上下重叠 */
-    while (g.rows > 1 && g.across / g.rows < max_h) g.rows--;
-    g.row_h = MAX(max_h, g.across / g.rows);
+    g.rows = CLAMP(cfg->lines, 1, 3);
+    /* 仅当面板厚度连最小行高都不足时降级；正常严格按 lines 同屏显示 */
+    while (g.rows > 1 && g.across / g.rows < 6) g.rows--;
+    g.row_h = MAX(1, g.across / g.rows);
     return g;
+}
+
+/* 在统一局部坐标 (u=沿文字走向 0..along, v=沿替换方向 0..across) 里画一行 */
+static void draw_row_uv(cairo_t *cr, PanelItem *it, gint top, gint row_h,
+                        gint along, gint marquee) {
+    if (!it || !it->layout) return;
+    gint center = top + MAX(0, (row_h - it->h) / 2);
+    gint text_x = WEATHER_PAD + it->icon_w;
+    gint cycle = it->nat_w + MARQUEE_GAP;
+    gint shift = it->marquee && cycle > 0 ? (marquee % cycle) : 0;
+
+    cairo_save(cr);
+    if (it->marquee) {
+        /* 裁剪到图标右侧的框内：文字从右往左滚动时不覆盖固定图标 */
+        cairo_rectangle(cr, text_x, top,
+                        MAX(1, along - WEATHER_PAD - text_x), row_h);
+        cairo_clip(cr);
+    }
+    if (it->icon) {
+        gint iy = top + MAX(0, (row_h - it->icon_h) / 2);
+        gdk_cairo_set_source_pixbuf(cr, it->icon, WEATHER_PAD, iy);
+        cairo_paint(cr);
+    }
+    for (int rep = 0; rep < (it->marquee ? 2 : 1); rep++) {
+        cairo_move_to(cr, text_x - shift + rep * cycle, center);
+        pango_cairo_show_layout(cr, it->layout);
+    }
+    cairo_restore(cr);
 }
 
 /* 画一条完整标签：top 为该行在替换方向上的起始坐标 */
 static void draw_row(cairo_t *cr, PanelItem *it, gint top, gint row_h,
-                     gboolean vertical, gint along) {
-    if (!it || !it->layout) return;
-    gint center = top + MAX(0, (row_h - it->h) / 2);
+                     gboolean vertical, gint along, gint marquee) {
     if (vertical) {
-        /* 旋转 -90°：u 轴自下而上，v 轴向右；文字起点在底部 +WEATHER_PAD */
+        /* 旋转 -90°：局部 u 自下而上、v 向右，与水平面板语义完全一致 */
         cairo_save(cr);
         cairo_translate(cr, 0, along);
         cairo_rotate(cr, -G_PI / 2);
-        cairo_move_to(cr, WEATHER_PAD, center);
-        pango_cairo_show_layout(cr, it->layout);
+        draw_row_uv(cr, it, top, row_h, along, marquee);
         cairo_restore(cr);
     } else {
-        cairo_move_to(cr, WEATHER_PAD, center);
-        pango_cairo_show_layout(cr, it->layout);
+        draw_row_uv(cr, it, top, row_h, along, marquee);
     }
 }
 
@@ -460,7 +550,7 @@ static gboolean on_draw(GtkWidget *da, cairo_t *cr, gpointer data) {
         gint pos = r * g.row_h - (frac * g.row_h) / 1000;
         if (pos + g.row_h <= 0 || pos >= g.across) continue;
         PanelItem *it = g_ptr_array_index(c->items, (c->active + r) % n);
-        draw_row(cr, it, pos, g.row_h, c->vertical, g.along);
+        draw_row(cr, it, pos, g.row_h, c->vertical, g.along, c->marquee);
     }
     cairo_restore(cr);
     return FALSE;
@@ -482,6 +572,22 @@ static gboolean on_tick(gpointer data) {
         return TRUE;   /* rebuild_content 已重启定时器，终止本次旧源 */
     }
 
+    /* 超宽条目的条内走马灯：按步长自右向左推进，悬停暂停 */
+    gboolean any_marquee = FALSE;
+    gint max_cycle = 0;
+    for (guint i = 0; i < c->items->len; i++) {
+        PanelItem *it = g_ptr_array_index(c->items, i);
+        if (it->marquee) {
+            any_marquee = TRUE;
+            max_cycle = MAX(max_cycle, it->nat_w + MARQUEE_GAP);
+        }
+    }
+    if (any_marquee && !(cfg->pause_hover && c->hovered)) {
+        c->marquee += MAX(1, cfg->step_px * 2);
+        if (max_cycle > 0 && c->marquee >= max_cycle) c->marquee = 0;
+    }
+    gtk_widget_queue_draw(c->da);
+
     gint n = (gint)c->items->len;
     WeatherGeom g = weather_geom(c, c->da, cfg);
     /* 全部条目已经同屏可见时不轮换，除非勾选了「内容较短时也轮换」 */
@@ -489,13 +595,11 @@ static gboolean on_tick(gpointer data) {
     if (!cfg->scroll || !need_swap) {
         c->active = 0; c->frac = 0; c->phase = 0;
         c->phase_since = now;
-        gtk_widget_queue_draw(c->da);
         return TRUE;
     }
     if (cfg->pause_hover && c->hovered) {
         /* 悬停暂停：冻结阶段计时，恢复后从头停留，避免突然跳行 */
         c->phase_since = now;
-        gtk_widget_queue_draw(c->da);
         return TRUE;
     }
 
@@ -528,7 +632,6 @@ static gboolean on_tick(gpointer data) {
             c->phase_since = now;
         }
     }
-    gtk_widget_queue_draw(c->da);
     return TRUE;
 }
 
@@ -722,6 +825,9 @@ static void on_configure_plugin(XfcePanelPlugin *plugin, gpointer data) {
         gtk_window_present(GTK_WINDOW(c->cfg_dlg));
         return;
     }
+    /* 打开属性页前先同步磁盘上的最新配置：主程序设置页或上次关闭前的
+     * 改动不必等定时器轮询，否则对话框会回填成过期值。 */
+    if (panelview_reload_if_changed(c->pv)) rebuild_content(c);
     c->cfg_dlg = panelviewdlg_show(NULL, c->pv, on_panel_cfg_changed, c);
     g_signal_connect(c->cfg_dlg, "destroy", G_CALLBACK(on_cfg_destroy), c);
 }

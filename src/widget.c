@@ -11,6 +11,7 @@
 #include "quotes.h"
 #include "quotedlg.h"
 #include "feststyle.h"
+#include "iconstyle.h"
 #include "widgetstyle.h"
 #include "iconstyle.h"
 #include "theme.h"
@@ -56,6 +57,8 @@ struct WidgetCtx {
     GtkWidget *jieqi_img;     /* 统一风格节气图标（颜色随类别设置） */
     GtkCssProvider *fest_css; /* 动态类别样式（字体/字号/颜色） */
     char *fest_css_text;      /* 上次生成的类别 CSS，变化时才换 provider */
+    GtkCssProvider *fest_lab_css; /* 浮窗节日文字的类别颜色（+5，跟内置节日设置一致） */
+    char *fest_lab_css_text;
     WidgetStyleModel *wstyle; /* 浮窗组件独立样式（默认继承主界面） */
     GtkCssProvider *wstyle_css;
     char *wstyle_css_text;
@@ -767,6 +770,69 @@ static const char *widget_kind_color(struct WidgetCtx *ctx, int k) {
     return c;
 }
 
+/* 浮窗节日文字的颜色/字体严格跟随「内置节日设置」里对应类别的配置。
+ * lab_fest 在「今日节日 / 临近节日」间切换 widget name（wfest / wfestnear），
+ * 而 feststyle 的类别选择器只匹配 #wfest.<cls>；这里同时给标签加类别 class
+ * 并以 +5 provider 补上类别生效色与字体，确保临近节日、自定义生日/纪念日
+ * 与主界面/月历里同类节日的显示完全一致。 */
+static void apply_fest_label_style(struct WidgetCtx *ctx, int fkind) {
+    if (!ctx || !ctx->lab_fest || !ctx->window) return;
+    GtkStyleContext *sc = gtk_widget_get_style_context(ctx->lab_fest);
+    for (int i = 0; i < FESTK_COUNT; i++) {
+        const char *cls = iconstyle_kind_class((FestKind)i);
+        if (cls[0]) gtk_style_context_remove_class(sc, cls);
+    }
+    gtk_style_context_remove_class(sc, "cus");
+
+    const char *color = NULL;
+    const FestStyle *rule = NULL;
+    if (fkind == ICONK_BIRTHDAY || fkind == ICONK_MEMORIAL) {
+        color = iconstyle_custom_color(NULL,
+            fkind == ICONK_MEMORIAL ? "memorial" : "birthday");
+        gtk_style_context_add_class(sc, "cus");
+    } else if (fkind >= 0 && fkind < FESTK_COUNT) {
+        const char *cls = iconstyle_kind_class((FestKind)fkind);
+        if (cls[0]) gtk_style_context_add_class(sc, cls);
+        rule = feststyle_rule(ctx->fest, (FestKind)fkind);
+        color = widget_kind_color(ctx, fkind);
+    }
+    if (!color) return;
+
+    GString *css = g_string_new(NULL);
+    g_string_append_printf(css, "#wfest, #wfestnear { color: %s; ", color);
+    if (rule && rule->font[0]) {
+        char fam[96] = "";
+        feststyle_sanitize_font(rule->font, fam, sizeof(fam));
+        if (fam[0])
+            g_string_append_printf(css,
+                "font-family: '%s','Noto Serif CJK SC',serif; ", fam);
+    }
+    if (rule && rule->size > 0)
+        g_string_append_printf(css, "font-size: %dpx; ", rule->size);
+    g_string_append(css, "}\n");
+    char *txt = g_string_free(css, FALSE);
+    if (ctx->fest_lab_css_text && strcmp(ctx->fest_lab_css_text, txt) == 0) {
+        g_free(txt);
+        return;
+    }
+    g_free(ctx->fest_lab_css_text);
+    ctx->fest_lab_css_text = txt;
+
+    GdkScreen *scr = gtk_widget_get_screen(ctx->window);
+    if (ctx->fest_lab_css) {
+        if (scr) gtk_style_context_remove_provider_for_screen(scr,
+            GTK_STYLE_PROVIDER(ctx->fest_lab_css));
+        g_object_unref(ctx->fest_lab_css);
+        ctx->fest_lab_css = NULL;
+    }
+    if (!scr) return;
+    GtkCssProvider *p = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(p, ctx->fest_lab_css_text, -1, NULL);
+    gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 5);
+    ctx->fest_lab_css = p;
+}
+
 static void set_fest_icon(struct WidgetCtx *ctx, int k) {
     if (!ctx || !ctx->fest_icon) return;
     const TodoViewCfg *tvc = todoview_get(ctx->tv);
@@ -1200,6 +1266,8 @@ void widget_refresh(GtkWidget *win) {
             has_fest = TRUE;
         }
     }
+    /* 节日文字颜色/字体跟随「内置节日设置」对应类别（v1.11.2 修复） */
+    if (has_fest) apply_fest_label_style(ctx, fkind);
     /* 二十四节气：独立一类，受「显示与历法」类别开关与 jieqi.json 兼容性控制 */
     const JieqiCfg *jcfg = jieqi_get(ctx->jieqi);
     const char *jq = json_get_str(json, "jieQi");
@@ -2167,6 +2235,16 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
     }
     g_free(ctx->fest_css_text);
     ctx->fest_css_text = NULL;
+    if (ctx->fest_lab_css) {
+        GdkScreen *scr = ctx->window ? gtk_widget_get_screen(ctx->window) : NULL;
+        if (scr && gdk_screen_get_default() == scr)
+            gtk_style_context_remove_provider_for_screen(scr,
+                GTK_STYLE_PROVIDER(ctx->fest_lab_css));
+        g_object_unref(ctx->fest_lab_css);
+        ctx->fest_lab_css = NULL;
+    }
+    g_free(ctx->fest_lab_css_text);
+    ctx->fest_lab_css_text = NULL;
     if (ctx->theme_css) {
         GdkScreen *scr = ctx->window ? gtk_widget_get_screen(ctx->window) : NULL;
         if (scr && gdk_screen_get_default() == scr)

@@ -51,7 +51,8 @@ SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quote
 SRCS_MAIN="$SRCS_CORE $SRCS_UI src/tray.c"
 # XFCE Panel 插件：与常驻程序共享历法引擎、提示语、待办与样式模型
 SRCS_PANEL="src/panel-plugin.c src/engine.c src/cache.c src/json.c src/quotes.c src/todo.c \
-src/feststyle.c src/theme.c src/jieqi.c src/todoview.c src/panelview.c src/panelviewdlg.c"
+src/feststyle.c src/theme.c src/jieqi.c src/todoview.c src/panelview.c src/panelviewdlg.c \
+src/iconstyle.c"
 PANEL_PKG="libxfce4panel-2.0"
 
 pkg_flags() { pkg-config --cflags --libs "$@" 2>/dev/null || return 1; }

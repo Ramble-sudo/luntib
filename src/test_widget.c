@@ -856,6 +856,36 @@ int main(int argc, char **argv) {
                   "浮窗节日文字应用了自定义绿色");
         }
 
+        /* v1.11.2：按类别设置节日颜色，浮窗节日文字须命中对应类别规则
+         * （此前浮窗只用 #wfest 全局/主题色，与内置节日设置不一致）。 */
+        {
+            FestStyleModel *fc = feststyle_new(fp);
+            for (int k = FESTK_FEST_LUNAR; k <= FESTK_FEST_TIBSPECIAL; k++) {
+                FestStyle cat;
+                memset(&cat, 0, sizeof(cat));
+                snprintf(cat.color, sizeof(cat.color), "#cc2222");
+                feststyle_set_rule(fc, (FestKind)k, &cat);
+            }
+            feststyle_free(fc);
+            GtkWidget *wc = widget_create(e, NULL, NULL);
+            widget_show(wc);
+            pump();
+            GtkWidget *fl = find_by_name(wc, "wfest");
+            if (!fl) fl = find_by_name(wc, "wfestnear");
+            CHECK(fl != NULL, "按类别配色时找到浮窗节日标签");
+            if (fl) {
+                GdkRGBA col;
+                gtk_style_context_get_color(gtk_widget_get_style_context(fl),
+                                            GTK_STATE_FLAG_NORMAL, &col);
+                printf("     类别节日文字计算色: #%02x%02x%02x\n",
+                       (int)(col.red*255+0.5), (int)(col.green*255+0.5),
+                       (int)(col.blue*255+0.5));
+                CHECK(col.red > col.green && col.red > col.blue,
+                      "浮窗节日文字跟随「内置节日设置」类别色（v1.11.2 修复）");
+            }
+            gtk_widget_destroy(wc);
+        }
+
         feststyle_reset(fs);
         feststyle_free(fs);
         g_unlink(fp);

@@ -108,6 +108,8 @@ void panelview_cfg_defaults(PanelViewCfg *c) {
     c->click_action = 0;
     c->lines = 1;
     c->animate = TRUE;
+    c->box_width = 0;
+    c->show_icon = TRUE;
     for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++) c->order[i] = i;
 }
 
@@ -193,6 +195,12 @@ static void cfg_load(PanelViewModel *pv) {
         }
         if (json_get(root, "animate"))
             pv->cfg.animate = json_get_bool(root, "animate") ? 1 : 0;
+        if (json_get(root, "box_width")) {
+            int n = json_get_int(root, "box_width");
+            if (n == 0 || (n >= 80 && n <= 1200)) pv->cfg.box_width = n;
+        }
+        if (json_get(root, "show_icon"))
+            pv->cfg.show_icon = json_get_bool(root, "show_icon") ? 1 : 0;
         const Json *show = json_get(root, "show");
         if (show) {
             for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
@@ -246,6 +254,8 @@ static void cfg_save(PanelViewModel *pv) {
         "  \"click_action\": %d,\n"
         "  \"lines\": %d,\n"
         "  \"animate\": %s,\n"
+        "  \"box_width\": %d,\n"
+        "  \"show_icon\": %s,\n"
         "  \"order\": [",
         sep_esc ? sep_esc : "",
         c->scroll ? "true" : "false",
@@ -254,7 +264,8 @@ static void cfg_save(PanelViewModel *pv) {
         c->interval_ms, c->step_px, c->refresh_sec,
         c->font_size, font_esc ? font_esc : "",
         c->color, c->click_action, c->lines,
-        c->animate ? "true" : "false");
+        c->animate ? "true" : "false", c->box_width,
+        c->show_icon ? "true" : "false");
     for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
         g_string_append_printf(b, "%s\"%s\"", i ? ", " : "",
                                panelview_item_id(c->order[i]));
@@ -316,6 +327,9 @@ void panelview_set(PanelViewModel *pv, const PanelViewCfg *cfg) {
     if (pv->cfg.click_action < 0 || pv->cfg.click_action > 1)
         pv->cfg.click_action = 0;
     if (pv->cfg.lines < 1 || pv->cfg.lines > 3) pv->cfg.lines = 1;
+    if (pv->cfg.box_width != 0 &&
+        (pv->cfg.box_width < 80 || pv->cfg.box_width > 1200))
+        pv->cfg.box_width = 0;
     if (!panelview_valid_color(pv->cfg.color)) pv->cfg.color[0] = 0;
     /* 校验 order 是完整排列，非法则复位 */
     int seen[PANELVIEW_ITEM_COUNT];

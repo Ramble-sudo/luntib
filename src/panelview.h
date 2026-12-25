@@ -6,15 +6,16 @@
  *     "sep": "  ·  ",
  *     "scroll": true, "always_scroll": false, "pause_hover": true,
  *     "interval_ms": 60, "step_px": 2, "refresh_sec": 60,
- *     "lines": 1, "animate": true,
+ *     "lines": 1, "animate": true, "box_width": 0, "show_icon": true,
  *     "font": "", "font_size": 0, "color": "", "click_action": 0,
  *     "order": ["solar", "lunar", ...]
  *   }
  *
- * 展示方式严格参照 xfce4-weather-plugin 的 scrollbox：勾选的每一项内容各自
+ * 展示方式参照 xfce4-weather-plugin 的 scrollbox：勾选的每一项内容各自
  * 成为一条独立标签，按 order 顺序一次显示 lines 行，整组沿面板厚度方向
- * 「上下替换」（旧行移出、新行自下方移入），文字水平静止、完整可读，
- * 绝不做水平跑马灯。
+ * 「上下替换」（旧行移出、新行自下方移入）。默认按最长标签请求宽度、
+ * 文字水平静止、完整可读；若设置 box_width > 0（显示框长度），超出该长度
+ * 的单条内容在框内从右往左以走马灯滚动显示。可开关类别小图标 show_icon。
  *
  * 勾选组合决定 Panel 上滚动显示哪些内容（与浮窗同源，但不互相覆盖）：
  *   日期：公历、农历、藏历
@@ -69,6 +70,8 @@ typedef struct {
     int  click_action;                 /* 0=桌面浮窗常驻（左键开主界面）；1=Panel 挂靠自动隐藏（左键弹出/收起浮窗） */
     int  lines;                        /* 一次同时显示几条独立标签（上下堆叠），1~3，默认 1 */
     gboolean animate;                  /* 标签上下替换是否平滑过渡，默认 TRUE */
+    int  box_width;                    /* 显示框长度(px)：0=按最长标签自动；>0 固定长度，超长条内从右往左走马灯 */
+    gboolean show_icon;                /* 是否在每条标签前显示对应类别小图标，默认 TRUE */
     int  order[PANELVIEW_ITEM_COUNT];  /* 独立标签的显示次序，存 item 下标排列 */
 } PanelViewCfg;
 

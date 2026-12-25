@@ -13,8 +13,8 @@ typedef struct {
     void *cb_data;
     GtkWidget *order_box;      /* 页1：按 order 排列的条目行容器 */
     GtkWidget *checks[PANELVIEW_ITEM_COUNT];
-    GtkWidget *scroll, *always_scroll, *pause_hover, *animate;
-    GtkWidget *interval, *step, *refresh, *font_size, *lines;
+    GtkWidget *scroll, *always_scroll, *pause_hover, *animate, *show_icon;
+    GtkWidget *interval, *step, *refresh, *font_size, *lines, *box_width;
     GtkWidget *font, *sep, *color_on, *color_btn, *click;
     gboolean lock;             /* 回填控件时屏蔽 changed/toggled 回调 */
 } CfgUi;
@@ -22,18 +22,24 @@ typedef struct {
 static void rebuild_order_box(CfgUi *ui);
 
 static void save_from_ui(CfgUi *ui) {
+    /* 回填或构建途中不得把尚未创建的控件值写回配置：
+     * 否则打开属性页时会将已保存设置误覆盖成初始值。 */
+    if (ui->lock || !ui->scroll || !ui->lines || !ui->box_width) return;
     PanelViewCfg cfg = *panelview_get(ui->pv);
     for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
-        cfg.show[i] = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->checks[i])) ? 1 : 0;
+        if (ui->checks[i])
+            cfg.show[i] = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->checks[i])) ? 1 : 0;
     cfg.scroll = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->scroll)) ? 1 : 0;
     cfg.always_scroll = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->always_scroll)) ? 1 : 0;
     cfg.pause_hover = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->pause_hover)) ? 1 : 0;
     cfg.animate = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->animate)) ? 1 : 0;
+    cfg.show_icon = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->show_icon)) ? 1 : 0;
     cfg.interval_ms = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->interval));
     cfg.step_px = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->step));
     cfg.refresh_sec = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->refresh));
     cfg.font_size = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->font_size));
     cfg.lines = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->lines));
+    cfg.box_width = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->box_width));
     g_snprintf(cfg.font, sizeof(cfg.font), "%s",
                gtk_entry_get_text(GTK_ENTRY(ui->font)));
     g_snprintf(cfg.sep, sizeof(cfg.sep), "%s",
@@ -82,6 +88,8 @@ static void on_order_move(GtkWidget *w, gpointer data) {
 }
 
 static void rebuild_order_box(CfgUi *ui) {
+    /* 支持在 fill_ui 的 lock 内嵌套调用：保存并恢复原状态，避免提前解锁 */
+    gboolean prev_lock = ui->lock;
     ui->lock = TRUE;
     GList *ch = gtk_container_get_children(GTK_CONTAINER(ui->order_box));
     for (GList *l = ch; l; l = l->next)
@@ -117,7 +125,7 @@ static void rebuild_order_box(CfgUi *ui) {
         gtk_box_pack_start(GTK_BOX(ui->order_box), row, FALSE, FALSE, 1);
     }
     gtk_widget_show_all(ui->order_box);
-    ui->lock = FALSE;
+    ui->lock = prev_lock;
 }
 
 static void fill_ui(CfgUi *ui, const PanelViewCfg *def) {
@@ -132,6 +140,8 @@ static void fill_ui(CfgUi *ui, const PanelViewCfg *def) {
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->refresh), def->refresh_sec);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->font_size), def->font_size);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->lines), def->lines);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->box_width), def->box_width);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui->show_icon), def->show_icon);
     gtk_entry_set_text(GTK_ENTRY(ui->font), def->font);
     gtk_entry_set_text(GTK_ENTRY(ui->sep), def->sep);
     gtk_combo_box_set_active(GTK_COMBO_BOX(ui->click), def->click_action);
@@ -163,6 +173,7 @@ static GtkWidget *make_spin(int lo, int hi, int val, const char *tip) {
 
 GtkWidget *panelviewdlg_build(PanelViewModel *pv,
                               void (*changed_cb)(void *), void *cb_data) {
+    panelview_reload_if_changed(pv);   /* 回填前同步磁盘最新值 */
     const PanelViewCfg *cfg = panelview_get(pv);
     CfgUi *ui = g_new0(CfgUi, 1);
     ui->pv = pv;
@@ -202,7 +213,6 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
     ui->order_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add(GTK_CONTAINER(sw), ui->order_box);
     gtk_box_pack_start(GTK_BOX(page1), sw, TRUE, TRUE, 0);
-    rebuild_order_box(ui);
 
     GtkWidget *lbl = gtk_label_new(
         "节日类别总开关仍在「主界面 → 设置 → 显示与历法」；此处按条目勾选并排序。");
@@ -224,20 +234,23 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
     ui->always_scroll = gtk_check_button_new_with_label("内容较短时也轮换");
     ui->pause_hover = gtk_check_button_new_with_label("鼠标悬停时暂停");
     ui->animate = gtk_check_button_new_with_label("平滑上下替换动画");
+    ui->show_icon = gtk_check_button_new_with_label("显示类别小图标（圆形徽记）");
     gtk_grid_attach(GTK_GRID(grid), ui->scroll, 0, r, 2, 1);
     gtk_grid_attach(GTK_GRID(grid), ui->always_scroll, 0, r + 1, 2, 1);
     gtk_grid_attach(GTK_GRID(grid), ui->pause_hover, 0, r + 2, 2, 1);
     gtk_grid_attach(GTK_GRID(grid), ui->animate, 0, r + 3, 2, 1);
-    r += 4;
+    gtk_grid_attach(GTK_GRID(grid), ui->show_icon, 0, r + 4, 2, 1);
+    r += 5;
     g_signal_connect(ui->scroll, "toggled", G_CALLBACK(on_cfg_changed), ui);
     g_signal_connect(ui->always_scroll, "toggled", G_CALLBACK(on_cfg_changed), ui);
     g_signal_connect(ui->pause_hover, "toggled", G_CALLBACK(on_cfg_changed), ui);
     g_signal_connect(ui->animate, "toggled", G_CALLBACK(on_cfg_changed), ui);
+    g_signal_connect(ui->show_icon, "toggled", G_CALLBACK(on_cfg_changed), ui);
 
 #define ADD_ROW(label, widget, tip) do { \
     GtkWidget *_l = gtk_label_new(label); \
     gtk_widget_set_halign(_l, GTK_ALIGN_START); \
-    gtk_widget_set_tooltip_text(widget, tip); \
+    if ((tip) && (tip)[0]) gtk_widget_set_tooltip_text(widget, tip); \
     gtk_grid_attach(GTK_GRID(grid), _l, 0, r, 1, 1); \
     gtk_grid_attach(GTK_GRID(grid), widget, 1, r, 1, 1); \
     g_signal_connect(widget, "value-changed", G_CALLBACK(on_cfg_changed), ui); \
@@ -246,6 +259,9 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
 
     ui->lines = make_spin(1, 3, cfg->lines, "滚动框里一次同时显示几条独立标签（类似天气插件的 scrollbox lines）");
     ADD_ROW("一次显示行数", ui->lines, "");
+    ui->box_width = make_spin(0, 1200, cfg->box_width,
+        "显示框长度(px)：0=按最长标签自动适配；设为固定长度后，超长内容在框内从右往左走马灯滚动");
+    ADD_ROW("显示框长度 (px，0=自动)", ui->box_width, "");
     ui->interval = make_spin(30, 500, cfg->interval_ms, "每条标签停留约 间隔×50 毫秒（默认 60→3 秒，与天气插件一致）");
     ADD_ROW("显示时长 (ms×50)", ui->interval, "");
     ui->step = make_spin(1, 6, cfg->step_px, "上下替换动画的速度档位 1~6，越大切换越快");
@@ -305,13 +321,16 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
     g_signal_connect(ui->click, "changed", G_CALLBACK(on_cfg_changed), ui);
 
     gtk_notebook_append_page(GTK_NOTEBOOK(nb), page2, gtk_label_new("上下替换与外观"));
+    /* 统一回填已保存的配置：此前只靠创建控件时的初值，且页1勾选回调会在
+     * 其余控件尚未创建时误触发 save_from_ui，把设置覆盖回初始状态。 */
+    fill_ui(ui, cfg);
     return nb;
 }
 
 static void on_dialog_response(GtkDialog *dlg, gint response, gpointer data) {
-    (void)dlg; (void)response;
     CfgUi *ui = data;
     if (response == 1) on_cfg_reset(NULL, ui);
+    else gtk_widget_destroy(GTK_WIDGET(dlg));  /* 「关闭」与标题栏 X 真正关闭对话框 */
 }
 
 GtkWidget *panelviewdlg_show(GtkWindow *parent, PanelViewModel *pv,

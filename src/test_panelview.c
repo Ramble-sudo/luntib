@@ -33,6 +33,8 @@ int main(void) {
           c->interval_ms == 60 && c->click_action == 0 && c->font_size == 0,
           "默认滚动、间隔 60ms、自动字号、点击开主界面");
     CHECK(c && c->lines == 1 && c->animate, "默认单行独立标签且平滑切换");
+    CHECK(c && c->box_width == 0 && c->show_icon,
+          "默认显示框长度自动适配、开启类别小图标");
     {
         int ok = 1;
         for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
@@ -67,6 +69,8 @@ int main(void) {
     want.click_action = 1;
     want.lines = 2;
     want.animate = FALSE;
+    want.box_width = 180;
+    want.show_icon = FALSE;
     CHECK(panelview_cfg_move(&want, PANELVIEW_LUNAR, -1), "把农历标签上移一位");
     CHECK(want.order[0] == PANELVIEW_LUNAR && want.order[1] == PANELVIEW_SOLAR,
           "order 交换结果正确");
@@ -78,16 +82,18 @@ int main(void) {
           c->interval_ms == 120 && c->step_px == 3 && c->font_size == 14 &&
           c->click_action == 1 && strcmp(c->color, "#AABBCC") == 0,
           "设置后立即读回一致");
-    CHECK(c->lines == 2 && !c->animate && c->order[0] == PANELVIEW_LUNAR &&
-          c->order[1] == PANELVIEW_SOLAR, "行数/动画/顺序立即读回一致");
+    CHECK(c->lines == 2 && !c->animate && c->box_width == 180 && !c->show_icon &&
+          c->order[0] == PANELVIEW_LUNAR && c->order[1] == PANELVIEW_SOLAR,
+          "行数/动画/显示框长度/小图标/顺序立即读回一致");
 
     PanelViewModel *pv2 = panelview_new(path);
     const PanelViewCfg *c2 = panelview_get(pv2);
     CHECK(!c2->show[PANELVIEW_QUOTE] && c2->click_action == 1 &&
           strcmp(c2->color, "#AABBCC") == 0 && strcmp(c2->sep, " | ") == 0,
           "已落盘，新实例读回一致");
-    CHECK(c2->lines == 2 && !c2->animate && c2->order[0] == PANELVIEW_LUNAR &&
-          c2->order[1] == PANELVIEW_SOLAR, "行数/动画/顺序已落盘");
+    CHECK(c2->lines == 2 && !c2->animate && c2->box_width == 180 &&
+          !c2->show_icon && c2->order[0] == PANELVIEW_LUNAR &&
+          c2->order[1] == PANELVIEW_SOLAR, "行数/动画/显示框长度/小图标/顺序已落盘");
     panelview_free(pv2);
 
     g_file_set_contents(path,
@@ -145,11 +151,13 @@ int main(void) {
           "反向移动可回到原顺序");
 
     mv.lines = 9;
+    mv.box_width = 50;           /* 低于最小长度 80 */
     mv.order[3] = mv.order[2];   /* 破坏排列唯一性 */
     panelview_set(pv, &mv);
     c = panelview_get(pv);
-    CHECK(c->lines == 1 && c->order[0] == 0 && c->order[14] == 14,
-          "越界行数与重复 order 回退默认");
+    CHECK(c->lines == 1 && c->box_width == 0 &&
+          c->order[0] == 0 && c->order[14] == 14,
+          "越界行数/显示框长度与重复 order 回退默认");
 
     g_file_set_contents(path,
         "{\"lines\":7,\"animate\":true,"

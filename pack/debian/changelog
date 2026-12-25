@@ -1,14 +1,15 @@
-luntib (1.11.1-1) unstable; urgency=medium
+luntib (1.11.2-1) unstable; urgency=medium
 
-  * 修复 v1.11.0 真机回归：显式 show 自定义右键菜单项，使「桌面浮窗（常驻桌面）
-    / Panel 挂靠（自动隐藏）/ 打开藏汉双历主界面」在 XFCE 4.20 右键菜单中真实可见，
-    并让「Panel 挂靠」切换正确落盘 click_action 与同步 PanelAttached 状态。
-  * 严格按本机 xfce4-weather-plugin 的 scrollbox 机制改为「上下替换」：
-    去掉水平滚动与跑马灯，改为静止→整组上移一行→新行自下方移入的状态机，
-    文字水平静止并按最长标签请求宽度以完整可读；竖直面板旋转 -90°，并修复
-    空条目重建时 g_ptr_array_free(NULL) 断言崩溃。
+  * 浮窗节日文字跟随「内置节日设置」的类别颜色/字体（补齐类别 CSS class 与
+    +5 生效色），修复与内置节日设置不一致。
+  * 修复 Panel 属性对话框「关闭」按钮无效（response 时真正销毁对话框并清空
+    cfg_dlg），以及设置每次打开回退初始值（构建期加锁、统一回填、打开前同步
+    磁盘最新配置）。
+  * 修复 Panel 多行显示不生效：多行时按行数切分行高并自动缩小字号防重叠。
+  * 新增显示框长度 box_width（0=自动，>0 固定长度）与超长内容从右往左走马灯
+    （图标固定、文字只在图标右侧滚动）；新增类别小图标开关 show_icon。
 
- -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Fri, 25 Dec 2026 16:00:00 +0800
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Fri, 25 Dec 2026 19:30:00 +0800
 
 luntib (1.11.0-1) unstable; urgency=medium
 
