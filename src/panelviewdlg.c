@@ -5,7 +5,35 @@
  *   · 页2「滚动与外观」：行数、上下替换动画、停留间隔/速度、字号/字体/颜色、左键行为。
  */
 #include "panelviewdlg.h"
+#include "iconstyle.h"
+#include "theme.h"
 #include <string.h>
+
+/* Panel 属性对话框的主题样式（与主界面/其它对话框同源），关闭时移除 */
+static void on_dlg_destroy_css(GtkWidget *dlg, gpointer data) {
+    (void)data;
+    GtkCssProvider *p = g_object_get_data(G_OBJECT(dlg), "theme-css");
+    if (!p) return;
+    GdkScreen *scr = gtk_widget_get_screen(dlg);
+    if (scr) gtk_style_context_remove_provider_for_screen(scr, GTK_STYLE_PROVIDER(p));
+    g_object_set_data(G_OBJECT(dlg), "theme-css", NULL);
+}
+
+static void apply_dialog_theme(GtkWidget *dlg) {
+    const Theme *t = theme_by_id(theme_saved_id());
+    if (!t || !dlg) return;
+    GdkScreen *scr = gtk_widget_get_screen(dlg);
+    if (!scr) scr = gdk_screen_get_default();
+    if (!scr) return;
+    char *css = theme_make_dialog_css(t);
+    GtkCssProvider *p = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(p, css ? css : "", -1, NULL);
+    g_free(css);
+    gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_set_data_full(G_OBJECT(dlg), "theme-css", p, g_object_unref);
+    g_signal_connect(dlg, "destroy", G_CALLBACK(on_dlg_destroy_css), NULL);
+}
 
 typedef struct {
     PanelViewModel *pv;
@@ -13,6 +41,7 @@ typedef struct {
     void *cb_data;
     GtkWidget *order_box;      /* 页1：按 order 排列的条目行容器 */
     GtkWidget *checks[PANELVIEW_ITEM_COUNT];
+    GtkWidget *icon_checks[PANELVIEW_ITEM_COUNT]; /* 页1：逐项小图标开关 */
     GtkWidget *scroll, *always_scroll, *pause_hover, *animate, *show_icon;
     GtkWidget *interval, *step, *refresh, *font_size, *lines, *box_width;
     GtkWidget *font, *sep, *color_on, *color_btn, *click;
@@ -26,9 +55,12 @@ static void save_from_ui(CfgUi *ui) {
      * 否则打开属性页时会将已保存设置误覆盖成初始值。 */
     if (ui->lock || !ui->scroll || !ui->lines || !ui->box_width) return;
     PanelViewCfg cfg = *panelview_get(ui->pv);
-    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++) {
         if (ui->checks[i])
             cfg.show[i] = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->checks[i])) ? 1 : 0;
+        if (ui->icon_checks[i])
+            cfg.item_icon[i] = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->icon_checks[i])) ? 1 : 0;
+    }
     cfg.scroll = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->scroll)) ? 1 : 0;
     cfg.always_scroll = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->always_scroll)) ? 1 : 0;
     cfg.pause_hover = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->pause_hover)) ? 1 : 0;
@@ -96,6 +128,7 @@ static void rebuild_order_box(CfgUi *ui) {
         gtk_widget_destroy(GTK_WIDGET(l->data));
     g_list_free(ch);
     memset(ui->checks, 0, sizeof(ui->checks));
+    memset(ui->icon_checks, 0, sizeof(ui->icon_checks));
 
     const PanelViewCfg *cfg = panelview_get(ui->pv);
     const char *gnames[3] = { "日期", "节日", "其他" };
@@ -104,10 +137,29 @@ static void rebuild_order_box(CfgUi *ui) {
         if (i < 0 || i >= PANELVIEW_ITEM_COUNT) continue;
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
         GtkWidget *ck = gtk_check_button_new_with_label(panelview_item_name(i));
+        gtk_widget_set_size_request(ck, 178, -1);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ck), cfg->show[i]);
         ui->checks[i] = ck;
         g_signal_connect(ck, "toggled", G_CALLBACK(on_cfg_changed), ui);
-        gtk_box_pack_start(GTK_BOX(row), ck, TRUE, TRUE, 0);
+        gtk_box_pack_start(GTK_BOX(row), ck, FALSE, FALSE, 0);
+
+        /* 红框列：该项在 Panel 上是否显示对应的圆形类别小图标 */
+        GtkWidget *ic = gtk_toggle_button_new();
+        GdkPixbuf *pb = iconstyle_pixbuf(
+            (FestKind)panelview_item_festkind(i), NULL, 14);
+        if (pb) gtk_container_add(GTK_CONTAINER(ic),
+                                  gtk_image_new_from_pixbuf(pb));
+        gtk_button_set_relief(GTK_BUTTON(ic), GTK_RELIEF_HALF);
+        gtk_widget_set_size_request(ic, 28, 22);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ic), cfg->item_icon[i]);
+        gchar *itip = g_strdup_printf(
+            "在 Panel 上为「%s」显示类别小图标（总开关：上下替换与外观 → 显示类别小图标）",
+            panelview_item_name(i));
+        gtk_widget_set_tooltip_text(ic, itip);
+        g_free(itip);
+        ui->icon_checks[i] = ic;
+        g_signal_connect(ic, "toggled", G_CALLBACK(on_cfg_changed), ui);
+        gtk_box_pack_start(GTK_BOX(row), ic, FALSE, FALSE, 0);
 
         GtkWidget *gt = gtk_label_new(gnames[panelview_item_group(i)]);
         gtk_widget_set_name(gt, "qlabel");
@@ -187,7 +239,7 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
     GtkWidget *page1 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_container_set_border_width(GTK_CONTAINER(page1), 10);
     GtkWidget *hint = gtk_label_new(
-        "勾选要在 Panel 滚动框里显示的内容；↑/↓ 调整它们的先后次序。");
+        "勾选要在 Panel 滚动框里显示的内容；圆形图标按钮逐项控制小图标显隐；↑/↓ 调整次序。");
     gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
     gtk_widget_set_halign(hint, GTK_ALIGN_START);
     gtk_box_pack_start(GTK_BOX(page1), hint, FALSE, FALSE, 0);
@@ -260,7 +312,7 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
     ui->lines = make_spin(1, 3, cfg->lines, "滚动框里一次同时显示几条独立标签（类似天气插件的 scrollbox lines）");
     ADD_ROW("一次显示行数", ui->lines, "");
     ui->box_width = make_spin(0, 1200, cfg->box_width,
-        "显示框长度(px)：0=按最长标签自动适配；设为固定长度后，超长内容在框内从右往左走马灯滚动");
+        "显示框长度(px)：0=按最长标签自动适配；20~1200=固定长度，超长内容在框内从右往左走马灯滚动");
     ADD_ROW("显示框长度 (px，0=自动)", ui->box_width, "");
     ui->interval = make_spin(30, 500, cfg->interval_ms, "每条标签停留约 间隔×50 毫秒（默认 60→3 秒，与天气插件一致）");
     ADD_ROW("显示时长 (ms×50)", ui->interval, "");
@@ -345,6 +397,7 @@ GtkWidget *panelviewdlg_show(GtkWindow *parent, PanelViewModel *pv,
     g_signal_connect(dlg, "response", G_CALLBACK(on_dialog_response), ui);
     gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))),
                        nb, TRUE, TRUE, 0);
+    apply_dialog_theme(dlg);
     gtk_widget_show_all(dlg);
     return dlg;
 }

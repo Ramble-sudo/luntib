@@ -38,8 +38,8 @@ int main(void) {
     {
         int ok = 1;
         for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
-            if (c->order[i] != i) ok = 0;
-        CHECK(ok, "默认 order 为 0..14 完整排列");
+            if (c->order[i] != i || !c->item_icon[i]) ok = 0;
+        CHECK(ok, "默认 order 为 0..14 完整排列，默认逐项小图标全开");
     }
 
     printf("\n[2] 组件元数据\n");
@@ -69,8 +69,9 @@ int main(void) {
     want.click_action = 1;
     want.lines = 2;
     want.animate = FALSE;
-    want.box_width = 180;
+    want.box_width = 60;
     want.show_icon = FALSE;
+    want.item_icon[PANELVIEW_QUOTE] = 0;
     CHECK(panelview_cfg_move(&want, PANELVIEW_LUNAR, -1), "把农历标签上移一位");
     CHECK(want.order[0] == PANELVIEW_LUNAR && want.order[1] == PANELVIEW_SOLAR,
           "order 交换结果正确");
@@ -82,18 +83,20 @@ int main(void) {
           c->interval_ms == 120 && c->step_px == 3 && c->font_size == 14 &&
           c->click_action == 1 && strcmp(c->color, "#AABBCC") == 0,
           "设置后立即读回一致");
-    CHECK(c->lines == 2 && !c->animate && c->box_width == 180 && !c->show_icon &&
+    CHECK(c->lines == 2 && !c->animate && c->box_width == 60 && !c->show_icon &&
+          !c->item_icon[PANELVIEW_QUOTE] && c->item_icon[PANELVIEW_SOLAR] &&
           c->order[0] == PANELVIEW_LUNAR && c->order[1] == PANELVIEW_SOLAR,
-          "行数/动画/显示框长度/小图标/顺序立即读回一致");
+          "行数/动画/显示框长度(60px)/逐项小图标/顺序立即读回一致");
 
     PanelViewModel *pv2 = panelview_new(path);
     const PanelViewCfg *c2 = panelview_get(pv2);
     CHECK(!c2->show[PANELVIEW_QUOTE] && c2->click_action == 1 &&
           strcmp(c2->color, "#AABBCC") == 0 && strcmp(c2->sep, " | ") == 0,
           "已落盘，新实例读回一致");
-    CHECK(c2->lines == 2 && !c2->animate && c2->box_width == 180 &&
-          !c2->show_icon && c2->order[0] == PANELVIEW_LUNAR &&
-          c2->order[1] == PANELVIEW_SOLAR, "行数/动画/显示框长度/小图标/顺序已落盘");
+    CHECK(c2->lines == 2 && !c2->animate && c2->box_width == 60 &&
+          !c2->show_icon && !c2->item_icon[PANELVIEW_QUOTE] &&
+          c2->item_icon[PANELVIEW_SOLAR] && c2->order[0] == PANELVIEW_LUNAR &&
+          c2->order[1] == PANELVIEW_SOLAR, "行数/动画/显示框长度/逐项小图标/顺序已落盘");
     panelview_free(pv2);
 
     g_file_set_contents(path,
@@ -151,7 +154,7 @@ int main(void) {
           "反向移动可回到原顺序");
 
     mv.lines = 9;
-    mv.box_width = 50;           /* 低于最小长度 80 */
+    mv.box_width = 10;           /* 低于最小长度 20 */
     mv.order[3] = mv.order[2];   /* 破坏排列唯一性 */
     panelview_set(pv, &mv);
     c = panelview_get(pv);

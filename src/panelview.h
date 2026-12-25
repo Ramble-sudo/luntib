@@ -7,6 +7,7 @@
  *     "scroll": true, "always_scroll": false, "pause_hover": true,
  *     "interval_ms": 60, "step_px": 2, "refresh_sec": 60,
  *     "lines": 1, "animate": true, "box_width": 0, "show_icon": true,
+ *     "item_icon": { "solar": 1, ... },
  *     "font": "", "font_size": 0, "color": "", "click_action": 0,
  *     "order": ["solar", "lunar", ...]
  *   }
@@ -15,7 +16,8 @@
  * 成为一条独立标签，按 order 顺序一次显示 lines 行，整组沿面板厚度方向
  * 「上下替换」（旧行移出、新行自下方移入）。默认按最长标签请求宽度、
  * 文字水平静止、完整可读；若设置 box_width > 0（显示框长度），超出该长度
- * 的单条内容在框内从右往左以走马灯滚动显示。可开关类别小图标 show_icon。
+ * 的单条内容在框内从右往左以走马灯滚动显示。类别小图标由总开关 show_icon
+ * 与逐项开关 item_icon[] 共同决定（两者都开才画该项图标）。
  *
  * 勾选组合决定 Panel 上滚动显示哪些内容（与浮窗同源，但不互相覆盖）：
  *   日期：公历、农历、藏历
@@ -57,6 +59,7 @@ enum {
 
 typedef struct {
     int  show[PANELVIEW_ITEM_COUNT];   /* 0=隐藏 1=显示 */
+    int  item_icon[PANELVIEW_ITEM_COUNT]; /* 0=该项不显示类别小图标 1=显示 */
     char sep[32];                      /* 组件间分隔符 */
     gboolean scroll;                   /* 是否滚动 */
     gboolean always_scroll;            /* 文本未超宽时也滚动 */

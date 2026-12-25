@@ -39,6 +39,7 @@
 #include "jieqi.h"
 #include "bg.h"
 #include "widget.h"
+#include "panelview.h"
 #include "theme.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
@@ -2047,10 +2048,12 @@ static void on_quote_dlg_changed(void *data) {
     widget_refresh_last();
 }
 
-/* 点「预览」：把选中的提示语送到浮窗展示 */
-static void on_quote_preview(const char *text, const QuotesStyle *style, void *data) {
+/* 点「预览」：把选中的提示语连同作品/出处与作者送到浮窗展示 */
+static void on_quote_preview(const char *text, const char *source,
+                             const char *author, const QuotesStyle *style,
+                             void *data) {
     (void)style; (void)data;
-    widget_preview_quote_text(text);
+    widget_preview_quote_text_with_meta(text, source, author);
 }
 
 static void on_menu_quotes(GtkMenuItem *it, gpointer data) {
@@ -2064,7 +2067,7 @@ static void on_menu_quotes(GtkMenuItem *it, gpointer data) {
         mw->quotes = quotes_new(qp);
         g_free(qp);
         mw->quote_dlg = quotedlg_create(mw->quotes, on_quote_dlg_changed, mw);
-        quotedlg_set_preview_cb(mw->quote_dlg, on_quote_preview, mw);
+        quotedlg_set_preview_cb2(mw->quote_dlg, on_quote_preview, mw);
         if (mw->win && quotedlg_window(mw->quote_dlg))
             gtk_window_set_transient_for(GTK_WINDOW(quotedlg_window(mw->quote_dlg)),
                 GTK_WINDOW(mw->win));
@@ -2257,19 +2260,45 @@ static void on_display_btn(GtkButton *b, gpointer data) {
         GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
 }
 
+static void set_panelview_mode(gboolean panel_mode) {
+    PanelViewModel *pv = panelview_new(NULL);
+    PanelViewCfg cfg = *panelview_get(pv);
+    cfg.click_action = panel_mode ? 1 : 0;
+    panelview_set(pv, &cfg);
+    panelview_free(pv);
+}
+
 static void on_panel_widget_toggle(GtkCheckMenuItem *it, gpointer data) {
     (void)data;
     GtkWidget *w = widget_last_window();
     if (!w) return;
-    if (gtk_check_menu_item_get_active(it)) widget_show(w);
-    else widget_hide(w);
+    if (gtk_check_menu_item_get_active(it)) {
+        /* 手动恢复常驻浮窗时同步脱离 Panel 挂靠模式，避免插件再次隐藏它 */
+        set_panelview_mode(FALSE);
+        widget_show(w);
+    } else {
+        widget_hide(w);
+    }
 }
 
-/* 显示项左边的新图标：统一控制浮窗/Panel 组件的显示。
- * 当前先接「显示桌面挂件（浮窗）」，与托盘菜单共用 widget_show/hide
- * 并借 g_vis_cb 同步托盘勾选；后续 Panel 组件直接在本菜单追加开关即可。 */
-static void on_panel_btn(GtkButton *b, gpointer data) {
+/* 浮窗 / Panel 显示方式单选：写 panelview.json 并同步浮窗显隐，
+ * Panel 插件通过 mtime 热重载同步右键单选项。 */
+static void on_panel_mode_radio(GtkMenuItem *it, gpointer data) {
     (void)data;
+    if (!gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(it))) return;
+    gboolean panel_mode =
+        GPOINTER_TO_INT(g_object_get_data(G_OBJECT(it), "managed")) != 0;
+    set_panelview_mode(panel_mode);
+    GtkWidget *w = widget_last_window();
+    if (w) {
+        if (panel_mode) widget_hide(w);
+        else widget_show(w);
+    }
+}
+
+/* 显示项左边的浮窗 / Panel 按钮：统一控制浮窗显隐、展示方式与 Panel 属性 */
+static void on_panel_btn(GtkButton *b, gpointer data) {
+    MainWin *mw = (MainWin *)data;
     GtkWidget *menu = gtk_menu_new();
     GtkWidget *w = widget_last_window();
     gboolean vis = w && gtk_widget_get_visible(w);
@@ -2279,11 +2308,29 @@ static void on_panel_btn(GtkButton *b, gpointer data) {
     g_signal_connect(it, "toggled", G_CALLBACK(on_panel_widget_toggle), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    PanelViewModel *pv = panelview_new(NULL);
+    gboolean managed = panelview_get(pv)->click_action == 1;
+    panelview_free(pv);
 
-    GtkWidget *pit = gtk_check_menu_item_new_with_label("显示 Panel 组件（即将支持）");
-    gtk_widget_set_sensitive(pit, FALSE);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), pit);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    GSList *group = NULL;
+    GtkWidget *mi_desk = gtk_radio_menu_item_new_with_label(group, "桌面浮窗（常驻桌面）");
+    group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi_desk));
+    GtkWidget *mi_panel = gtk_radio_menu_item_new_with_label(group, "Panel 挂靠（自动隐藏）");
+    g_object_set_data(G_OBJECT(mi_desk), "managed", GINT_TO_POINTER(0));
+    g_object_set_data(G_OBJECT(mi_panel), "managed", GINT_TO_POINTER(1));
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi_desk), !managed);
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi_panel), managed);
+    g_signal_connect(mi_desk, "activate", G_CALLBACK(on_panel_mode_radio), NULL);
+    g_signal_connect(mi_panel, "activate", G_CALLBACK(on_panel_mode_radio), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi_desk);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi_panel);
+
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    GtkWidget *mi_cfg = gtk_menu_item_new_with_label("Panel 插件属性…");
+    g_signal_connect_swapped(mi_cfg, "activate",
+                             G_CALLBACK(mainwin_open_widget_cfg), mw);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi_cfg);
 
     gtk_widget_show_all(menu);
     gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(b),
@@ -2528,7 +2575,7 @@ MainWin *mainwin_create(Engine *engine) {
     gtk_box_pack_end(GTK_BOX(top), mw->display_btn, FALSE, FALSE, 0);
 
     /* 浮窗 / Panel 显示控制图标（显示项左边、最靠近导航组） */
-    NEW_ICON_BTN(mw->panel_btn, "panel.png", "浮窗 / Panel 组件显示", "挂");
+    NEW_ICON_BTN(mw->panel_btn, "panel.png", "浮窗 / Panel 显示与切换（含属性）", "挂");
     g_signal_connect(mw->panel_btn, "clicked", G_CALLBACK(on_panel_btn), mw);
     gtk_box_pack_end(GTK_BOX(top), mw->panel_btn, FALSE, FALSE, 0);
 
@@ -2816,7 +2863,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.11.2　·　MIT 许可");
+        "版本 1.11.3　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

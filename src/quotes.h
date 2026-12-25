@@ -72,6 +72,8 @@ void quotes_free(Quotes *q);
 char *quotes_pick(Quotes *q);
 /* 同上，并输出当前条目的出处（作品/标题/典籍）与作者（均为 malloc，调用方 free） */
 char *quotes_pick_ex(Quotes *q, char **source, char **author);
+/* 只读查看当前时段会被选中的一条（不推进顺序游标、不写盘），供「预览」使用 */
+char *quotes_peek(Quotes *q, char **source, char **author);
 
 /* 「换一条」：把游标往后拨一格，使下一次 quotes_pick 落到同一时段里的
  * 另一条上。不落盘 —— 这只是本次会话的临时偏移。 */

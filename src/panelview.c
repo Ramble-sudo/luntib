@@ -95,8 +95,10 @@ int panelview_item_from_id(const char *id) {
 
 void panelview_cfg_defaults(PanelViewCfg *c) {
     memset(c, 0, sizeof(*c));
-    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++) {
         c->show[i] = item_default_show[i];
+        c->item_icon[i] = 1;
+    }
     g_snprintf(c->sep, sizeof(c->sep), "  ·  ");
     c->scroll = TRUE;
     c->always_scroll = FALSE;
@@ -197,7 +199,7 @@ static void cfg_load(PanelViewModel *pv) {
             pv->cfg.animate = json_get_bool(root, "animate") ? 1 : 0;
         if (json_get(root, "box_width")) {
             int n = json_get_int(root, "box_width");
-            if (n == 0 || (n >= 80 && n <= 1200)) pv->cfg.box_width = n;
+            if (n == 0 || (n >= 20 && n <= 1200)) pv->cfg.box_width = n;
         }
         if (json_get(root, "show_icon"))
             pv->cfg.show_icon = json_get_bool(root, "show_icon") ? 1 : 0;
@@ -206,6 +208,12 @@ static void cfg_load(PanelViewModel *pv) {
             for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
                 if (json_get(show, item_ids[i]))
                     pv->cfg.show[i] = json_get_bool(show, item_ids[i]) ? 1 : 0;
+        }
+        const Json *iico = json_get(root, "item_icon");
+        if (iico) {
+            for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+                if (json_get(iico, item_ids[i]))
+                    pv->cfg.item_icon[i] = json_get_bool(iico, item_ids[i]) ? 1 : 0;
         }
         /* order：组件 id 的排列；校验是完整排列后才采用，否则沿用默认顺序 */
         const Json *ord = json_get(root, "order");
@@ -236,6 +244,11 @@ static void cfg_save(PanelViewModel *pv) {
     for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
         g_string_append_printf(b, "    \"%s\": %d%s\n", item_ids[i],
                                c->show[i] ? 1 : 0,
+                               i + 1 < PANELVIEW_ITEM_COUNT ? "," : "");
+    g_string_append(b, "  },\n  \"item_icon\": {\n");
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+        g_string_append_printf(b, "    \"%s\": %d%s\n", item_ids[i],
+                               c->item_icon[i] ? 1 : 0,
                                i + 1 < PANELVIEW_ITEM_COUNT ? "," : "");
     char *sep_esc = json_escape(c->sep);
     char *font_esc = json_escape(c->font);
@@ -328,8 +341,10 @@ void panelview_set(PanelViewModel *pv, const PanelViewCfg *cfg) {
         pv->cfg.click_action = 0;
     if (pv->cfg.lines < 1 || pv->cfg.lines > 3) pv->cfg.lines = 1;
     if (pv->cfg.box_width != 0 &&
-        (pv->cfg.box_width < 80 || pv->cfg.box_width > 1200))
+        (pv->cfg.box_width < 20 || pv->cfg.box_width > 1200))
         pv->cfg.box_width = 0;
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+        pv->cfg.item_icon[i] = pv->cfg.item_icon[i] ? 1 : 0;
     if (!panelview_valid_color(pv->cfg.color)) pv->cfg.color[0] = 0;
     /* 校验 order 是完整排列，非法则复位 */
     int seen[PANELVIEW_ITEM_COUNT];

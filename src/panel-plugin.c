@@ -72,6 +72,7 @@ typedef struct {
     guint tick_id;
     guint tick_count;
     gint64 last_refresh;
+    gint box_len;              /* 当前显示框沿文字方向长度（apply_cfg 计算） */
 
     /* 右键菜单的浮窗方式单选项 */
     GtkWidget *mi_desktop;
@@ -372,7 +373,6 @@ static void apply_cfg(PanelCtx *c) {
     gint font_px = cfg->font_size > 0 ? cfg->font_size : CLAMP(psize - 6, 9, 16);
     gint icon_size = cfg->show_icon
         ? CLAMP(MIN(font_px + 2, row_budget - 1), 8, 16) : 0;
-    gint icon_span = icon_size > 0 ? icon_size + 3 : 0;
 
     PangoContext *pc = gtk_widget_get_pango_context(c->da);
     PangoFontDescription *desc =
@@ -389,8 +389,9 @@ static void apply_cfg(PanelCtx *c) {
         pango_layout_set_markup(it->layout, it->markup, -1);
         pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
         it->nat_w = it->w;
-        max_w = MAX(max_w, it->w + icon_span);
-        panel_item_set_icon(it, cfg->show_icon, icon_size);
+        panel_item_set_icon(it,
+            cfg->show_icon && cfg->item_icon[it->item_id], icon_size);
+        max_w = MAX(max_w, it->w + (it->icon_w > 0 ? it->icon_w + 3 : 0));
     }
 
     /* 多行时逐级缩小字号，确保所有条目高度不超过单行预算，绝不上下重叠 */
@@ -405,34 +406,45 @@ static void apply_cfg(PanelCtx *c) {
         pango_font_description_set_absolute_size(desc, font_px * PANGO_SCALE);
         icon_size = cfg->show_icon
             ? CLAMP(MIN(font_px + 2, row_budget - 1), 8, 16) : 0;
-        icon_span = icon_size > 0 ? icon_size + 3 : 0;
         max_w = 64;
         for (guint i = 0; i < c->items->len; i++) {
             PanelItem *it = g_ptr_array_index(c->items, i);
             pango_layout_set_font_description(it->layout, desc);
             pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
             it->nat_w = it->w;
-            max_w = MAX(max_w, it->w + icon_span);
-            panel_item_set_icon(it, cfg->show_icon, icon_size);
+            panel_item_set_icon(it,
+                cfg->show_icon && cfg->item_icon[it->item_id], icon_size);
+            max_w = MAX(max_w, it->w + (it->icon_w > 0 ? it->icon_w + 3 : 0));
         }
     }
     pango_font_description_free(desc);
 
-    /* 显示框长度：0=按最长标签自动适配（上限 360px）；>0=固定长度 */
+    /* 显示框长度：0=按最长标签自动适配（上限 360px）；>0=固定长度。
+     * 同时向 da 与外层 ebox 请求尺寸并触发重新分配，确保 XFCE Panel 真正
+     * 按设定长度给插件分配空间（此前只设 da 时面板可能仍沿用旧分配宽度）。 */
     gint want_len = cfg->box_width > 0
-        ? CLAMP(cfg->box_width, 80, 1200)
+        ? CLAMP(cfg->box_width, 20, 1200)
         : CLAMP(max_w + 2 * WEATHER_PAD, 96, 360);
-    if (c->vertical) gtk_widget_set_size_request(c->da, thick, want_len);
-    else             gtk_widget_set_size_request(c->da, want_len, thick);
+    c->box_len = want_len;
+    if (c->vertical) {
+        gtk_widget_set_size_request(c->da, thick, want_len);
+        gtk_widget_set_size_request(c->ebox, thick, want_len);
+    } else {
+        gtk_widget_set_size_request(c->da, want_len, thick);
+        gtk_widget_set_size_request(c->ebox, want_len, thick);
+    }
+    gtk_widget_queue_resize(c->ebox);
 
-    /* 依据实际分配宽度决定省略号或条内走马灯 */
+    /* 依据实际分配宽度决定省略号或条内走马灯；固定长度时以设定长度为上限 */
     gint along = c->vertical
         ? gtk_widget_get_allocated_height(c->da)
         : gtk_widget_get_allocated_width(c->da);
     if (along <= 0) along = want_len;
-    gint cap = MAX(1, along - 2 * WEATHER_PAD - icon_span);
+    if (cfg->box_width > 0) along = MIN(along, want_len);
     for (guint i = 0; i < c->items->len; i++) {
         PanelItem *it = g_ptr_array_index(c->items, i);
+        gint cap = MAX(1, along - 2 * WEATHER_PAD
+                           - (it->icon_w > 0 ? it->icon_w + 3 : 0));
         it->marquee = FALSE;
         if (it->nat_w > cap) {
             if (cfg->box_width > 0) {
@@ -543,6 +555,8 @@ static gboolean on_draw(GtkWidget *da, cairo_t *cr, gpointer data) {
     cairo_clip(cr);
 
     WeatherGeom g = weather_geom(c, da, cfg);
+    if (cfg->box_width > 0 && c->box_len > 0)
+        g.along = MIN(g.along, c->box_len);
     gint n = (gint)c->items->len;
     gint frac = cfg->scroll ? CLAMP(c->frac, 0, 1000) : 0;
     /* 整组上移 frac*row_h：多画一行供从下方移入，衔接无缝 */

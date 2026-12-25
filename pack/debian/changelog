@@ -1,15 +1,15 @@
-luntib (1.11.2-1) unstable; urgency=medium
+luntib (1.11.3-1) unstable; urgency=medium
 
-  * 浮窗节日文字跟随「内置节日设置」的类别颜色/字体（补齐类别 CSS class 与
-    +5 生效色），修复与内置节日设置不一致。
-  * 修复 Panel 属性对话框「关闭」按钮无效（response 时真正销毁对话框并清空
-    cfg_dlg），以及设置每次打开回退初始值（构建期加锁、统一回填、打开前同步
-    磁盘最新配置）。
-  * 修复 Panel 多行显示不生效：多行时按行数切分行高并自动缩小字号防重叠。
-  * 新增显示框长度 box_width（0=自动，>0 固定长度）与超长内容从右往左走马灯
-    （图标固定、文字只在图标右侧滚动）；新增类别小图标开关 show_icon。
+  * Panel 属性「显示内容与顺序」新增逐项圆形小图标开关（item_icon），与总开关
+    show_icon 共同控制每项在 Panel 上的小图标显隐。
+  * 修复显示框长度设置不起作用：box_width 下限放宽至 20px，同时向 da 与 ebox
+    请求尺寸并按设定长度裁剪绘制。
+  * 修复提示语「预览」浮窗不显示《作品》/—— 作者：预览回调补传出处与作者，
+    新增只读 quotes_peek 不改变顺序游标。
+  * 完善顶栏浮窗/Panel 按钮：补上桌面浮窗与 Panel 挂靠单选及 Panel 插件属性入口。
+  * 隐藏浮窗再显示恢复到隐藏前的位置；Panel 属性对话框加载与主界面同源主题样式。
 
- -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Fri, 25 Dec 2026 19:30:00 +0800
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Fri, 25 Dec 2026 23:41:47 +0800
 
 luntib (1.11.0-1) unstable; urgency=medium
 

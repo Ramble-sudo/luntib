@@ -984,7 +984,8 @@ static int count_active_items(Quotes *q) {
  * 随机模式：时段槽位做种子，同槽内稳定；rotate 可临时换条。
  * 顺序模式：按持久化 cursor 逐条推进，每个新槽位 cursor+1 并写回配置，
  *           因此应用重启后仍从上次的位置继续。 */
-char *quotes_pick_ex(Quotes *q, char **source, char **author) {
+static char *pick_ex_internal(Quotes *q, char **source, char **author,
+                              gboolean advance) {
     if (source) *source = g_strdup("");
     if (author) *author = g_strdup("");
     ensure_loaded(q);
@@ -995,15 +996,18 @@ char *quotes_pick_ex(Quotes *q, char **source, char **author) {
     gint64 slot = current_slot(q);
     QItem *it = NULL;
     if (q->mode == QUOTES_MODE_ORDER) {
-        /* 重启后仍处于同一槽位时 cursor 不变；跨过一个或多个槽位时同步前进 */
-        if (q->order_slot > 0 && slot > q->order_slot) {
-            gint64 step = slot - q->order_slot;
-            if (step > n) step = n;
-            q->cursor = (q->cursor + (int)step) % n;
-        }
-        if (slot != q->order_slot) {
-            q->order_slot = slot;
-            quotes_save(q);   /* 落盘，保证下次重启恢复当前顺序 */
+        /* 重启后仍处于同一槽位时 cursor 不变；跨过一个或多个槽位时同步前进。
+         * advance=FALSE（预览）不写盘、不改 cursor，只按当前 cursor 查看。 */
+        if (advance) {
+            if (q->order_slot > 0 && slot > q->order_slot) {
+                gint64 step = slot - q->order_slot;
+                if (step > n) step = n;
+                q->cursor = (q->cursor + (int)step) % n;
+            }
+            if (slot != q->order_slot) {
+                q->order_slot = slot;
+                quotes_save(q);   /* 落盘，保证下次重启恢复当前顺序 */
+            }
         }
         int idx = ((q->cursor % n) + n) % n;
         it = active_item_at(q, idx);
@@ -1017,6 +1021,14 @@ char *quotes_pick_ex(Quotes *q, char **source, char **author) {
     if (author) *author = g_strdup(it ? qitem_author(it) : "");
     /* 只解码被选中的这一条，其余条目保持原始切片 */
     return g_strdup(it ? qitem_text(it) : "");
+}
+
+char *quotes_pick_ex(Quotes *q, char **source, char **author) {
+    return pick_ex_internal(q, source, author, TRUE);
+}
+
+char *quotes_peek(Quotes *q, char **source, char **author) {
+    return pick_ex_internal(q, source, author, FALSE);
 }
 
 char *quotes_pick(Quotes *q) {

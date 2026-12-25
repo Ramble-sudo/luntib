@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.11.2
+Version:        1.11.3
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,13 +70,12 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
-* Fri Dec 25 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.2-1
-- 浮窗节日文字跟随「内置节日设置」类别颜色/字体（补齐类别 CSS class 与生效色）。
-- 修复 Panel 属性对话框「关闭」无效与设置回退初始值（构建期加锁、统一回填、
-  打开前同步磁盘最新配置）。
-- 修复 Panel 多行显示不生效：多行时按行数切分行高并缩小字号防重叠。
-- 新增显示框长度 box_width 与超长内容从右往左走马灯；新增类别小图标开关
-  show_icon。
+* Fri Dec 25 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.3-1
+- Panel 属性「显示内容与顺序」新增逐项小图标开关（item_icon）；显示框长度
+  box_width 下限放宽至 20px 且请求尺寸同步到外层容器，修复设置不起作用。
+- 修复提示语「预览」浮窗不显示《作品》/—— 作者（预览回调补传出处与作者）。
+- 完善顶栏浮窗/Panel 按钮；隐藏再显示浮窗恢复隐藏前位置；Panel 属性主题
+  与主界面一致。
 
 * Fri Dec 25 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.0-1
 - Panel 插件改用 xfce4-weather-plugin 独立标签轮换范式：支持 1~3 行、平滑动画/

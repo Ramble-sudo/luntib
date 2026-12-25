@@ -22,6 +22,13 @@ void quotedlg_set_preview_cb(QuoteDlg *d,
                              void (*cb)(const char *text, const QuotesStyle *style, void *data),
                              void *data);
 
+/* 带作品/出处的预览回调（推荐）：让浮窗同时显示《作品》/—— 作者两行。
+ * 设置后优先于 quotedlg_set_preview_cb 生效。 */
+typedef void (*QuoteDlgPreviewCb2)(const char *text, const char *source,
+                                   const char *author, const QuotesStyle *style,
+                                   void *data);
+void quotedlg_set_preview_cb2(QuoteDlg *d, QuoteDlgPreviewCb2 cb, void *data);
+
 /* 显示并置前 */
 void quotedlg_present(QuoteDlg *d);
 

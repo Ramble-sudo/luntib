@@ -89,6 +89,7 @@ struct WidgetCtx {
     guint above_timer;        /* 置顶守护定时器（见 above_guard_tick） */
     gint64 above_raise_us;    /* 上一次守护 raise 的单调时间，防抖用 */
     char *preview_text;       /* 非 NULL 时用它在浮窗临时预览提示语 */
+    char *preview_meta;       /* 预览提示语的《作品》/—— 作者行 */
     gint drag_new_x, drag_new_y; /* 拖动过程中（含吸附）的目标位置 */
 
     /* ---- 每日待办 ---- */
@@ -541,6 +542,16 @@ void widget_set_open_cfg_cb(WidgetOpenPanelFn fn, gpointer data) {
 void widget_hide(GtkWidget *win) {
     struct WidgetCtx *ctx = win ? g_object_get_data(G_OBJECT(win), "ctx") : NULL;
     if (!ctx) return;
+    /* 记住隐藏前的即时位置与尺寸：无论这次位置是拖动所得还是 Panel 贴靠
+     * 摆放所得，下次 widget_show() 都能恢复到隐藏前的位置而非最初默认位置。 */
+    if (gtk_widget_get_realized(ctx->window) &&
+        gtk_widget_get_visible(ctx->window)) {
+        gint x = 0, y = 0, w = 0, h = 0;
+        gtk_window_get_position(GTK_WINDOW(ctx->window), &x, &y);
+        gtk_window_get_size(GTK_WINDOW(ctx->window), &w, &h);
+        if (w > 1 && h > 1)
+            save_state(x, y, w, h, ctx->auto_height, ctx->sticky);
+    }
     ctx->user_hidden = TRUE;
     ctx->desktop_hidden = FALSE;
     gtk_widget_hide(ctx->window);
@@ -578,6 +589,14 @@ static void place_near_panel(GtkWidget *win, const NearPanelReq *r) {
     }
     clamp_to_monitors(&x, &y, ww, wh);
     gtk_window_move(GTK_WINDOW(win), x, y);
+    /* 贴靠 Panel 后的位置也记入状态：隐藏再显示时恢复到这个隐藏前位置 */
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    if (ctx) {
+        gint cw = 0, ch = 0;
+        gtk_window_get_size(GTK_WINDOW(win), &cw, &ch);
+        if (cw > 1 && ch > 1)
+            save_state(x, y, cw, ch, ctx->auto_height, ctx->sticky);
+    }
 }
 
 void widget_show(GtkWidget *win) {
@@ -626,22 +645,40 @@ static WidgetQuitFn g_quit_cb = NULL;
 static gpointer g_quit_data = NULL;
 static void apply_quote_style(struct WidgetCtx *ctx);
 static void show_quote_text(struct WidgetCtx *ctx, const char *q, const char *meta);
+gchar *widget_format_quote_meta(const char *source, const char *author);
 
 /* 在浮窗里临时预览一条提示语（提示语管理对话框点「预览」时调用）。
  * 样式仍取当前 quotes 的字体/字号/斜体；下一次时段切换或再次编辑后恢复。 */
-void widget_preview_quote(GtkWidget *win, const char *text) {
+static void preview_quote_impl(GtkWidget *win, const char *text,
+                               const char *source, const char *author) {
     if (!win) return;
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
     if (!ctx) return;
     if (ctx->quotes) quotes_reload_if_changed(ctx->quotes);
     g_free(ctx->preview_text);
     ctx->preview_text = (text && text[0]) ? g_strdup(text) : NULL;
+    g_free(ctx->preview_meta);
+    ctx->preview_meta = widget_format_quote_meta(source, author);
     if (!gtk_widget_get_visible(win)) {
-        widget_show(win);            /* 隐藏时先显示出来；刷新会沿用 preview_text */
+        widget_show(win);            /* 隐藏时先显示出来；刷新会沿用 preview_text/meta */
         return;
     }
     apply_quote_style(ctx);
-    show_quote_text(ctx, ctx->preview_text ? ctx->preview_text : "", "");
+    show_quote_text(ctx, ctx->preview_text ? ctx->preview_text : "", ctx->preview_meta);
+}
+
+void widget_preview_quote(GtkWidget *win, const char *text) {
+    preview_quote_impl(win, text, NULL, NULL);
+}
+
+void widget_preview_quote_with_meta(GtkWidget *win, const char *text,
+                                    const char *source, const char *author) {
+    preview_quote_impl(win, text, source, author);
+}
+
+void widget_preview_quote_text_with_meta(const char *text, const char *source,
+                                         const char *author) {
+    preview_quote_impl(last_live_widget(), text, source, author);
 }
 
 /* ---------- JSON 取值（够用即可，非完整解析） ---------- */
@@ -1132,6 +1169,8 @@ static gboolean quote_tick(gpointer data) {
     if (reloaded || quote_slot(ctx->quotes) != ctx->quote_slot) {
         g_free(ctx->preview_text);       /* 时段切换，预览结束 */
         ctx->preview_text = NULL;
+        g_free(ctx->preview_meta);
+        ctx->preview_meta = NULL;
         widget_refresh(win);
     } else {
         schedule_quote_timer(ctx);
@@ -1329,7 +1368,8 @@ void widget_refresh(GtkWidget *win) {
     if (ctx->quotes && ctx->lab_quote) {
         apply_quote_style(ctx);
         if (SHOW(TODOVIEW_SHOW_QUOTE)) {
-            if (ctx->preview_text) show_quote_text(ctx, ctx->preview_text, "");
+            if (ctx->preview_text)
+                show_quote_text(ctx, ctx->preview_text, ctx->preview_meta);
             else {
                 char *q = NULL, *src = NULL, *aut = NULL;
                 q = quotes_pick_ex(ctx->quotes, &src, &aut);
@@ -1859,6 +1899,8 @@ static void on_menu_quote_next(GtkMenuItem *i, gpointer data) {
     if (!ctx->quotes || !ctx->lab_quote) return;
     g_free(ctx->preview_text);
     ctx->preview_text = NULL;
+    g_free(ctx->preview_meta);
+    ctx->preview_meta = NULL;
     quotes_rotate(ctx->quotes);
     char *q = NULL, *src = NULL, *aut = NULL;
     q = quotes_pick_ex(ctx->quotes, &src, &aut);
@@ -1875,14 +1917,19 @@ static void on_quote_dlg_changed(void *data) {
     /* 编辑/保存后恢复正常轮换，清掉上一次的临时预览 */
     g_free(ctx->preview_text);
     ctx->preview_text = NULL;
+    g_free(ctx->preview_meta);
+    ctx->preview_meta = NULL;
     widget_refresh(ctx->window);
 }
 
-/* 提示语管理对话框点「预览」：把选中/当前条目送到浮窗展示 */
-static void on_quote_preview(const char *text, const QuotesStyle *style, void *data) {
+/* 提示语管理对话框点「预览」：把选中/当前条目连同作品/出处与作者送到浮窗展示 */
+static void on_quote_preview(const char *text, const char *source,
+                             const char *author, const QuotesStyle *style,
+                             void *data) {
     (void)style;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
-    if (ctx && ctx->window) widget_preview_quote(ctx->window, text);
+    if (ctx && ctx->window)
+        widget_preview_quote_with_meta(ctx->window, text, source, author);
 }
 
 static void on_menu_quote_manage(GtkMenuItem *i, gpointer data) {
@@ -1891,7 +1938,7 @@ static void on_menu_quote_manage(GtkMenuItem *i, gpointer data) {
     if (!ctx || !ctx->quotes) return;
     if (!ctx->quote_dlg) {
         ctx->quote_dlg = quotedlg_create(ctx->quotes, on_quote_dlg_changed, ctx);
-        quotedlg_set_preview_cb((QuoteDlg *)ctx->quote_dlg, on_quote_preview, ctx);
+        quotedlg_set_preview_cb2((QuoteDlg *)ctx->quote_dlg, on_quote_preview, ctx);
     }
     /* 每次打开前重新载入，避免外部改过文件后界面还是旧的 */
     quotedlg_reload(ctx->quote_dlg);
@@ -2270,6 +2317,8 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
     if (ctx->jieqi) { jieqi_free(ctx->jieqi); ctx->jieqi = NULL; }
     g_free(ctx->preview_text);
     ctx->preview_text = NULL;
+    g_free(ctx->preview_meta);
+    ctx->preview_meta = NULL;
     if (ctx->quotes) { quotes_free(ctx->quotes); ctx->quotes = NULL; }
     g_live_widgets = g_slist_remove(g_live_widgets, w);
 }
@@ -2487,6 +2536,8 @@ void widget_refresh_last(void) {
     if (!ctx) return;
     g_free(ctx->preview_text);
     ctx->preview_text = NULL;
+    g_free(ctx->preview_meta);
+    ctx->preview_meta = NULL;
     widget_refresh(w);
 }
 

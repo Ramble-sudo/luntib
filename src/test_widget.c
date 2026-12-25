@@ -23,10 +23,22 @@
 #include <string.h>
 
 static gchar *g_preview_captured = NULL;
+static gchar *g_preview_captured_src = NULL;
+static gchar *g_preview_captured_aut = NULL;
 static void test_preview_cb(const char *text, const QuotesStyle *style, void *data) {
     (void)style; (void)data;
     g_free(g_preview_captured);
     g_preview_captured = g_strdup(text ? text : "");
+}
+static void test_preview_cb2(const char *text, const char *source,
+                             const char *author, const QuotesStyle *style,
+                             void *data) {
+    (void)style; (void)data;
+    test_preview_cb(text, style, data);
+    g_free(g_preview_captured_src);
+    g_free(g_preview_captured_aut);
+    g_preview_captured_src = g_strdup(source ? source : "");
+    g_preview_captured_aut = g_strdup(author ? author : "");
 }
 
 static int g_vis_calls = 0;
@@ -137,6 +149,25 @@ int main(int argc, char **argv) {
     gtk_window_get_position(GTK_WINDOW(w), &x2, &y2);
     printf("     恢复后位置: (%d, %d)\n", x2, y2);
     CHECK(x2 == 500 && y2 == 300, "恢复到记住的 (500,300)");
+
+    printf("\n[2b] 隐藏再显示 —— 恢复到隐藏前的位置（v1.11.3 修复）\n");
+    gtk_window_move(GTK_WINDOW(w), 640, 220);
+    pump();
+    widget_hide(w);
+    pump();
+    CHECK(gtk_widget_get_visible(w) == FALSE, "浮窗已隐藏");
+    gchar *hidden_pos = NULL;
+    g_file_get_contents(pos_file(), &hidden_pos, NULL, NULL);
+    CHECK(hidden_pos && g_str_has_prefix(hidden_pos, "640,220"),
+          "隐藏时把即时位置 (640,220) 写入状态文件");
+    g_free(hidden_pos);
+    widget_show(w);
+    pump();
+    gint xh = 0, yh = 0;
+    gtk_window_get_position(GTK_WINDOW(w), &xh, &yh);
+    printf("     重新显示后位置: (%d, %d)\n", xh, yh);
+    CHECK(xh == 640 && yh == 220,
+          "重新显示恢复到隐藏前位置，而非初始默认位置");
 
     printf("\n[3] 位置记忆 —— 失效坐标自动回退\n");
     write_pos(99999, 99999);      /* 屏幕外 */
@@ -486,6 +517,19 @@ int main(int argc, char **argv) {
             CHECK(txt && strstr(txt, "白日依山尽") != NULL,
                   "widget_preview_quote_text 作用于当前浮窗");
 
+            /* 带作品/出处的预览：正文与《作品》/—— 作者分行同时显示 */
+            widget_preview_quote_with_meta(w, "春眠不觉晓", "春晓", "孟浩然");
+            pump();
+            txt = gtk_label_get_text(GTK_LABEL(lq));
+            CHECK(txt && strcmp(txt, "春眠不觉晓") == 0,
+                  "带出处预览正文原样显示");
+            if (lqm) {
+                const char *mt = gtk_label_get_text(GTK_LABEL(lqm));
+                CHECK(gtk_widget_get_visible(lqm) && mt &&
+                      strcmp(mt, "《春晓》\n—— 孟浩然") == 0,
+                      "带出处预览同时显示《作品》/—— 作者两行（v1.11.3 修复）");
+            }
+
             /* 清除预览：恢复按周期取到的提示语，且不再停留在预览文本 */
             widget_preview_quote(w, NULL);
             pump();
@@ -504,7 +548,7 @@ int main(int argc, char **argv) {
         g_free(g_preview_captured);
         g_preview_captured = NULL;
         QuoteDlg *dlg = quotedlg_create(q, NULL, NULL);
-        quotedlg_set_preview_cb(dlg, test_preview_cb, NULL);
+        quotedlg_set_preview_cb2(dlg, test_preview_cb2, NULL);
         quotedlg_present(dlg);
         pump();
 
@@ -545,13 +589,29 @@ int main(int argc, char **argv) {
         }
         if (foot_btn) {
             g_free(g_preview_captured); g_preview_captured = NULL;
+            g_free(g_preview_captured_src); g_preview_captured_src = NULL;
+            g_free(g_preview_captured_aut); g_preview_captured_aut = NULL;
             g_signal_emit_by_name(foot_btn, "clicked");
             pump();
             CHECK(g_preview_captured != NULL && g_preview_captured[0] != 0,
                   "底部预览把当前轮换条目交给宿主回调");
+            /* 三者必须来自同一条语料：正文 + 作品/出处 + 作者同时送达 */
+            gboolean same_item = FALSE;
+            for (int gi = 0; gi < quotes_group_count(q) && !same_item; gi++)
+                for (int ii = 0; ii < quotes_item_count(q, gi) && !same_item; ii++)
+                    if (g_strcmp0(quotes_item_get(q, gi, ii), g_preview_captured) == 0 &&
+                        g_strcmp0(quotes_item_source(q, gi, ii),
+                                  g_preview_captured_src) == 0 &&
+                        g_strcmp0(quotes_item_author(q, gi, ii),
+                                  g_preview_captured_aut) == 0)
+                        same_item = TRUE;
+            CHECK(same_item,
+                  "底部预览把正文连同作品/出处与作者一并交给宿主回调（v1.11.3 修复）");
             if (g_preview_captured) printf("     底部预览文本: %s\n", g_preview_captured);
         }
-        g_free(g_preview_captured);
+        g_free(g_preview_captured); g_preview_captured = NULL;
+        g_free(g_preview_captured_src); g_preview_captured_src = NULL;
+        g_free(g_preview_captured_aut); g_preview_captured_aut = NULL;
         quotedlg_destroy(dlg);
         quotes_free(q);
         g_unlink(qd);

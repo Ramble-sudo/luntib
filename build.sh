@@ -218,7 +218,7 @@ test)
     if pkg-config --exists "$PANEL_PKG" 2>/dev/null; then
         echo ""
         echo "===== 7. XFCE Panel 插件加载与内容 ====="
-        [ -f build/libluntib-panel.so ] || do_build_plugin
+        do_build_plugin   # 总是重编插件，避免源码变化后测试复用旧 .so 导致 ABI 不一致
         $CC $CFLAGS -rdynamic src/test_panel_plugin.c src/panelview.c src/json.c \
             $(pkg_flags "$PANEL_PKG") $LIBS -ldl -o build/test_panel_plugin
         run_gui_test test_panel_plugin build/libluntib-panel.so

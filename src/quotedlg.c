@@ -53,6 +53,7 @@ struct QuoteDlg {
     GtkWidget *preview_btn;   /* 底部「预览」按钮 */
     GtkWidget *status;        /* 底部小字提示 */
     void (*preview_cb)(const char *text, const QuotesStyle *style, void *data);
+    QuoteDlgPreviewCb2 preview_cb2;
     void *preview_data;
     int sel_group;            /* 当前选中的组下标，-1 表示无 */
     gboolean lock;            /* 控件回填时屏蔽 changed 回调 */
@@ -73,6 +74,13 @@ void quotedlg_set_preview_cb(QuoteDlg *d,
                              void *data) {
     if (!d) return;
     d->preview_cb = cb;
+    d->preview_cb2 = NULL;
+    d->preview_data = data;
+}
+
+void quotedlg_set_preview_cb2(QuoteDlg *d, QuoteDlgPreviewCb2 cb, void *data) {
+    if (!d) return;
+    d->preview_cb2 = cb;
     d->preview_data = data;
 }
 
@@ -286,36 +294,42 @@ static void refresh_preview(QuoteDlg *d) {
     g_free(t);
 }
 
-/* 把 text 送到浮窗预览；cb_data 由宿主注入 */
-static void do_preview(QuoteDlg *d, const char *text) {
+/* 把正文连同出处/作者送到浮窗预览；cb_data 由宿主注入 */
+static void do_preview(QuoteDlg *d, const char *text,
+                       const char *source, const char *author) {
     if (!d) return;
     if (!text || !text[0]) {
         if (d->status) gtk_label_set_text(GTK_LABEL(d->status), "没有可预览的提示语");
         return;
     }
-    if (d->preview_cb) {
+    if (d->preview_cb2) {
+        d->preview_cb2(text, source ? source : "", author ? author : "",
+                       quotes_get_style(d->q), d->preview_data);
+    } else if (d->preview_cb) {
         d->preview_cb(text, quotes_get_style(d->q), d->preview_data);
-        if (d->status) gtk_label_set_text(GTK_LABEL(d->status), "已在浮窗预览");
-    } else if (d->status) {
-        gtk_label_set_text(GTK_LABEL(d->status), "已在浮窗预览");
     }
+    if (d->status) gtk_label_set_text(GTK_LABEL(d->status), "已在浮窗预览");
 }
 
-/* 底部「预览」：展示当前时段会被选中的那条 */
+/* 底部「预览」：展示当前时段会被选中的那条（含作品/出处与作者，且不改变轮换游标） */
 static void on_preview_pick(GtkButton *b, gpointer data) {
     (void)b;
     QuoteDlg *d = (QuoteDlg *)data;
-    char *p = quotes_pick(d->q);
-    do_preview(d, p);
-    free(p);
+    char *src = NULL, *aut = NULL;
+    char *p = quotes_peek(d->q, &src, &aut);
+    do_preview(d, p, src, aut);
+    free(p); free(src); free(aut);
 }
 
-/* 条目行里的「预览」：展示指定条目 */
+/* 条目行里的「预览」：展示指定条目（含作品/出处与作者） */
 static void on_item_preview(GtkButton *b, gpointer data) {
     QuoteDlg *d = (QuoteDlg *)data;
     int ii = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "ii"));
     if (d->sel_group < 0) return;
-    do_preview(d, quotes_item_get(d->q, d->sel_group, ii));
+    do_preview(d,
+        quotes_item_get(d->q, d->sel_group, ii),
+        quotes_item_source(d->q, d->sel_group, ii),
+        quotes_item_author(d->q, d->sel_group, ii));
 }
 
 /* ---------- 多行文本框工具 ---------- */

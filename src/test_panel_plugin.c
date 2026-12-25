@@ -87,6 +87,21 @@ static GtkWidget *find_by_tip(GtkWidget *w, const char *needle) {
     return NULL;
 }
 
+static int count_tip(GtkWidget *w, const char *needle) {
+    if (!w) return 0;
+    int n = 0;
+    char *tip = gtk_widget_get_tooltip_text(w);
+    if (tip && strstr(tip, needle)) n++;
+    g_free(tip);
+    if (GTK_IS_CONTAINER(w)) {
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList *l = ch; l; l = l->next)
+            n += count_tip(GTK_WIDGET(l->data), needle);
+        g_list_free(ch);
+    }
+    return n;
+}
+
 static GtkWidget *find_button(GtkWidget *w, const char *label) {
     if (!w) return NULL;
     if (GTK_IS_BUTTON(w)) {
@@ -344,6 +359,8 @@ int main(int argc, char **argv) {
     GtkWidget *dlg = find_cfg_dialog();
     CHECK(dlg != NULL, "configure-plugin 弹出属性对话框");
     if (dlg) {
+        CHECK(g_object_get_data(G_OBJECT(dlg), "theme-css") != NULL,
+              "Panel 属性对话框加载与主界面同源的主题样式（v1.11.3）");
         GtkWidget *sp_lines = find_by_tip(dlg, "一次同时显示几条");
         GtkWidget *sp_box = find_by_tip(dlg, "显示框长度");
         GtkWidget *ck_icon = find_check(dlg, "显示类别小图标");
@@ -356,6 +373,21 @@ int main(int argc, char **argv) {
               "打开属性页回填已保存 show_icon=false");
         CHECK(ck_anim && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ck_anim)),
               "打开属性页回填已保存 animate=false");
+        CHECK(count_tip(dlg, "显示类别小图标（总开关") == PANELVIEW_ITEM_COUNT,
+              "页1 每项均有一列独立小图标显示控制");
+        GtkWidget *ic_quote = find_by_tip(dlg, "为「提示语」显示类别小图标");
+        CHECK(ic_quote != NULL &&
+              gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ic_quote)),
+              "提示语条目小图标开关默认开启");
+        if (ic_quote) {
+            gtk_button_clicked(GTK_BUTTON(ic_quote));
+            pump(250);
+            PanelViewModel *chk3 = panelview_new(NULL);
+            CHECK(!panelview_get(chk3)->item_icon[PANELVIEW_QUOTE] &&
+                  panelview_get(chk3)->item_icon[PANELVIEW_SOLAR],
+                  "关闭单项小图标立即写入 panelview.json（不影响其他项）");
+            panelview_free(chk3);
+        }
         if (sp_box) {
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp_box), 240);
             pump(250);
