@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.11.0
+Version:        1.11.1
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,13 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Fri Dec 25 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.1-1
+- 修复 v1.11.0 真机回归：显式 show 自定义右键菜单项，使浮窗显示方式单选与
+  主界面入口可见；点击「Panel 挂靠」正确写 click_action 并同步 PanelAttached。
+- 严格按天气插件 scrollbox 改为「上下替换」：去掉水平滚动与跑马灯，改为
+  整组上移一行的状态机，文字水平静止并按最长标签请求宽度；修复空条目重建时
+  的 g_ptr_array_free(NULL) 崩溃。
+
 * Fri Dec 25 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.0-1
 - Panel 插件改用 xfce4-weather-plugin 独立标签轮换范式：支持 1~3 行、平滑动画/
   整行步进、悬停暂停、tooltip 全量条目与自定义标签顺序；属性对话框重写为

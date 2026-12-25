@@ -20,6 +20,9 @@ cd "$(dirname "$0")"
 CC=${CC:-gcc}
 OPT=${OPT:--O2}
 CFLAGS="-std=gnu11 $OPT -Wall -Wextra -Wno-unused-parameter -Isrc"
+# 某些发行版的 cloudproviders pkg-config 会把 /usr/include/cloudproviders 放在
+# atk-1.0 之前，导致 <atk/atkobject.h> 先在该目录探测；显式前置 atk 头文件目录。
+[ -d /usr/include/atk-1.0 ] && CFLAGS="$CFLAGS -I/usr/include/atk-1.0"
 PKGS="gtk+-3.0 ayatana-appindicator3-0.1 libnotify"
 
 # libayatana-appindicator 的 tooltip API 在发行版间不齐：
@@ -160,10 +163,16 @@ test)
     # xvfb-run；若也没有，则跳过并明确提示，避免整个 test 流程误判失败。
     run_gui_test() {
         local bin="$1"; shift
+        local wrap=""
+        # 插件测试会冒充 org.luntib.Luntib，需在私有 D-Bus 会话中运行，
+        # 避免与用户桌面上正在运行的 luntib 争用总线名。
+        if [ "$bin" = "test_panel_plugin" ] && command -v dbus-run-session >/dev/null 2>&1; then
+            wrap="dbus-run-session --"
+        fi
         if [ -n "${DISPLAY:-}" ]; then
-            "./build/$bin" "$@"
+            $wrap "./build/$bin" "$@"
         elif command -v xvfb-run >/dev/null 2>&1; then
-            xvfb-run -a "./build/$bin" "$@"
+            $wrap xvfb-run -a "./build/$bin" "$@"
         else
             echo "  (跳过 GUI 测试 $bin：无 DISPLAY 且未安装 xvfb-run)"
             return 0
@@ -209,8 +218,8 @@ test)
         echo ""
         echo "===== 7. XFCE Panel 插件加载与内容 ====="
         [ -f build/libluntib-panel.so ] || do_build_plugin
-        $CC $CFLAGS src/test_panel_plugin.c src/panelview.c src/json.c \
-            $(pkg_flags "$PANEL_PKG") $LIBS -o build/test_panel_plugin
+        $CC $CFLAGS -rdynamic src/test_panel_plugin.c src/panelview.c src/json.c \
+            $(pkg_flags "$PANEL_PKG") $LIBS -ldl -o build/test_panel_plugin
         run_gui_test test_panel_plugin build/libluntib-panel.so
     fi
 

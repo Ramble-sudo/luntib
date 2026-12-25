@@ -1,3 +1,15 @@
+luntib (1.11.1-1) unstable; urgency=medium
+
+  * 修复 v1.11.0 真机回归：显式 show 自定义右键菜单项，使「桌面浮窗（常驻桌面）
+    / Panel 挂靠（自动隐藏）/ 打开藏汉双历主界面」在 XFCE 4.20 右键菜单中真实可见，
+    并让「Panel 挂靠」切换正确落盘 click_action 与同步 PanelAttached 状态。
+  * 严格按本机 xfce4-weather-plugin 的 scrollbox 机制改为「上下替换」：
+    去掉水平滚动与跑马灯，改为静止→整组上移一行→新行自下方移入的状态机，
+    文字水平静止并按最长标签请求宽度以完整可读；竖直面板旋转 -90°，并修复
+    空条目重建时 g_ptr_array_free(NULL) 断言崩溃。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Fri, 25 Dec 2026 16:00:00 +0800
+
 luntib (1.11.0-1) unstable; urgency=medium
 
   * Panel 插件改用 xfce4-weather-plugin 范式：勾选的各项各自成为独立标签，

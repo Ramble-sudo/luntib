@@ -1,8 +1,8 @@
 /* panelviewdlg.c —— Panel 插件属性页实现（见 panelviewdlg.h）
  *
- * 配置方式参照 xfce4-weather-plugin 的「显示标签列表 + 滚动框设置」：
+ * 配置方式参照 xfce4-weather-plugin 的「显示标签列表 + scrollbox 上下替换」：
  *   · 页1「显示内容与顺序」：逐项勾选，↑/↓ 调整在滚动框里的先后次序；
- *   · 页2「滚动与外观」：行数、动画、间隔/步长、字号/字体/颜色、左键行为。
+ *   · 页2「滚动与外观」：行数、上下替换动画、停留间隔/速度、字号/字体/颜色、左键行为。
  */
 #include "panelviewdlg.h"
 #include <string.h>
@@ -220,10 +220,10 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
     gtk_box_pack_start(GTK_BOX(page2), grid, FALSE, FALSE, 0);
     int r = 0;
 
-    ui->scroll = gtk_check_button_new_with_label("滚动显示（滚动框）");
-    ui->always_scroll = gtk_check_button_new_with_label("内容较短时也滚动");
+    ui->scroll = gtk_check_button_new_with_label("上下替换显示（滚动框）");
+    ui->always_scroll = gtk_check_button_new_with_label("内容较短时也轮换");
     ui->pause_hover = gtk_check_button_new_with_label("鼠标悬停时暂停");
-    ui->animate = gtk_check_button_new_with_label("平滑滚动动画");
+    ui->animate = gtk_check_button_new_with_label("平滑上下替换动画");
     gtk_grid_attach(GTK_GRID(grid), ui->scroll, 0, r, 2, 1);
     gtk_grid_attach(GTK_GRID(grid), ui->always_scroll, 0, r + 1, 2, 1);
     gtk_grid_attach(GTK_GRID(grid), ui->pause_hover, 0, r + 2, 2, 1);
@@ -246,10 +246,10 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
 
     ui->lines = make_spin(1, 3, cfg->lines, "滚动框里一次同时显示几条独立标签（类似天气插件的 scrollbox lines）");
     ADD_ROW("一次显示行数", ui->lines, "");
-    ui->interval = make_spin(30, 500, cfg->interval_ms, "滚动每一步的时间间隔（毫秒），越小越快");
-    ADD_ROW("滚动间隔 (ms)", ui->interval, "");
-    ui->step = make_spin(1, 6, cfg->step_px, "每次滚动移动的像素数，越大越快");
-    ADD_ROW("滚动步长 (px)", ui->step, "");
+    ui->interval = make_spin(30, 500, cfg->interval_ms, "每条标签停留约 间隔×50 毫秒（默认 60→3 秒，与天气插件一致）");
+    ADD_ROW("显示时长 (ms×50)", ui->interval, "");
+    ui->step = make_spin(1, 6, cfg->step_px, "上下替换动画的速度档位 1~6，越大切换越快");
+    ADD_ROW("替换速度 (1~6)", ui->step, "");
     ui->refresh = make_spin(10, 3600, cfg->refresh_sec, "重新读取农历/节日/提示语的秒数");
     ADD_ROW("内容刷新 (秒)", ui->refresh, "");
     ui->font_size = make_spin(0, 24, cfg->font_size, "0 = 按 Panel 高度自动适配");
@@ -304,7 +304,7 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
     gtk_grid_attach(GTK_GRID(grid), ui->click, 1, r, 1, 1);
     g_signal_connect(ui->click, "changed", G_CALLBACK(on_cfg_changed), ui);
 
-    gtk_notebook_append_page(GTK_NOTEBOOK(nb), page2, gtk_label_new("滚动与外观"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(nb), page2, gtk_label_new("上下替换与外观"));
     return nb;
 }
 

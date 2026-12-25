@@ -9,9 +9,37 @@
 #include <gmodule.h>
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
+#include <dlfcn.h>
 #include "panelview.h"
 #include <stdio.h>
 #include <string.h>
+
+/* 拦截插件对 xfce_panel_plugin_menu_insert_item 的调用，记录自定义菜单项。
+ * 独立测试进程没有真正的 xfce4-panel，不会构建 GtkMenu，
+ * 但可以直接断言这些菜单项是否被显式 gtk_widget_show()（v1.11.1 根因）。 */
+static GPtrArray *g_inserted_items = NULL;
+void xfce_panel_plugin_menu_insert_item(XfcePanelPlugin *plugin, GtkMenuItem *item) {
+    typedef void (*InsertFn)(XfcePanelPlugin *, GtkMenuItem *);
+    static InsertFn real_fn = NULL;
+    if (!real_fn)
+        real_fn = (InsertFn)dlsym(RTLD_NEXT, "xfce_panel_plugin_menu_insert_item");
+    if (g_inserted_items) g_ptr_array_add(g_inserted_items, g_object_ref(item));
+    if (real_fn) real_fn(plugin, item);
+}
+
+static GtkWidget *find_inserted(const char *label, gboolean *visible) {
+    if (visible) *visible = FALSE;
+    if (!g_inserted_items) return NULL;
+    for (guint i = 0; i < g_inserted_items->len; i++) {
+        GtkWidget *mi = g_ptr_array_index(g_inserted_items, i);
+        if (GTK_IS_MENU_ITEM(mi) &&
+            g_strcmp0(gtk_menu_item_get_label(GTK_MENU_ITEM(mi)), label) == 0) {
+            if (visible) *visible = gtk_widget_get_visible(mi);
+            return mi;
+        }
+    }
+    return NULL;
+}
 
 static int g_fail = 0;
 #define CHECK(cond, msg) do { \
@@ -42,7 +70,54 @@ static GtkWidget *find_named(GtkWidget *w, const char *name) {
     return NULL;
 }
 
+/* 测试期间冒充 org.luntib.Luntib，捕获插件发出的 PanelAttached(bool) */
+static int g_attached_calls = 0;
+static gboolean g_last_attached = FALSE;
+
+static const char *g_intro_xml =
+    "<node>"
+    "  <interface name='org.luntib.Luntib'>"
+    "    <method name='PanelAttached'><arg name='managed' type='b' direction='in'/></method>"
+    "  </interface>"
+    "  <interface name='org.gtk.Actions'>"
+    "    <method name='List'><arg name='actions' type='as' direction='out'/></method>"
+    "    <method name='DescribeAll'><arg name='descriptions' type='a{s(bgav)}' direction='out'/></method>"
+    "  </interface>"
+    "</node>";
+
+static void on_method_call(GDBusConnection *conn, const gchar *sender,
+                           const gchar *object_path, const gchar *interface_name,
+                           const gchar *method_name, GVariant *parameters,
+                           GDBusMethodInvocation *invocation, gpointer data) {
+    (void)conn; (void)sender; (void)object_path; (void)interface_name; (void)data;
+    if (g_strcmp0(method_name, "PanelAttached") == 0) {
+        g_variant_get(parameters, "(b)", &g_last_attached);
+        g_attached_calls++;
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("()"));
+    } else if (g_strcmp0(method_name, "List") == 0) {
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(as)", NULL));
+    } else if (g_strcmp0(method_name, "DescribeAll") == 0) {
+        g_dbus_method_invocation_return_value(invocation,
+            g_variant_new("(a{s(bgav)})", NULL));
+    } else {
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("()"));
+    }
+}
+
+static const GDBusInterfaceVTable g_vtable = { on_method_call, NULL, NULL, { 0 } };
+
+static void on_bus_acquired(GDBusConnection *conn, const gchar *name, gpointer data) {
+    (void)name; (void)data;
+    GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(g_intro_xml, NULL);
+    g_dbus_connection_register_object(conn, "/org/luntib/Luntib",
+        info->interfaces[0], &g_vtable, NULL, NULL, NULL);
+    g_dbus_connection_register_object(conn, "/org/luntib/Luntib",
+        info->interfaces[1], &g_vtable, NULL, NULL, NULL);
+    g_dbus_node_info_unref(info);
+}
+
 int main(int argc, char **argv) {
+    g_inserted_items = g_ptr_array_new_with_free_func(g_object_unref);
     /* 隔离配置目录，避免测试改动用户真实的 panelview.json */
     gchar *tmp = g_dir_make_tmp("luntib-panel-test-XXXXXX", NULL);
     if (tmp) g_setenv("XDG_CONFIG_HOME", tmp, TRUE);
@@ -92,6 +167,48 @@ int main(int argc, char **argv) {
           "tooltip 按独立标签换行分隔（weather scrollbox 风格）");
     g_free(tip);
 
+    printf("\n[2b] 右键自定义菜单项可见性与浮窗方式切换\n");
+    CHECK(g_inserted_items->len == 4,
+          "插件插入 4 个自定义右键菜单项（分隔线/浮窗方式两项/主界面）");
+    guint bus_id = g_bus_own_name(G_BUS_TYPE_SESSION, "org.luntib.Luntib",
+        G_BUS_NAME_OWNER_FLAGS_NONE, on_bus_acquired, NULL, NULL, NULL, NULL);
+    pump(300);
+    gboolean vis_desktop = FALSE, vis_panel = FALSE, vis_main = FALSE;
+    GtkWidget *mi_desktop = find_inserted("桌面浮窗（常驻桌面）", &vis_desktop);
+    GtkWidget *mi_panel = find_inserted("Panel 挂靠（自动隐藏）", &vis_panel);
+    GtkWidget *mi_main = find_inserted("打开藏汉双历主界面", &vis_main);
+    CHECK(mi_desktop && vis_desktop,
+          "「桌面浮窗（常驻桌面）」显式 gtk_widget_show()（v1.11.1 修复）");
+    CHECK(mi_panel && vis_panel,
+          "「Panel 挂靠（自动隐藏）」显式 gtk_widget_show()（v1.11.1 修复）");
+    CHECK(mi_main && vis_main,
+          "「打开藏汉双历主界面」显式 gtk_widget_show()");
+
+    if (mi_panel && mi_desktop) {
+        gtk_menu_item_activate(GTK_MENU_ITEM(mi_panel));
+        pump(400);
+        CHECK(g_attached_calls >= 1 && g_last_attached == TRUE,
+              "点击「Panel 挂靠」向主程序发送 PanelAttached(true)");
+        PanelViewModel *chk = panelview_new(NULL);
+        const PanelViewCfg *cc = panelview_get(chk);
+        CHECK(cc && cc->click_action == 1,
+              "点击「Panel 挂靠」写入 click_action=1");
+        CHECK(gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(mi_panel)) &&
+              !gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(mi_desktop)),
+              "右键单选同步选中「Panel 挂靠」");
+        panelview_free(chk);
+
+        gtk_menu_item_activate(GTK_MENU_ITEM(mi_desktop));
+        pump(400);
+        CHECK(g_attached_calls >= 2 && g_last_attached == FALSE,
+              "点击「桌面浮窗」向主程序发送 PanelAttached(false)");
+        chk = panelview_new(NULL);
+        cc = panelview_get(chk);
+        CHECK(cc && cc->click_action == 0,
+              "点击「桌面浮窗」复位 click_action=0");
+        panelview_free(chk);
+    }
+
     printf("\n[3] panelview.json 热重载（勾选组合生效）\n");
     PanelViewModel *pv = panelview_new(NULL);
     PanelViewCfg cfg = *panelview_get(pv);
@@ -131,6 +248,29 @@ int main(int argc, char **argv) {
           "仅勾选的三项出现在 tooltip，未勾选项被排除");
     g_free(tip);
 
+    printf("\n[3c] 上下替换（天气 scrollbox）、多行与竖直面板旋转绘制\n");
+    cfg = *panelview_get(pv);
+    cfg.lines = 3;
+    cfg.animate = TRUE;
+    panelview_set(pv, &cfg);
+    pump(1500);
+    GtkWidget *da = GTK_IS_DRAWING_AREA(gtk_bin_get_child(GTK_BIN(ebox)))
+        ? gtk_bin_get_child(GTK_BIN(ebox)) : NULL;
+    gint req_w = 0, req_h = 0;
+    if (da) gtk_widget_get_size_request(da, &req_w, &req_h);
+    CHECK(da && req_w >= 96,
+          "按最长标签请求面板宽度（与天气插件一致，不被挤窄到看不清）");
+    if (da) { gtk_widget_queue_draw(da); pump(400); }
+    CHECK(da != NULL, "lines=3 上下替换绘制无 GTK/cairo 告警");
+    xfce_panel_plugin_provider_set_screen_position(
+        XFCE_PANEL_PLUGIN_PROVIDER(p), XFCE_SCREEN_POSITION_W);
+    xfce_panel_plugin_provider_set_size(XFCE_PANEL_PLUGIN_PROVIDER(p), 42);
+    pump(500);
+    if (da) { gtk_widget_queue_draw(da); pump(400); }
+    CHECK(da != NULL, "竖直面板旋转绘制无 GTK/cairo 告警");
+    xfce_panel_plugin_provider_set_screen_position(
+        XFCE_PANEL_PLUGIN_PROVIDER(p), XFCE_SCREEN_POSITION_S);
+
     panelview_reset(pv);
     pump(1500);
     printf("\n[4] 与浮窗样式配置互不覆盖\n");
@@ -165,6 +305,7 @@ int main(int argc, char **argv) {
 
     gtk_widget_destroy(win);
     pump(100);
+    g_bus_unown_name(bus_id);
     g_module_close(m);
     if (tmp) {
         gchar *cfg = g_build_filename(tmp, "luntib", "panelview.json", NULL);

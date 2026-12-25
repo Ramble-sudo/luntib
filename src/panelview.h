@@ -11,9 +11,10 @@
  *     "order": ["solar", "lunar", ...]
  *   }
  *
- * 展示方式参照 xfce4-weather-plugin 的 scrollbox：勾选的每一项内容各自成为
- * 一条独立标签，按 order 顺序在滚动框里逐条轮换显示，而非把所有内容拼成
- * 一长行跑马灯。
+ * 展示方式严格参照 xfce4-weather-plugin 的 scrollbox：勾选的每一项内容各自
+ * 成为一条独立标签，按 order 顺序一次显示 lines 行，整组沿面板厚度方向
+ * 「上下替换」（旧行移出、新行自下方移入），文字水平静止、完整可读，
+ * 绝不做水平跑马灯。
  *
  * 勾选组合决定 Panel 上滚动显示哪些内容（与浮窗同源，但不互相覆盖）：
  *   日期：公历、农历、藏历
@@ -59,15 +60,15 @@ typedef struct {
     gboolean scroll;                   /* 是否滚动 */
     gboolean always_scroll;            /* 文本未超宽时也滚动 */
     gboolean pause_hover;              /* 鼠标悬停暂停 */
-    int  interval_ms;                  /* 滚动步进间隔 30~500，默认 60 */
-    int  step_px;                      /* 每步像素 1~6，默认 2 */
+    int  interval_ms;                  /* 每条停留约 interval_ms×50ms，30~500，默认 60→3s */
+    int  step_px;                      /* 上下替换速度档位 1~6，默认 2 */
     int  refresh_sec;                  /* 内容重取间隔 10~3600，默认 60 */
     int  font_size;                    /* 0=按 panel 高度自适应；8~24 */
     char font[64];                     /* 字体族，空=默认 */
     char color[32];                    /* #RRGGBB，空=主题默认 */
     int  click_action;                 /* 0=桌面浮窗常驻（左键开主界面）；1=Panel 挂靠自动隐藏（左键弹出/收起浮窗） */
-    int  lines;                        /* 滚动框一次显示几条独立标签，1~3，默认 1 */
-    gboolean animate;                  /* 标签切换是否平滑滚动，默认 TRUE */
+    int  lines;                        /* 一次同时显示几条独立标签（上下堆叠），1~3，默认 1 */
+    gboolean animate;                  /* 标签上下替换是否平滑过渡，默认 TRUE */
     int  order[PANELVIEW_ITEM_COUNT];  /* 独立标签的显示次序，存 item 下标排列 */
 } PanelViewCfg;
 

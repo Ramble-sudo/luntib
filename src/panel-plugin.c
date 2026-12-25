@@ -1,8 +1,10 @@
 /* panel-plugin.c —— 藏汉双历 XFCE Panel 插件
  *
- * 展示与配置方式参照 xfce4-weather-plugin 的 scrollbox：
- *   · 勾选的每一项内容各自成为一条独立标签，按 order 顺序排在滚动框里，
- *     沿 Panel 方向逐条平滑滚动（一次显示 lines 行，悬停暂停，可关动画）。
+ * 展示与配置方式严格参照 xfce4-weather-plugin 的 scrollbox（weather-scrollbox.c）：
+ *   · 勾选的每一项内容各自成为一条独立标签，按 order 顺序在滚动框里
+ *     「上下替换」显示：与天气插件相同的 FADE_SLEEP → FADE_OUT → swap → FADE_IN
+ *     状态机，旧标签向上移出、新标签自下方移入（animate=false 时整条瞬间替换）。
+ *     绝不做水平跑马灯：文字完整显示、不横向移动，超宽按省略号截断，保证看清。
  *   · 与天气插件一样，悬停 tooltip 里给出全部条目，方便一次看全。
  *   · 右键菜单：XFCE 标准「属性」（configure-plugin）、「打开主界面」，
  *     以及「桌面浮窗（常驻桌面）」/「Panel 挂靠（自动隐藏）」单选切换。
@@ -53,8 +55,11 @@ typedef struct {
 
     GPtrArray *items;          /* PanelItem*，按 cfg->order 排列的独立标签 */
     char *tip;                 /* 全部条目的纯文本（换行分隔） */
-    gint offset;               /* 滚动偏移（px，沿 Panel 方向） */
-    gint line_span;            /* 每条占用的跨度 */
+    /* weather scrollbox 状态机（上下替换，非水平跑马灯） */
+    gint active;               /* 当前顶部可见标签下标 */
+    gint phase;                /* 0=SLEEP 1=TRANSITION（上下替换） */
+    gint frac;                 /* 当前替换进度千分比 0..1000 */
+    gint64 phase_since;        /* 当前阶段起始单调时间(us) */
     gboolean hovered;
     gboolean vertical;
     guint tick_id;
@@ -121,11 +126,14 @@ static void panel_item_free(gpointer p) {
 
 /* 组装滚动条目：每个勾选组件生成一条独立标签，按 cfg->order 排列 */
 static void rebuild_content(PanelCtx *c) {
-    g_ptr_array_free(c->items, TRUE);
+    if (c->items) g_ptr_array_free(c->items, TRUE);
     c->items = NULL;
     g_free(c->tip);
     c->tip = NULL;
-    c->offset = 0;
+    c->active = 0;
+    c->phase = 0;
+    c->frac = 0;
+    c->phase_since = g_get_monotonic_time();
 
     /* 若外部改了 panelview.json，先重载配置；字号/顺序与定时器在 apply_cfg 里按新值重建 */
     panelview_reload_if_changed(c->pv);
@@ -319,7 +327,12 @@ static void rebuild_content(PanelCtx *c) {
     apply_cfg(c);
 }
 
-/* 按当前配置重建每条的 PangoLayout、字号与定时器 */
+/* 与 xfce4-weather-plugin weather-scrollbox.c 一致的参数 */
+#define WEATHER_PAD        3      /* LABEL_PADDING */
+#define WEATHER_SPEED_MS   25     /* LABEL_SPEED，动画帧间隔 */
+
+/* 按当前配置重建每条的 PangoLayout 与定时器。
+ * 标签按 panel 长度截断并加省略号，绝不做横向跑马灯，保证完整看清。 */
 static void apply_cfg(PanelCtx *c) {
     const PanelViewCfg *cfg = panelview_get(c->pv);
     if (!cfg || !c->da || !c->items) return;
@@ -333,50 +346,96 @@ static void apply_cfg(PanelCtx *c) {
     pango_font_description_set_absolute_size(desc, font_px * PANGO_SCALE);
     if (cfg->font[0]) pango_font_description_set_family(desc, cfg->font);
 
+    /* 先按自然宽度排版，取最长一条作为请求宽度（与天气插件
+     * gtk_scrollbox_get_preferred_width 一致，保证标签完整可读）。 */
+    gint max_w = 64;
     for (guint i = 0; i < c->items->len; i++) {
         PanelItem *it = g_ptr_array_index(c->items, i);
         if (it->layout) { g_object_unref(it->layout); it->layout = NULL; }
         it->layout = pango_layout_new(pc);
         pango_layout_set_font_description(it->layout, desc);
-        pango_layout_set_wrap(it->layout, PANGO_WRAP_CHAR);
-        pango_layout_set_width(it->layout, -1);
         pango_layout_set_markup(it->layout, it->markup, -1);
+        pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
+        max_w = MAX(max_w, it->w);
+    }
+
+    /* 向 panel 请求恰好容纳最长标签的尺寸（上限 360px 防止过长提示语撑爆面板） */
+    gint want_len = CLAMP(max_w + 2 * WEATHER_PAD, 96, 360);
+    gint thick = CLAMP(psize - 4, 12, 32);
+    if (c->vertical) gtk_widget_set_size_request(c->da, thick, want_len);
+    else             gtk_widget_set_size_request(c->da, want_len, thick);
+
+    /* 再对超长标签加省略号，避免极端内容越过实际分配宽度 */
+    gint along = c->vertical
+        ? gtk_widget_get_allocated_height(c->da)
+        : gtk_widget_get_allocated_width(c->da);
+    if (along <= 0) along = want_len;
+    gint cap = MAX(1, along - 2 * WEATHER_PAD);
+    for (guint i = 0; i < c->items->len; i++) {
+        PanelItem *it = g_ptr_array_index(c->items, i);
+        pango_layout_set_width(it->layout, cap * PANGO_SCALE);
+        pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_END);
         pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
     }
     pango_font_description_free(desc);
 
-    gint avail = c->vertical
-        ? gtk_widget_get_allocated_height(c->da)
-        : gtk_widget_get_allocated_width(c->da);
-    int lines = cfg->lines >= 1 && cfg->lines <= 3 ? cfg->lines : 1;
-    c->line_span = MAX(font_px + 3, avail / lines);
+    sync_mode_menu(c);   /* 主程序设置页改了 click_action 时，右键单选同步 */
 
     if (c->tick_id) { g_source_remove(c->tick_id); c->tick_id = 0; }
-    c->tick_id = g_timeout_add(cfg->interval_ms, on_tick, c);
+    c->tick_id = g_timeout_add(WEATHER_SPEED_MS, on_tick, c);
     c->last_refresh = g_get_monotonic_time();
     gtk_widget_queue_draw(c->da);
 }
 
-/* ---------- 绘制与滚动（weather scrollbox 风格：逐条独立标签滚动） ---------- */
+/* ---------- 绘制与「上下替换」（严格对齐 weather-scrollbox.c） ----------
+ *
+ * 一次显示 1~3 行完整标签（lines），每条停留 3s（关闭动画 6s）后整组沿
+ * 面板厚度方向上移一行：旧行移出、新行自下方移入（animate=false 瞬间替换）。
+ * 水平面板上即直观的「上下替换」，文字始终水平静止、完整可读，绝不横向跑马灯。
+ * 竖直面板整体旋转 -90°，替换方向沿面板宽度，与天气插件一致。
+ */
 
-static void draw_one(cairo_t *cr, PanelItem *it, gint along, gint across,
-                     gboolean vertical) {
+typedef struct {
+    gint w, h;          /* drawing area 尺寸 */
+    gint along;         /* 文字走向尺寸 */
+    gint across;        /* 替换方向（面板厚度）尺寸 */
+    gint rows;          /* 同屏可见行数 1~3 */
+    gint row_h;         /* 单行高度 */
+} WeatherGeom;
+
+static WeatherGeom weather_geom(PanelCtx *c, GtkWidget *da, const PanelViewCfg *cfg) {
+    WeatherGeom g = { 0 };
+    g.w = gtk_widget_get_allocated_width(da);
+    g.h = gtk_widget_get_allocated_height(da);
+    g.along = c->vertical ? g.h : g.w;
+    g.across = c->vertical ? g.w : g.h;
+    gint max_h = 12;
+    for (guint i = 0; i < c->items->len; i++) {
+        PanelItem *it = g_ptr_array_index(c->items, i);
+        max_h = MAX(max_h, it->h + 2);
+    }
+    g.rows = cfg->lines >= 1 && cfg->lines <= 3 ? cfg->lines : 1;
+    /* 面板过矮时自动减少行数，保证每行至少容得下文字，绝不上下重叠 */
+    while (g.rows > 1 && g.across / g.rows < max_h) g.rows--;
+    g.row_h = MAX(max_h, g.across / g.rows);
+    return g;
+}
+
+/* 画一条完整标签：top 为该行在替换方向上的起始坐标 */
+static void draw_row(cairo_t *cr, PanelItem *it, gint top, gint row_h,
+                     gboolean vertical, gint along) {
     if (!it || !it->layout) return;
-    gint lw = it->w, lh = it->h;
-    gint a = vertical ? lh : lw;      /* 沿滚动方向的尺寸 */
-    gint b = vertical ? lw : lh;      /* 垂直滚动方向的尺寸 */
-    gint across_off = MAX(0, (across - b) / 2);
+    gint center = top + MAX(0, (row_h - it->h) / 2);
     if (vertical) {
-        /* 面板竖排：整体旋转 -90°，沿 Panel 方向滚动 */
+        /* 旋转 -90°：u 轴自下而上，v 轴向右；文字起点在底部 +WEATHER_PAD */
         cairo_save(cr);
-        cairo_translate(cr, across, 0);
+        cairo_translate(cr, 0, along);
         cairo_rotate(cr, -G_PI / 2);
-        cairo_move_to(cr, along, across_off);
+        cairo_move_to(cr, WEATHER_PAD, center);
         pango_cairo_show_layout(cr, it->layout);
         cairo_restore(cr);
-        (void)a;
     } else {
-        cairo_move_to(cr, along, across_off);
+        cairo_move_to(cr, WEATHER_PAD, center);
         pango_cairo_show_layout(cr, it->layout);
     }
 }
@@ -387,41 +446,23 @@ static gboolean on_draw(GtkWidget *da, cairo_t *cr, gpointer data) {
     const PanelViewCfg *cfg = panelview_get(c->pv);
     if (!cfg) return FALSE;
 
-    gint w = gtk_widget_get_allocated_width(da);
-    gint h = gtk_widget_get_allocated_height(da);
-    gint avail = c->vertical ? h : w;
-    gint across = c->vertical ? w : h;
-    gint span = MAX(1, c->line_span);
-    gint n = c->items->len;
-    gint lines = cfg->lines >= 1 && cfg->lines <= 3 ? cfg->lines : 1;
+    cairo_save(cr);
+    cairo_rectangle(cr, 0, 0,
+                    gtk_widget_get_allocated_width(da),
+                    gtk_widget_get_allocated_height(da));
+    cairo_clip(cr);
 
-    /* 内容总跨度；超过可见行数才滚动 */
-    gint total = n * span;
-    gboolean do_scroll = cfg->scroll && (total > avail || cfg->always_scroll);
-    gint off = do_scroll ? (c->offset % total) : 0;
-    if (off < 0) off += total;
-
-    /* 循环两轮，保证滚动衔接无缝 */
-    for (int rep = 0; rep < 2; rep++) {
-        for (gint i = 0; i < n; i++) {
-            gint along = rep * total + i * span - off;
-            if (along + span < 0 || along > avail) continue;
-            PanelItem *it = g_ptr_array_index(c->items, i);
-            /* 单条本身超出 Panel 长度时，沿滚动方向做水平跑马灯 */
-            gint a = c->vertical ? it->h : it->w;
-            if (a > avail) {
-                gint gap = MAX(12, span);
-                gint xo = do_scroll ? (off % (a + gap)) : 0;
-                draw_one(cr, it, along - xo, across, c->vertical);
-                if (do_scroll)
-                    draw_one(cr, it, along - xo + a + gap, across, c->vertical);
-            } else {
-                gint pad = MAX(0, (avail - a) / 2);
-                draw_one(cr, it, along + pad, across, c->vertical);
-            }
-        }
+    WeatherGeom g = weather_geom(c, da, cfg);
+    gint n = (gint)c->items->len;
+    gint frac = cfg->scroll ? CLAMP(c->frac, 0, 1000) : 0;
+    /* 整组上移 frac*row_h：多画一行供从下方移入，衔接无缝 */
+    for (gint r = 0; r <= g.rows; r++) {
+        gint pos = r * g.row_h - (frac * g.row_h) / 1000;
+        if (pos + g.row_h <= 0 || pos >= g.across) continue;
+        PanelItem *it = g_ptr_array_index(c->items, (c->active + r) % n);
+        draw_row(cr, it, pos, g.row_h, c->vertical, g.along);
     }
-    (void)lines;
+    cairo_restore(cr);
     return FALSE;
 }
 
@@ -430,8 +471,8 @@ static gboolean on_tick(gpointer data) {
     const PanelViewCfg *cfg = panelview_get(c->pv);
     if (!cfg || !c->items) return TRUE;
     c->tick_count++;
-    /* 约每秒检测一次配置文件变化（主程序设置页改了即时生效） */
-    if (c->tick_count % 10 == 0 && panelview_reload_if_changed(c->pv)) {
+    /* 约每 0.5s 检测一次配置文件变化（主程序设置页改了即时生效） */
+    if (c->tick_count % 20 == 0 && panelview_reload_if_changed(c->pv)) {
         rebuild_content(c);
         return TRUE;
     }
@@ -441,16 +482,51 @@ static gboolean on_tick(gpointer data) {
         return TRUE;   /* rebuild_content 已重启定时器，终止本次旧源 */
     }
 
-    gint avail = c->vertical
-        ? gtk_widget_get_allocated_height(c->da)
-        : gtk_widget_get_allocated_width(c->da);
-    gint span = MAX(1, c->line_span);
-    gboolean do_scroll = cfg->scroll &&
-                         ((gint)c->items->len * span > avail || cfg->always_scroll);
-    if (do_scroll && !(c->hovered && cfg->pause_hover)) {
-        c->offset += cfg->animate ? cfg->step_px : span;
-    } else if (!cfg->scroll) {
-        c->offset = 0;
+    gint n = (gint)c->items->len;
+    WeatherGeom g = weather_geom(c, c->da, cfg);
+    /* 全部条目已经同屏可见时不轮换，除非勾选了「内容较短时也轮换」 */
+    gboolean need_swap = n > 1 && (n > g.rows || cfg->always_scroll);
+    if (!cfg->scroll || !need_swap) {
+        c->active = 0; c->frac = 0; c->phase = 0;
+        c->phase_since = now;
+        gtk_widget_queue_draw(c->da);
+        return TRUE;
+    }
+    if (cfg->pause_hover && c->hovered) {
+        /* 悬停暂停：冻结阶段计时，恢复后从头停留，避免突然跳行 */
+        c->phase_since = now;
+        gtk_widget_queue_draw(c->da);
+        return TRUE;
+    }
+
+    /* 每条停留时长由「滚动间隔」决定：默认 60 -> 3s（与天气插件 LABEL_SLEEP 一致）；
+     * 关闭动画时按天气插件 LABEL_SLEEP_LONG 翻倍。 */
+    gint64 hold = (gint64)CLAMP(cfg->interval_ms, 30, 500) * 50 * 1000;
+    if (!cfg->animate) hold *= 2;
+    /* 整体替换过渡时长 450ms，步长越大越快（1~6 -> 550..150ms） */
+    gint fade_ms = CLAMP(600 - cfg->step_px * 75, 150, 550);
+    if (c->phase == 0) {
+        if (now - c->phase_since >= hold) {
+            if (cfg->animate) {
+                c->phase = 1;
+                c->phase_since = now;
+                c->frac = 0;
+            } else {
+                /* 关闭动画：瞬间上移替换一行（weather 的 FADE_NONE → swap） */
+                c->active = (c->active + 1) % n;
+                c->frac = 0;
+                c->phase_since = now;
+            }
+        }
+    } else {
+        gint elapsed = (gint)((now - c->phase_since) / 1000);
+        c->frac = CLAMP(elapsed * 1000 / fade_ms, 0, 1000);
+        if (c->frac >= 1000) {
+            c->active = (c->active + 1) % n;
+            c->frac = 0;
+            c->phase = 0;
+            c->phase_since = now;
+        }
     }
     gtk_widget_queue_draw(c->da);
     return TRUE;
@@ -605,12 +681,10 @@ static gboolean on_leave(GtkWidget *w, GdkEventCrossing *ev, gpointer data) {
 
 static gboolean on_size_changed(XfcePanelPlugin *plugin, gint size, gpointer data) {
     PanelCtx *c = data;
-    (void)plugin;
+    (void)plugin; (void)size;
     c->vertical = !xfce_screen_position_is_horizontal(
         xfce_panel_plugin_get_screen_position(c->plugin));
-    gtk_widget_set_size_request(c->da,
-        c->vertical ? CLAMP(size - 4, 12, 32) : -1,
-        c->vertical ? -1 : CLAMP(size - 4, 12, 32));
+    /* 长度方向由 apply_cfg 按标签内容请求，这里只同步方向并重排 */
     apply_cfg(c);
     return TRUE;
 }
@@ -693,7 +767,8 @@ static void panel_plugin_construct(XfcePanelPlugin *plugin) {
         return;
     }
 
-    xfce_panel_plugin_set_expand(plugin, TRUE);
+    /* 与天气插件一致：不抢占全部剩余空间，按标签内容请求宽度 */
+    xfce_panel_plugin_set_expand(plugin, FALSE);
     xfce_panel_plugin_set_small(plugin, FALSE);
 
     c->ebox = gtk_event_box_new();
@@ -732,6 +807,12 @@ static void panel_plugin_construct(XfcePanelPlugin *plugin) {
     GtkWidget *mi_main = gtk_menu_item_new_with_label("打开藏汉双历主界面");
     g_signal_connect_swapped(mi_main, "activate", G_CALLBACK(activate_main), c);
     xfce_panel_plugin_menu_insert_item(plugin, GTK_MENU_ITEM(mi_main));
+    /* XFCE 的 menu_get() 只 append 自定义项、不会替插件 gtk_widget_show()，
+     * 而 show_all(c->ebox) 也不覆盖这些 menu item；必须逐项显式 show 才会出现。 */
+    gtk_widget_show(sep);
+    gtk_widget_show(c->mi_desktop);
+    gtk_widget_show(c->mi_panel);
+    gtk_widget_show(mi_main);
     sync_mode_menu(c);
 
     /* 先建条目再按实际尺寸排版，避免 on_size_changed 里访问空 items */
