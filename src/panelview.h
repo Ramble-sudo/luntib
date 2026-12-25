@@ -6,8 +6,14 @@
  *     "sep": "  ·  ",
  *     "scroll": true, "always_scroll": false, "pause_hover": true,
  *     "interval_ms": 60, "step_px": 2, "refresh_sec": 60,
- *     "font": "", "font_size": 0, "color": "", "click_action": 0
+ *     "lines": 1, "animate": true,
+ *     "font": "", "font_size": 0, "color": "", "click_action": 0,
+ *     "order": ["solar", "lunar", ...]
  *   }
+ *
+ * 展示方式参照 xfce4-weather-plugin 的 scrollbox：勾选的每一项内容各自成为
+ * 一条独立标签，按 order 顺序在滚动框里逐条轮换显示，而非把所有内容拼成
+ * 一长行跑马灯。
  *
  * 勾选组合决定 Panel 上滚动显示哪些内容（与浮窗同源，但不互相覆盖）：
  *   日期：公历、农历、藏历
@@ -59,7 +65,10 @@ typedef struct {
     int  font_size;                    /* 0=按 panel 高度自适应；8~24 */
     char font[64];                     /* 字体族，空=默认 */
     char color[32];                    /* #RRGGBB，空=主题默认 */
-    int  click_action;                 /* 0=打开主界面；1=在 Panel 旁打开浮窗（与常驻浮窗互斥） */
+    int  click_action;                 /* 0=桌面浮窗常驻（左键开主界面）；1=Panel 挂靠自动隐藏（左键弹出/收起浮窗） */
+    int  lines;                        /* 滚动框一次显示几条独立标签，1~3，默认 1 */
+    gboolean animate;                  /* 标签切换是否平滑滚动，默认 TRUE */
+    int  order[PANELVIEW_ITEM_COUNT];  /* 独立标签的显示次序，存 item 下标排列 */
 } PanelViewCfg;
 
 typedef struct PanelViewModel PanelViewModel;
@@ -92,5 +101,7 @@ int  panelview_item_group(int i);
 int  panelview_item_festkind(int i);
 int  panelview_item_from_id(const char *id);
 void panelview_cfg_defaults(PanelViewCfg *c);
+/* 把某个组件在 order 数组中上移(delta=-1)或下移(delta=+1)，返回是否移动 */
+gboolean panelview_cfg_move(PanelViewCfg *c, int item, int delta);
 
 #endif /* LUNTIB_PANELVIEW_H */

@@ -32,9 +32,10 @@ typedef enum {
 
 /* 显示样式（浮窗里提示语的字体与字号） */
 typedef struct {
-    char font[64];      /* 字体族，如 "Noto Serif CJK SC"；空串 = 沿用默认 */
-    int  size;          /* 字号（px），0 = 沿用默认 */
-    int  italic;        /* 是否斜体 */
+    char font[64];      /* 提示语正文的字体族，如 "Noto Serif CJK SC"；空串 = 沿用默认 */
+    int  size;          /* 正文字号（px），0 = 沿用默认 */
+    int  italic;        /* 正文是否斜体 */
+    char meta_font[64]; /* 出处 / 作者行的独立字体族；空串 = 默认黑体（Noto Sans CJK SC） */
 } QuotesStyle;
 
 /* 提示语分类 */

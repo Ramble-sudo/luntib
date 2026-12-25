@@ -154,6 +154,8 @@ static void widget_open_cb(gpointer user_data) {
     open_mainwin();
 }
 
+static void on_widget_visibility(gboolean visible, gpointer data);
+
 /* ---------- D-Bus 服务（供 XFCE Panel 插件调用） ----------
  * GtkApplication 已经占用 org.luntib.Luntib 总线名，在同一个连接上注册
  * /org/luntib/Luntib 对象即可，无需再起一份服务或额外的总线名。
@@ -208,6 +210,7 @@ static void dbus_method_call(GDBusConnection *conn, const gchar *sender,
     } else if (g_strcmp0(method, "PanelAttached") == 0) {
         gboolean managed = FALSE;
         g_variant_get(params, "(b)", &managed);
+        gboolean was_managed = g_panel_managed;
         g_panel_managed = managed;
         /* Panel 插件接管浮窗后，把常驻浮窗隐藏，避免 Panel 与浮窗同时展示
          * 两份几乎相同的内容；用户仍可从托盘「显示桌面挂件」手动恢复常驻。 */
@@ -215,7 +218,15 @@ static void dbus_method_call(GDBusConnection *conn, const gchar *sender,
             widget_hide(g_widget);
             g_widget_shown_by_panel = FALSE;
         }
-        if (!managed) g_widget_shown_by_panel = FALSE;
+        if (!managed) {
+            g_widget_shown_by_panel = FALSE;
+            /* 从「Panel 挂靠（自动隐藏）」切回「桌面浮窗（常驻桌面）」：
+             * 恢复常驻浮窗并同步托盘菜单勾选 */
+            if (was_managed && g_widget) {
+                widget_show(g_widget);
+                on_widget_visibility(TRUE, NULL);
+            }
+        }
         g_dbus_method_invocation_return_value(invocation, NULL);
     } else {
         g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR,

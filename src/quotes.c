@@ -100,7 +100,7 @@ static const char *DEFAULT_JSON =
     "  \"value\": 1,\n"
     "  \"mode\": \"random\",\n"
     "  \"cursor\": 0,\n"
-    "  \"display\": {\"font\": \"\", \"size\": 0, \"italic\": false},\n"
+    "  \"display\": {\"font\": \"\", \"size\": 0, \"italic\": false, \"meta_font\": \"\"},\n"
     "  \"active\": [\"名言\", \"格言/谚语\", \"诗词\", \"佛语偈颂\"],\n"
     "  \"groups\": [\n"
     "    {\"name\":\"名言\", \"category\":\"quote\", \"items\":[\n"
@@ -635,6 +635,8 @@ static void model_from_json(Quotes *q, const char *txt) {
         if (sz > 0 && sz <= 96) q->style.size = sz;
         const Json *ji = json_get(disp, "italic");
         if (ji && json_type(ji) == JSON_BOOL) q->style.italic = json_bool_value(ji);
+        const char *mf = json_get_str(disp, "meta_font");
+        if (mf[0]) snprintf(q->style.meta_font, sizeof(q->style.meta_font), "%s", mf);
     }
 
     const Json *active = json_get(root, "active");
@@ -754,9 +756,13 @@ gboolean quotes_save(Quotes *q) {
     g_string_append_printf(s, "  \"order_slot\": %lld,\n", (long long)q->order_slot);
     g_string_append(s, "  \"display\": {");
     char *efont = json_escape(q->style.font);
-    g_string_append_printf(s, "\"font\": \"%s\", \"size\": %d, \"italic\": %s},\n",
-                           efont, q->style.size, q->style.italic ? "true" : "false");
+    char *emeta = json_escape(q->style.meta_font);
+    g_string_append_printf(s,
+        "\"font\": \"%s\", \"size\": %d, \"italic\": %s, \"meta_font\": \"%s\"},\n",
+        efont, q->style.size, q->style.italic ? "true" : "false",
+        emeta ? emeta : "");
     g_free(efont);
+    g_free(emeta);
 
     /* active：只写启用的组；若全启用则写全部名字 */
     g_string_append(s, "  \"active\": [");
@@ -851,7 +857,7 @@ void quotes_set_value(Quotes *q, int value) {
 }
 
 const QuotesStyle *quotes_get_style(Quotes *q) {
-    static const QuotesStyle empty = { "", 0, 0 };
+    static const QuotesStyle empty = { "", 0, 0, "" };
     ensure_loaded(q);
     return q ? &q->style : &empty;
 }
@@ -867,6 +873,8 @@ void quotes_set_style(Quotes *q, const QuotesStyle *st) {
     snprintf(q->style.font, sizeof(q->style.font), "%.*s", (int)sizeof(q->style.font) - 1, st->font);
     q->style.size = (st->size > 0 && st->size <= 96) ? st->size : 0;
     q->style.italic = st->italic ? 1 : 0;
+    snprintf(q->style.meta_font, sizeof(q->style.meta_font), "%.*s",
+             (int)sizeof(q->style.meta_font) - 1, st->meta_font);
 }
 
 static gint64 current_slot(Quotes *q);

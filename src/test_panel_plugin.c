@@ -73,6 +73,12 @@ int main(int argc, char **argv) {
     gtk_container_add(GTK_CONTAINER(win), GTK_WIDGET(p));
     gtk_widget_show_all(win);
     pump(300);
+    /* 插件在 realize 时由 XFCE_PANEL_PLUGIN_REGISTER 调用 panel_plugin_construct，
+     * 因此 configure-plugin 信号要等 realize 之后才存在 handler。 */
+    guint sig_cfg = g_signal_lookup("configure-plugin", G_OBJECT_TYPE(p));
+    CHECK(sig_cfg != 0 &&
+          g_signal_has_handler_pending(G_OBJECT(p), sig_cfg, 0, TRUE),
+          "已连接 configure-plugin（右键「属性」入口）");
 
     GtkWidget *ebox = find_named(win, "luntib-panel");
     CHECK(ebox != NULL, "插件创建了 ebox（luntib-panel）");
@@ -82,6 +88,8 @@ int main(int argc, char **argv) {
     printf("     初始内容: %s\n", tip ? tip : "(空)");
     CHECK(tip && strstr(tip, "农历") && strstr(tip, "藏历"),
           "默认勾选组合包含农历与藏历");
+    CHECK(tip && strchr(tip, '\n'),
+          "tooltip 按独立标签换行分隔（weather scrollbox 风格）");
     g_free(tip);
 
     printf("\n[3] panelview.json 热重载（勾选组合生效）\n");
@@ -104,6 +112,27 @@ int main(int argc, char **argv) {
     CHECK(tip && strstr(tip, "农历"), "恢复默认后重新包含农历");
     g_free(tip);
 
+    printf("\n[3b] 独立标签顺序与滚动框参数热重载\n");
+    cfg = *panelview_get(pv);
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+        cfg.show[i] = (i == PANELVIEW_SOLAR || i == PANELVIEW_LUNAR ||
+                       i == PANELVIEW_TIBETAN) ? 1 : 0;
+    cfg.lines = 2;
+    cfg.animate = FALSE;
+    CHECK(panelview_cfg_move(&cfg, PANELVIEW_LUNAR, -1),
+          "把农历排到公历之前");
+    panelview_set(pv, &cfg);
+    pump(1500);
+    tip = ebox ? gtk_widget_get_tooltip_text(ebox) : NULL;
+    printf("     自定义顺序: %s\n", tip ? tip : "(空)");
+    CHECK(tip && g_str_has_prefix(tip, "农历"),
+          "tooltip 首行按 order 变为农历");
+    CHECK(tip && strstr(tip, "藏历") && !strstr(tip, "提示语"),
+          "仅勾选的三项出现在 tooltip，未勾选项被排除");
+    g_free(tip);
+
+    panelview_reset(pv);
+    pump(1500);
     printf("\n[4] 与浮窗样式配置互不覆盖\n");
     gchar *cdir = g_build_filename(g_get_user_config_dir(), "luntib", NULL);
     const char *shared[] = { "widgetstyle.json", "feststyle.json", "view.json" };

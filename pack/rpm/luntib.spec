@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.10.0
+Version:        1.11.0
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,15 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Fri Dec 25 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.0-1
+- Panel 插件改用 xfce4-weather-plugin 独立标签轮换范式：支持 1~3 行、平滑动画/
+  整行步进、悬停暂停、tooltip 全量条目与自定义标签顺序；属性对话框重写为
+  「显示内容与顺序」「滚动与外观」两页。
+- 修复 Panel 右键菜单：补齐 XFCE 标准「属性…」入口，新增「桌面浮窗（常驻桌面）
+  / Panel 挂靠（自动隐藏）」单选切换与「打开藏汉双历主界面」。
+- 提示语作品/出处与作者分两行（作者前「——」），出处/作者行字体可独立设置，
+  留空默认黑体。
+
 * Thu Dec 24 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.10.0-1
 - 新增原生 XFCE Panel 滚动插件（libluntib-panel.so）：勾选组合显示农历/藏历/
   节日/节气/汉藏佛教节日/提示语/待办等浮窗全部内容，滚动间隔、字号、颜色可配；

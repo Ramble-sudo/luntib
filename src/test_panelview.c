@@ -32,6 +32,13 @@ int main(void) {
     CHECK(c && c->scroll && c->pause_hover && !c->always_scroll &&
           c->interval_ms == 60 && c->click_action == 0 && c->font_size == 0,
           "默认滚动、间隔 60ms、自动字号、点击开主界面");
+    CHECK(c && c->lines == 1 && c->animate, "默认单行独立标签且平滑切换");
+    {
+        int ok = 1;
+        for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+            if (c->order[i] != i) ok = 0;
+        CHECK(ok, "默认 order 为 0..14 完整排列");
+    }
 
     printf("\n[2] 组件元数据\n");
     int groups[3] = { 0, 0, 0 };
@@ -58,6 +65,11 @@ int main(void) {
     want.step_px = 3;
     want.font_size = 14;
     want.click_action = 1;
+    want.lines = 2;
+    want.animate = FALSE;
+    CHECK(panelview_cfg_move(&want, PANELVIEW_LUNAR, -1), "把农历标签上移一位");
+    CHECK(want.order[0] == PANELVIEW_LUNAR && want.order[1] == PANELVIEW_SOLAR,
+          "order 交换结果正确");
     snprintf(want.sep, sizeof(want.sep), " | ");
     snprintf(want.color, sizeof(want.color), "#AABBCC");
     panelview_set(pv, &want);
@@ -66,12 +78,16 @@ int main(void) {
           c->interval_ms == 120 && c->step_px == 3 && c->font_size == 14 &&
           c->click_action == 1 && strcmp(c->color, "#AABBCC") == 0,
           "设置后立即读回一致");
+    CHECK(c->lines == 2 && !c->animate && c->order[0] == PANELVIEW_LUNAR &&
+          c->order[1] == PANELVIEW_SOLAR, "行数/动画/顺序立即读回一致");
 
     PanelViewModel *pv2 = panelview_new(path);
     const PanelViewCfg *c2 = panelview_get(pv2);
     CHECK(!c2->show[PANELVIEW_QUOTE] && c2->click_action == 1 &&
           strcmp(c2->color, "#AABBCC") == 0 && strcmp(c2->sep, " | ") == 0,
           "已落盘，新实例读回一致");
+    CHECK(c2->lines == 2 && !c2->animate && c2->order[0] == PANELVIEW_LUNAR &&
+          c2->order[1] == PANELVIEW_SOLAR, "行数/动画/顺序已落盘");
     panelview_free(pv2);
 
     g_file_set_contents(path,
@@ -112,6 +128,36 @@ int main(void) {
     CHECK(panelview_valid_color("#123abc") && panelview_valid_color("#FFF000") &&
           !panelview_valid_color("red") && !panelview_valid_color("#12345") &&
           !panelview_valid_color("#GGGGGG"), "颜色校验只认 #RRGGBB");
+
+    printf("\n[5] 独立标签顺序边界与非法值防护\n");
+    PanelViewCfg mv = *c;
+    gboolean r1 = panelview_cfg_move(&mv, PANELVIEW_SOLAR, -1);
+    gboolean r2 = panelview_cfg_move(&mv, PANELVIEW_TODO_DUE, +1);
+    CHECK(!r1 && !r2, "首项上移 / 末项下移均被拒绝");
+    gboolean r3 = panelview_cfg_move(&mv, -1, 1);
+    gboolean r4 = panelview_cfg_move(&mv, PANELVIEW_ITEM_COUNT, -1);
+    CHECK(!r3 && !r4, "越界 item 下标被拒绝");
+    gboolean r5 = panelview_cfg_move(&mv, PANELVIEW_TIBETAN, +1);
+    CHECK(r5 && mv.order[2] == PANELVIEW_FEST_LUNAR &&
+          mv.order[3] == PANELVIEW_TIBETAN, "合法区间内下移一位生效");
+    gboolean r6 = panelview_cfg_move(&mv, PANELVIEW_TIBETAN, -1);
+    CHECK(r6 && memcmp(mv.order, c->order, sizeof(mv.order)) == 0,
+          "反向移动可回到原顺序");
+
+    mv.lines = 9;
+    mv.order[3] = mv.order[2];   /* 破坏排列唯一性 */
+    panelview_set(pv, &mv);
+    c = panelview_get(pv);
+    CHECK(c->lines == 1 && c->order[0] == 0 && c->order[14] == 14,
+          "越界行数与重复 order 回退默认");
+
+    g_file_set_contents(path,
+        "{\"lines\":7,\"animate\":true,"
+        "\"order\":[\"solar\",\"lunar\",\"solar\"]}\n", -1, NULL);
+    CHECK(panelview_reload_if_changed(pv), "外部写入非法 lines / order 触发重载");
+    c = panelview_get(pv);
+    CHECK(c->lines == 1 && c->order[0] == 0 && c->order[14] == 14,
+          "外部文件里非法 lines / 短 order 被安全忽略");
 
     panelview_free(pv);
     g_unlink(path);

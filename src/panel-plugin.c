@@ -1,14 +1,17 @@
 /* panel-plugin.c —— 藏汉双历 XFCE Panel 插件
  *
- * 像 xfce4-weather-plugin 一样在 Panel 上滚动显示勾选组合的内容：
- *   公历/农历/藏历、农历与藏历传统节日、二十四节气、汉传/藏传佛教节日、
- *   生日纪念日、临近节日、提示语、今日待办等，与桌面浮窗同源。
+ * 展示与配置方式参照 xfce4-weather-plugin 的 scrollbox：
+ *   · 勾选的每一项内容各自成为一条独立标签，按 order 顺序排在滚动框里，
+ *     沿 Panel 方向逐条平滑滚动（一次显示 lines 行，悬停暂停，可关动画）。
+ *   · 与天气插件一样，悬停 tooltip 里给出全部条目，方便一次看全。
+ *   · 右键菜单：XFCE 标准「属性」（configure-plugin）、「打开主界面」，
+ *     以及「桌面浮窗（常驻桌面）」/「Panel 挂靠（自动隐藏）」单选切换。
  *
  * 数据从 engine_panel_json() / quotes / todos 直接读取 ~/.config/luntib/，
  * 与常驻主程序共享同一套配置；点击通过 D-Bus org.luntib.Luntib 唤醒主程序
  * 或让浮窗紧贴 Panel 打开（主程序未运行时回退到命令行启动）。
  *
- * 右键「属性…」可勾选组件、调滚动间隔/字号/颜色/点击行为，配置保存到
+ * 右键「属性…」可勾选组件、调顺序/滚动/字号/颜色，配置保存到
  * ~/.config/luntib/panelview.json，主程序「设置 → Panel 插件」也能改。
  */
 #include <libxfce4panel/libxfce4panel.h>
@@ -28,6 +31,14 @@
 #include <stdio.h>
 
 typedef struct {
+    char *markup;              /* 单条独立标签的 Pango markup */
+    char *plain;               /* 纯文本，供 tooltip 用 */
+    char color[32];            /* 该条的生效颜色 */
+    PangoLayout *layout;       /* 按当前字号/字体构造的布局 */
+    int w, h;                  /* 布局像素尺寸 */
+} PanelItem;
+
+typedef struct {
     XfcePanelPlugin *plugin;
     GtkWidget *ebox;
     GtkWidget *da;
@@ -40,22 +51,25 @@ typedef struct {
     TodoStore *todos;
     PanelViewModel *pv;
 
-    char *markup;              /* 组装好的 Pango markup */
-    char *plain;               /* 纯文本，供 tooltip 用 */
-    PangoLayout *layout;       /* 按当前字号/字体构造的布局 */
-    gint offset;               /* 滚动偏移（px） */
-    gint gap;                  /* 两份文本之间的间隔 */
-    gboolean scroll_active;
+    GPtrArray *items;          /* PanelItem*，按 cfg->order 排列的独立标签 */
+    char *tip;                 /* 全部条目的纯文本（换行分隔） */
+    gint offset;               /* 滚动偏移（px，沿 Panel 方向） */
+    gint line_span;            /* 每条占用的跨度 */
     gboolean hovered;
     gboolean vertical;
     guint tick_id;
     guint tick_count;
     gint64 last_refresh;
+
+    /* 右键菜单的浮窗方式单选项 */
+    GtkWidget *mi_desktop;
+    GtkWidget *mi_panel;
 } PanelCtx;
 
 static void apply_cfg(PanelCtx *c);
 static gboolean on_tick(gpointer data);
 static void rebuild_content(PanelCtx *c);
+static void sync_mode_menu(PanelCtx *c);
 
 /* ---------- 工具 ---------- */
 
@@ -96,20 +110,25 @@ static const char *item_color(PanelCtx *c, int item) {
     return col;
 }
 
-static void append_item(GString *s, const char *color, const char *text) {
-    if (!text || !text[0]) return;
-    char *esc = g_markup_escape_text(text, -1);
-    g_string_append_printf(s, "<span foreground=\"%s\">%s</span>", color, esc);
-    g_free(esc);
+static void panel_item_free(gpointer p) {
+    PanelItem *it = p;
+    if (!it) return;
+    g_free(it->markup);
+    g_free(it->plain);
+    if (it->layout) g_object_unref(it->layout);
+    g_free(it);
 }
 
-/* 组装滚动内容：按勾选组合把各类信息拼成一行 Pango markup */
+/* 组装滚动条目：每个勾选组件生成一条独立标签，按 cfg->order 排列 */
 static void rebuild_content(PanelCtx *c) {
-    g_free(c->markup);
-    g_free(c->plain);
-    c->markup = NULL;
-    c->plain = NULL;
-    if (c->layout) { g_object_unref(c->layout); c->layout = NULL; }
+    g_ptr_array_free(c->items, TRUE);
+    c->items = NULL;
+    g_free(c->tip);
+    c->tip = NULL;
+    c->offset = 0;
+
+    /* 若外部改了 panelview.json，先重载配置；字号/顺序与定时器在 apply_cfg 里按新值重建 */
+    panelview_reload_if_changed(c->pv);
 
     const PanelViewCfg *cfg = panelview_get(c->pv);
     if (!cfg) return;
@@ -119,21 +138,13 @@ static void rebuild_content(PanelCtx *c) {
     Json *root = json_parse(text ? text : "{}", NULL, 0);
     if (!text) text = g_strdup("{}");
 
-    GString *mk = g_string_new(NULL);
-    GString *pl = g_string_new(NULL);
-    char *sep_esc = g_markup_escape_text(cfg->sep, -1);
-    gboolean first = TRUE;
-
-#define ADD_TEXT(item, txt) do { \
-    const char *_t = (txt); \
-    if (SHOW(item) && _t && _t[0]) { \
-        if (!first) { \
-            g_string_append(mk, sep_esc); \
-            g_string_append(pl, cfg->sep); \
-        } \
-        first = FALSE; \
-        append_item(mk, item_color(c, (item)), _t); \
-        g_string_append(pl, _t); \
+    /* 先按组件下标生成文本，再按 order 决定滚动框中的显示顺序 */
+    char *slot[PANELVIEW_ITEM_COUNT];
+    memset(slot, 0, sizeof(slot));
+#define SET_SLOT(item, txt) do { \
+    if (SHOW(item)) { \
+        const char *_t = (txt); \
+        if (_t && _t[0]) slot[(item)] = g_strdup(_t); \
     } \
 } while (0)
 
@@ -146,17 +157,17 @@ static void rebuild_content(PanelCtx *c) {
         /* "年" 是 3 字节 UTF-8，跳过整个字符而不是只跳 1 字节 */
         if (md && md[3]) snprintf(buf, sizeof(buf), "%s  %s", md + 3, wd);
         else snprintf(buf, sizeof(buf), "%s  %s", solar, wd);
-        ADD_TEXT(PANELVIEW_SOLAR, buf);
+        SET_SLOT(PANELVIEW_SOLAR, buf);
     }
     char buf_lunar[96] = "", buf_tib[96] = "";
     const char *ld = json_get_str(root, "lunarDay");
     const char *td = json_get_str(root, "tibetanDay");
     if (ld[0]) snprintf(buf_lunar, sizeof(buf_lunar), "农历 %s", ld);
     if (td[0]) snprintf(buf_tib, sizeof(buf_tib), "藏历 %s", td);
-    ADD_TEXT(PANELVIEW_LUNAR, buf_lunar);
-    ADD_TEXT(PANELVIEW_TIBETAN, buf_tib);
+    SET_SLOT(PANELVIEW_LUNAR, buf_lunar);
+    SET_SLOT(PANELVIEW_TIBETAN, buf_tib);
 
-    /* 2. 今日节日：按类别归入对应勾选框 */
+    /* 2. 今日节日：按类别归入对应组件 */
     char buf_fest[7][256];
     int len_fest[7];
     memset(buf_fest, 0, sizeof(buf_fest));
@@ -188,9 +199,8 @@ static void rebuild_content(PanelCtx *c) {
             continue;
         int idx = item - PANELVIEW_FEST_LUNAR;
         if (idx >= 0 && idx < 7) {
-            if (len_fest[idx] > 0) {
+            if (len_fest[idx] > 0)
                 g_strlcat(buf_fest[idx], "、", sizeof(buf_fest[idx]));
-            }
             g_strlcat(buf_fest[idx], name, sizeof(buf_fest[idx]));
             len_fest[idx] = strlen(buf_fest[idx]);
         }
@@ -205,7 +215,7 @@ static void rebuild_content(PanelCtx *c) {
         g_strlcat(dst, jq, sizeof(buf_fest[0]));
     }
     for (int i = PANELVIEW_FEST_LUNAR; i <= PANELVIEW_CUSTOM; i++)
-        ADD_TEXT(i, buf_fest[i - PANELVIEW_FEST_LUNAR]);
+        SET_SLOT(i, buf_fest[i - PANELVIEW_FEST_LUNAR]);
 
     /* 3. 临近节日（当天无节日时显示最近一个） */
     if (SHOW(PANELVIEW_UPCOMING) && !any_today) {
@@ -222,7 +232,7 @@ static void rebuild_content(PanelCtx *c) {
             else if (days == 1)  snprintf(nx, sizeof(nx), "%s（明天）", name);
             else if (days > 1)   snprintf(nx, sizeof(nx), "%s（%d天后）", name, days);
             else                 snprintf(nx, sizeof(nx), "%s", name);
-            ADD_TEXT(PANELVIEW_UPCOMING, nx);
+            SET_SLOT(PANELVIEW_UPCOMING, nx);
             break;
         }
     }
@@ -233,7 +243,7 @@ static void rebuild_content(PanelCtx *c) {
         char *q = quotes_pick(c->quotes);
         char one[512];
         todo_oneline(q ? q : "", one, sizeof(one));
-        ADD_TEXT(PANELVIEW_QUOTE, one);
+        SET_SLOT(PANELVIEW_QUOTE, one);
         free(q);
     }
 
@@ -259,53 +269,87 @@ static void rebuild_content(PanelCtx *c) {
                 if (d) { g_strlcat(dues, d, sizeof(dues)); g_free(d); }
             }
         }
-        ADD_TEXT(PANELVIEW_TODO, titles);
+        SET_SLOT(PANELVIEW_TODO, titles);
         if (SHOW(PANELVIEW_TODO_COUNT) && arr->len > 0) {
             char cnt[32];
             snprintf(cnt, sizeof(cnt), "待办 %u 项", arr->len);
-            ADD_TEXT(PANELVIEW_TODO_COUNT, cnt);
+            SET_SLOT(PANELVIEW_TODO_COUNT, cnt);
         }
-        ADD_TEXT(PANELVIEW_TODO_DUE, dues);
+        SET_SLOT(PANELVIEW_TODO_DUE, dues);
         g_ptr_array_free(arr, TRUE);
         free(cal);
     }
+#undef SET_SLOT
+
+    /* 按 order 把非空的 slot 依次建成独立条目 */
+    c->items = g_ptr_array_new_with_free_func(panel_item_free);
+    GString *tip = g_string_new(NULL);
+    for (int k = 0; k < PANELVIEW_ITEM_COUNT; k++) {
+        int item = cfg->order[k];
+        if (item < 0 || item >= PANELVIEW_ITEM_COUNT || !slot[item]) continue;
+        PanelItem *it = g_new0(PanelItem, 1);
+        char *esc = g_markup_escape_text(slot[item], -1);
+        const char *col = item_color(c, item);
+        it->markup = g_strdup_printf("<span foreground=\"%s\">%s</span>",
+                                     col ? col : "#ffffff", esc);
+        it->plain = g_strdup(slot[item]);
+        g_snprintf(it->color, sizeof(it->color), "%s", col ? col : "");
+        g_free(esc);
+        g_ptr_array_add(c->items, it);
+        if (tip->len) g_string_append(tip, "\n");
+        g_string_append(tip, slot[item]);
+    }
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++) g_free(slot[i]);
 
     /* 若一项都没勾，显示软件名，避免空面板 */
-    if (first) ADD_TEXT(PANELVIEW_SOLAR, "藏汉双历");
-
-    g_free(sep_esc);
-    c->markup = g_string_free(mk, FALSE);
-    c->plain = g_string_free(pl, FALSE);
+    if (c->items->len == 0) {
+        PanelItem *it = g_new0(PanelItem, 1);
+        const char *col = item_color(c, PANELVIEW_SOLAR);
+        it->markup = g_strdup_printf("<span foreground=\"%s\">藏汉双历</span>",
+                                     col ? col : "#ffffff");
+        it->plain = g_strdup("藏汉双历");
+        g_ptr_array_add(c->items, it);
+        g_string_append(tip, "藏汉双历");
+    }
+    c->tip = g_string_free(tip, FALSE);
     if (root) json_free(root);
     g_free(text);
-#undef ADD_TEXT
-#undef SHOW
 
-    gtk_widget_set_tooltip_text(c->ebox, c->plain ? c->plain : "藏汉双历");
+    gtk_widget_set_tooltip_text(c->ebox, c->tip ? c->tip : "藏汉双历");
     apply_cfg(c);
 }
 
-/* 按当前配置重建 PangoLayout、字号与定时器 */
+/* 按当前配置重建每条的 PangoLayout、字号与定时器 */
 static void apply_cfg(PanelCtx *c) {
     const PanelViewCfg *cfg = panelview_get(c->pv);
-    if (!cfg || !c->da) return;
+    if (!cfg || !c->da || !c->items) return;
 
     gint psize = xfce_panel_plugin_get_size(c->plugin);
     gint font_px = cfg->font_size > 0 ? cfg->font_size : CLAMP(psize - 6, 9, 16);
 
-    if (c->layout) { g_object_unref(c->layout); c->layout = NULL; }
     PangoContext *pc = gtk_widget_get_pango_context(c->da);
-    c->layout = pango_layout_new(pc);
     PangoFontDescription *desc =
         pango_font_description_copy(pango_context_get_font_description(pc));
     pango_font_description_set_absolute_size(desc, font_px * PANGO_SCALE);
     if (cfg->font[0]) pango_font_description_set_family(desc, cfg->font);
-    pango_layout_set_font_description(c->layout, desc);
+
+    for (guint i = 0; i < c->items->len; i++) {
+        PanelItem *it = g_ptr_array_index(c->items, i);
+        if (it->layout) { g_object_unref(it->layout); it->layout = NULL; }
+        it->layout = pango_layout_new(pc);
+        pango_layout_set_font_description(it->layout, desc);
+        pango_layout_set_wrap(it->layout, PANGO_WRAP_CHAR);
+        pango_layout_set_width(it->layout, -1);
+        pango_layout_set_markup(it->layout, it->markup, -1);
+        pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
+    }
     pango_font_description_free(desc);
-    pango_layout_set_wrap(c->layout, PANGO_WRAP_CHAR);
-    pango_layout_set_width(c->layout, -1);
-    if (c->markup) pango_layout_set_markup(c->layout, c->markup, -1);
-    c->gap = font_px * 3;
+
+    gint avail = c->vertical
+        ? gtk_widget_get_allocated_height(c->da)
+        : gtk_widget_get_allocated_width(c->da);
+    int lines = cfg->lines >= 1 && cfg->lines <= 3 ? cfg->lines : 1;
+    c->line_span = MAX(font_px + 3, avail / lines);
 
     if (c->tick_id) { g_source_remove(c->tick_id); c->tick_id = 0; }
     c->tick_id = g_timeout_add(cfg->interval_ms, on_tick, c);
@@ -313,54 +357,78 @@ static void apply_cfg(PanelCtx *c) {
     gtk_widget_queue_draw(c->da);
 }
 
-/* ---------- 绘制与滚动 ---------- */
+/* ---------- 绘制与滚动（weather scrollbox 风格：逐条独立标签滚动） ---------- */
+
+static void draw_one(cairo_t *cr, PanelItem *it, gint along, gint across,
+                     gboolean vertical) {
+    if (!it || !it->layout) return;
+    gint lw = it->w, lh = it->h;
+    gint a = vertical ? lh : lw;      /* 沿滚动方向的尺寸 */
+    gint b = vertical ? lw : lh;      /* 垂直滚动方向的尺寸 */
+    gint across_off = MAX(0, (across - b) / 2);
+    if (vertical) {
+        /* 面板竖排：整体旋转 -90°，沿 Panel 方向滚动 */
+        cairo_save(cr);
+        cairo_translate(cr, across, 0);
+        cairo_rotate(cr, -G_PI / 2);
+        cairo_move_to(cr, along, across_off);
+        pango_cairo_show_layout(cr, it->layout);
+        cairo_restore(cr);
+        (void)a;
+    } else {
+        cairo_move_to(cr, along, across_off);
+        pango_cairo_show_layout(cr, it->layout);
+    }
+}
 
 static gboolean on_draw(GtkWidget *da, cairo_t *cr, gpointer data) {
     PanelCtx *c = data;
-    if (!c->layout) return FALSE;
+    if (!c->items || c->items->len == 0) return FALSE;
+    const PanelViewCfg *cfg = panelview_get(c->pv);
+    if (!cfg) return FALSE;
+
     gint w = gtk_widget_get_allocated_width(da);
     gint h = gtk_widget_get_allocated_height(da);
-    gint lw = 0, lh = 0;
-    pango_layout_get_pixel_size(c->layout, &lw, &lh);
-    if (lw <= 0) return FALSE;
+    gint avail = c->vertical ? h : w;
+    gint across = c->vertical ? w : h;
+    gint span = MAX(1, c->line_span);
+    gint n = c->items->len;
+    gint lines = cfg->lines >= 1 && cfg->lines <= 3 ? cfg->lines : 1;
 
-    const PanelViewCfg *cfg = panelview_get(c->pv);
-    gboolean do_scroll = cfg && cfg->scroll &&
-                         (c->scroll_active || (cfg->always_scroll && lw > w / 3));
-    gint y = (h - lh) / 2;
-    if (y < 0) y = 0;
+    /* 内容总跨度；超过可见行数才滚动 */
+    gint total = n * span;
+    gboolean do_scroll = cfg->scroll && (total > avail || cfg->always_scroll);
+    gint off = do_scroll ? (c->offset % total) : 0;
+    if (off < 0) off += total;
 
-    if (c->vertical) {
-        cairo_save(cr);
-        cairo_translate(cr, w, h);
-        cairo_rotate(cr, -G_PI / 2);
-        gint avail = h;
-        gint off = do_scroll ? c->offset : MAX(0, (avail - lw) / 2);
-        gint vy = (w - lh) / 2;
-        cairo_move_to(cr, -off, vy);
-        pango_cairo_show_layout(cr, c->layout);
-        if (do_scroll) {
-            cairo_move_to(cr, -off + lw + c->gap, vy);
-            pango_cairo_show_layout(cr, c->layout);
-        }
-        cairo_restore(cr);
-    } else {
-        gint avail = w;
-        gint off = do_scroll ? c->offset : MAX(0, (avail - lw) / 2);
-        cairo_move_to(cr, -off, y);
-        pango_cairo_show_layout(cr, c->layout);
-        if (do_scroll) {
-            cairo_move_to(cr, -off + lw + c->gap, y);
-            pango_cairo_show_layout(cr, c->layout);
+    /* 循环两轮，保证滚动衔接无缝 */
+    for (int rep = 0; rep < 2; rep++) {
+        for (gint i = 0; i < n; i++) {
+            gint along = rep * total + i * span - off;
+            if (along + span < 0 || along > avail) continue;
+            PanelItem *it = g_ptr_array_index(c->items, i);
+            /* 单条本身超出 Panel 长度时，沿滚动方向做水平跑马灯 */
+            gint a = c->vertical ? it->h : it->w;
+            if (a > avail) {
+                gint gap = MAX(12, span);
+                gint xo = do_scroll ? (off % (a + gap)) : 0;
+                draw_one(cr, it, along - xo, across, c->vertical);
+                if (do_scroll)
+                    draw_one(cr, it, along - xo + a + gap, across, c->vertical);
+            } else {
+                gint pad = MAX(0, (avail - a) / 2);
+                draw_one(cr, it, along + pad, across, c->vertical);
+            }
         }
     }
+    (void)lines;
     return FALSE;
 }
 
 static gboolean on_tick(gpointer data) {
     PanelCtx *c = data;
     const PanelViewCfg *cfg = panelview_get(c->pv);
-    if (!cfg || !c->layout) return TRUE;
+    if (!cfg || !c->items) return TRUE;
     c->tick_count++;
     /* 约每秒检测一次配置文件变化（主程序设置页改了即时生效） */
     if (c->tick_count % 10 == 0 && panelview_reload_if_changed(c->pv)) {
@@ -376,13 +444,11 @@ static gboolean on_tick(gpointer data) {
     gint avail = c->vertical
         ? gtk_widget_get_allocated_height(c->da)
         : gtk_widget_get_allocated_width(c->da);
-    gint lw = 0, lh = 0;
-    pango_layout_get_pixel_size(c->layout, &lw, &lh);
-    c->scroll_active = lw > avail;
-    if (cfg->scroll && (c->scroll_active || cfg->always_scroll) &&
-        !(c->hovered && cfg->pause_hover)) {
-        c->offset += cfg->step_px;
-        if (c->offset > lw + c->gap) c->offset = 0;
+    gint span = MAX(1, c->line_span);
+    gboolean do_scroll = cfg->scroll &&
+                         ((gint)c->items->len * span > avail || cfg->always_scroll);
+    if (do_scroll && !(c->hovered && cfg->pause_hover)) {
+        c->offset += cfg->animate ? cfg->step_px : span;
     } else if (!cfg->scroll) {
         c->offset = 0;
     }
@@ -467,6 +533,49 @@ static void activate_click(PanelCtx *c) {
     }
 }
 
+/* ---------- 右键菜单：浮窗显示方式切换 ---------- */
+
+/* 把浮窗方式写入配置并同步主程序（桌面浮窗常驻 ↔ Panel 挂靠自动隐藏） */
+static void set_widget_mode(PanelCtx *c, int click_action) {
+    const PanelViewCfg *old = panelview_get(c->pv);
+    PanelViewCfg cfg = old ? *old : (PanelViewCfg){ 0 };
+    cfg.click_action = click_action ? 1 : 0;
+    panelview_set(c->pv, &cfg);
+    if (!dbus_call("PanelAttached", g_variant_new("(b)", cfg.click_action == 1))) {
+        if (cfg.click_action == 1) spawn_luntib("--panel-managed");
+    }
+    sync_mode_menu(c);
+    if (c->cfg_dlg) {
+        gtk_widget_destroy(c->cfg_dlg);   /* 让属性页下次打开时回填新值 */
+        c->cfg_dlg = NULL;
+    }
+}
+
+static void on_mode_desktop(GtkMenuItem *mi, gpointer data) {
+    (void)mi;
+    set_widget_mode((PanelCtx *)data, 0);
+}
+
+static void on_mode_panel(GtkMenuItem *mi, gpointer data) {
+    (void)mi;
+    set_widget_mode((PanelCtx *)data, 1);
+}
+
+static void sync_mode_menu(PanelCtx *c) {
+    const PanelViewCfg *cfg = panelview_get(c->pv);
+    gboolean panel_mode = cfg && cfg->click_action == 1;
+    if (c->mi_desktop) {
+        g_signal_handlers_block_by_func(c->mi_desktop, on_mode_desktop, c);
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(c->mi_desktop), !panel_mode);
+        g_signal_handlers_unblock_by_func(c->mi_desktop, on_mode_desktop, c);
+    }
+    if (c->mi_panel) {
+        g_signal_handlers_block_by_func(c->mi_panel, on_mode_panel, c);
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(c->mi_panel), panel_mode);
+        g_signal_handlers_unblock_by_func(c->mi_panel, on_mode_panel, c);
+    }
+}
+
 /* ---------- 事件 ---------- */
 
 static gboolean on_button_press(GtkWidget *w, GdkEventButton *ev, gpointer data) {
@@ -518,11 +627,12 @@ static void on_panel_cfg_changed(void *data) {
     PanelCtx *c = data;
     rebuild_content(c);
     const PanelViewCfg *cfg = panelview_get(c->pv);
-    /* 切到「在 Panel 旁打开浮窗」时，让主程序收起常驻浮窗，避免与 Panel 重复 */
-    if (cfg && cfg->click_action == 1)
-        dbus_call("PanelAttached", g_variant_new("(b)", TRUE));
-    else
-        dbus_call("PanelAttached", g_variant_new("(b)", FALSE));
+    /* 切到「Panel 挂靠（自动隐藏）」时，让主程序收起常驻浮窗，避免与 Panel 重复 */
+    gboolean managed = cfg && cfg->click_action == 1;
+    if (!dbus_call("PanelAttached", g_variant_new("(b)", managed ? TRUE : FALSE))) {
+        if (managed) spawn_luntib("--panel-managed");
+    }
+    sync_mode_menu(c);
 }
 
 static void on_cfg_destroy(GtkWidget *w, gpointer data) {
@@ -546,10 +656,12 @@ static void on_free_data(XfcePanelPlugin *plugin, gpointer data) {
     PanelCtx *c = data;
     (void)plugin;
     if (c->tick_id) g_source_remove(c->tick_id);
+    c->tick_id = 0;
     if (c->cfg_dlg) gtk_widget_destroy(c->cfg_dlg);
-    if (c->layout) g_object_unref(c->layout);
-    g_free(c->markup);
-    g_free(c->plain);
+    c->cfg_dlg = NULL;
+    if (c->items) g_ptr_array_free(c->items, TRUE);
+    c->items = NULL;
+    g_free(c->tip);
     if (c->quotes) quotes_free(c->quotes);
     if (c->todos) todo_free(c->todos);
     if (c->pv) panelview_free(c->pv);
@@ -601,18 +713,32 @@ static void panel_plugin_construct(XfcePanelPlugin *plugin) {
     g_signal_connect(plugin, "orientation-changed", G_CALLBACK(on_orientation_changed), c);
     g_signal_connect(plugin, "free-data", G_CALLBACK(on_free_data), c);
 
-    GtkWidget *mi = gtk_menu_item_new_with_label("属性…");
-    g_signal_connect(mi, "activate", G_CALLBACK(on_configure_plugin), c);
-    xfce_panel_plugin_menu_insert_item(plugin, GTK_MENU_ITEM(mi));
+    /* XFCE 标准「属性」菜单项：必须先启用并连接 configure-plugin 信号，
+     * 否则右键菜单里不会出现任何属性/配置入口。 */
+    xfce_panel_plugin_menu_show_configure(plugin);
+    g_signal_connect(plugin, "configure-plugin", G_CALLBACK(on_configure_plugin), c);
 
+    /* 浮窗显示方式：桌面浮窗（常驻桌面） / Panel 挂靠（自动隐藏） */
+    GSList *group = NULL;
+    c->mi_desktop = gtk_radio_menu_item_new_with_label(group, "桌面浮窗（常驻桌面）");
+    group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(c->mi_desktop));
+    c->mi_panel = gtk_radio_menu_item_new_with_label(group, "Panel 挂靠（自动隐藏）");
+    g_signal_connect(c->mi_desktop, "activate", G_CALLBACK(on_mode_desktop), c);
+    g_signal_connect(c->mi_panel, "activate", G_CALLBACK(on_mode_panel), c);
+    GtkWidget *sep = gtk_separator_menu_item_new();
+    xfce_panel_plugin_menu_insert_item(plugin, GTK_MENU_ITEM(sep));
+    xfce_panel_plugin_menu_insert_item(plugin, GTK_MENU_ITEM(c->mi_desktop));
+    xfce_panel_plugin_menu_insert_item(plugin, GTK_MENU_ITEM(c->mi_panel));
     GtkWidget *mi_main = gtk_menu_item_new_with_label("打开藏汉双历主界面");
     g_signal_connect_swapped(mi_main, "activate", G_CALLBACK(activate_main), c);
     xfce_panel_plugin_menu_insert_item(plugin, GTK_MENU_ITEM(mi_main));
+    sync_mode_menu(c);
 
+    /* 先建条目再按实际尺寸排版，避免 on_size_changed 里访问空 items */
+    rebuild_content(c);
     c->vertical = !xfce_screen_position_is_horizontal(
         xfce_panel_plugin_get_screen_position(plugin));
     on_size_changed(plugin, xfce_panel_plugin_get_size(plugin), c);
-    rebuild_content(c);
     gtk_widget_show_all(c->ebox);
 
     /* 告知主程序「Panel 插件已就绪」：

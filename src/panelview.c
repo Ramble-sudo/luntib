@@ -106,6 +106,22 @@ void panelview_cfg_defaults(PanelViewCfg *c) {
     c->refresh_sec = 60;
     c->font_size = 0;
     c->click_action = 0;
+    c->lines = 1;
+    c->animate = TRUE;
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++) c->order[i] = i;
+}
+
+gboolean panelview_cfg_move(PanelViewCfg *c, int item, int delta) {
+    if (!c || item < 0 || item >= PANELVIEW_ITEM_COUNT) return FALSE;
+    int pos = -1;
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+        if (c->order[i] == item) { pos = i; break; }
+    int nxt = pos + delta;
+    if (pos < 0 || nxt < 0 || nxt >= PANELVIEW_ITEM_COUNT) return FALSE;
+    int t = c->order[pos];
+    c->order[pos] = c->order[nxt];
+    c->order[nxt] = t;
+    return TRUE;
 }
 
 char *panelview_default_path(void) {
@@ -171,11 +187,32 @@ static void cfg_load(PanelViewModel *pv) {
             int n = json_get_int(root, "click_action");
             if (n == 0 || n == 1) pv->cfg.click_action = n;
         }
+        if (json_get(root, "lines")) {
+            int n = json_get_int(root, "lines");
+            if (n >= 1 && n <= 3) pv->cfg.lines = n;
+        }
+        if (json_get(root, "animate"))
+            pv->cfg.animate = json_get_bool(root, "animate") ? 1 : 0;
         const Json *show = json_get(root, "show");
         if (show) {
             for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
                 if (json_get(show, item_ids[i]))
                     pv->cfg.show[i] = json_get_bool(show, item_ids[i]) ? 1 : 0;
+        }
+        /* order：组件 id 的排列；校验是完整排列后才采用，否则沿用默认顺序 */
+        const Json *ord = json_get(root, "order");
+        if (ord && json_len(ord) == PANELVIEW_ITEM_COUNT) {
+            int tmp[PANELVIEW_ITEM_COUNT];
+            int seen[PANELVIEW_ITEM_COUNT];
+            memset(seen, 0, sizeof(seen));
+            gboolean ok = TRUE;
+            for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++) {
+                int id = panelview_item_from_id(json_str_value(json_at(ord, i)));
+                if (id < 0 || seen[id]) { ok = FALSE; break; }
+                seen[id] = 1;
+                tmp[i] = id;
+            }
+            if (ok) memcpy(pv->cfg.order, tmp, sizeof(tmp));
         }
         json_free(root);
     }
@@ -206,14 +243,22 @@ static void cfg_save(PanelViewModel *pv) {
         "  \"font_size\": %d,\n"
         "  \"font\": \"%s\",\n"
         "  \"color\": \"%s\",\n"
-        "  \"click_action\": %d\n}\n",
+        "  \"click_action\": %d,\n"
+        "  \"lines\": %d,\n"
+        "  \"animate\": %s,\n"
+        "  \"order\": [",
         sep_esc ? sep_esc : "",
         c->scroll ? "true" : "false",
         c->always_scroll ? "true" : "false",
         c->pause_hover ? "true" : "false",
         c->interval_ms, c->step_px, c->refresh_sec,
         c->font_size, font_esc ? font_esc : "",
-        c->color, c->click_action);
+        c->color, c->click_action, c->lines,
+        c->animate ? "true" : "false");
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+        g_string_append_printf(b, "%s\"%s\"", i ? ", " : "",
+                               panelview_item_id(c->order[i]));
+    g_string_append(b, "]\n}\n");
     g_free(sep_esc);
     g_free(font_esc);
     g_file_set_contents(pv->path, b->str, (gssize)b->len, NULL);
@@ -270,7 +315,19 @@ void panelview_set(PanelViewModel *pv, const PanelViewCfg *cfg) {
         pv->cfg.font_size = 0;
     if (pv->cfg.click_action < 0 || pv->cfg.click_action > 1)
         pv->cfg.click_action = 0;
+    if (pv->cfg.lines < 1 || pv->cfg.lines > 3) pv->cfg.lines = 1;
     if (!panelview_valid_color(pv->cfg.color)) pv->cfg.color[0] = 0;
+    /* 校验 order 是完整排列，非法则复位 */
+    int seen[PANELVIEW_ITEM_COUNT];
+    memset(seen, 0, sizeof(seen));
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++) {
+        int v = pv->cfg.order[i];
+        if (v < 0 || v >= PANELVIEW_ITEM_COUNT || seen[v]) {
+            for (int k = 0; k < PANELVIEW_ITEM_COUNT; k++) pv->cfg.order[k] = k;
+            break;
+        }
+        seen[v] = 1;
+    }
     cfg_save(pv);
 }
 

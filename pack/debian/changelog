@@ -1,3 +1,16 @@
+luntib (1.11.0-1) unstable; urgency=medium
+
+  * Panel 插件改用 xfce4-weather-plugin 范式：勾选的各项各自成为独立标签，
+    按自定义顺序逐条轮换，支持 1~3 行、平滑动画/整行步进与悬停暂停，
+    tooltip 换行列出全部条目；属性对话框重写为「显示内容与顺序」「滚动与外观」
+    两页，支持上下移调整标签次序。
+  * 修复 Panel 右键菜单：启用 XFCE 标准「属性…」入口，并新增「桌面浮窗
+    （常驻桌面）/ Panel 挂靠（自动隐藏）」单选切换与「打开藏汉双历主界面」。
+  * 提示语的作品/出处与作者分两行显示，作者前加「——」；出处/作者行字体
+    可单独设置，留空默认黑体（Noto Sans CJK SC / WenQuanYi Zen Hei）。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Fri, 25 Dec 2026 12:20:00 +0800
+
 luntib (1.10.0-1) unstable; urgency=medium
 
   * 新增原生 XFCE Panel 滚动插件（libluntib-panel.so + luntib-panel.desktop）：

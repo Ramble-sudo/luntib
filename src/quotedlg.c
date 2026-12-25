@@ -37,6 +37,7 @@ struct QuoteDlg {
     GtkWidget *unit_combo;    /* 更新单位：秒 / 分钟 / 小时 / 天 */
     GtkWidget *value_spin;    /* 更新数值：每 N 个时间单位换一条 */
     GtkWidget *font_entry;    /* 字体族，留空 = 默认 */
+    GtkWidget *meta_font_entry; /* 出处/作者行字体族，留空 = 默认黑体 */
     GtkWidget *size_spin;     /* 字号（px），0 = 默认 */
     GtkWidget *italic_check;  /* 是否斜体 */
     GtkWidget *mode_combo;    /* 显示模式：随机 / 按顺序 */
@@ -204,6 +205,8 @@ static void refresh_style_controls(QuoteDlg *d) {
     d->lock = TRUE;
     const QuotesStyle *st = quotes_get_style(d->q);
     gtk_entry_set_text(GTK_ENTRY(d->font_entry), st->font);
+    if (d->meta_font_entry)
+        gtk_entry_set_text(GTK_ENTRY(d->meta_font_entry), st->meta_font);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->size_spin), st->size);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->italic_check),
                                  st->italic ? TRUE : FALSE);
@@ -220,6 +223,13 @@ static void apply_style_from_controls(QuoteDlg *d, const char *msg) {
     char *trim = g_strstrip(g_strdup(st.font));
     snprintf(st.font, sizeof(st.font), "%s", trim);
     g_free(trim);
+    if (d->meta_font_entry) {
+        const char *mf = gtk_entry_get_text(GTK_ENTRY(d->meta_font_entry));
+        snprintf(st.meta_font, sizeof(st.meta_font), "%s", mf ? mf : "");
+        char *mtrim = g_strstrip(g_strdup(st.meta_font));
+        snprintf(st.meta_font, sizeof(st.meta_font), "%s", mtrim);
+        g_free(mtrim);
+    }
     st.size = (int)gtk_spin_button_get_value(GTK_SPIN_BUTTON(d->size_spin));
     st.italic = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->italic_check)) ? 1 : 0;
     quotes_set_style(d->q, &st);
@@ -990,6 +1000,27 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
     gtk_box_pack_start(GTK_BOX(srow), breset, FALSE, FALSE, 0);
 
     gtk_box_pack_start(GTK_BOX(cfg), srow, FALSE, FALSE, 0);
+
+    /* 出处/作者行字体：与正文分开，默认黑体（Noto Sans CJK SC） */
+    GtkWidget *mrow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *ml3 = gtk_label_new("出处 / 作者行");
+    gtk_widget_set_name(ml3, "qhead");
+    gtk_box_pack_start(GTK_BOX(mrow2), ml3, FALSE, FALSE, 0);
+    GtkWidget *mf_l = gtk_label_new("字体");
+    gtk_widget_set_name(mf_l, "qlabel");
+    gtk_box_pack_start(GTK_BOX(mrow2), mf_l, FALSE, FALSE, 4);
+    d->meta_font_entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->meta_font_entry),
+                                   "留空 = 默认黑体（Noto Sans CJK SC）");
+    gtk_entry_set_width_chars(GTK_ENTRY(d->meta_font_entry), 22);
+    gtk_widget_set_tooltip_text(d->meta_font_entry,
+        "作品/出处与「—— 作者」两行独立使用的字体；留空用黑体 Noto Sans CJK SC");
+    g_signal_connect(d->meta_font_entry, "changed", G_CALLBACK(on_font_changed), d);
+    gtk_box_pack_start(GTK_BOX(mrow2), d->meta_font_entry, FALSE, FALSE, 0);
+    GtkWidget *mnote = gtk_label_new("（作品/出处 与 —— 作者 分两行显示）");
+    gtk_widget_set_name(mnote, "qlabel");
+    gtk_box_pack_start(GTK_BOX(mrow2), mnote, FALSE, FALSE, 4);
+    gtk_box_pack_start(GTK_BOX(cfg), mrow2, FALSE, FALSE, 0);
 
     /* 第三行：显示模式 —— 随机 / 按顺序（顺序模式跨重启续播） */
     GtkWidget *mrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

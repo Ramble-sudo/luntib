@@ -834,7 +834,8 @@ static long quote_period_secs(Quotes *q) {
 /* 两个样式是否完全一致（字段逐个比，避免结构体 padding 干扰） */
 static gboolean quote_style_same(const QuotesStyle *a, const QuotesStyle *b) {
     return a->size == b->size && a->italic == b->italic &&
-           strcmp(a->font, b->font) == 0;
+           strcmp(a->font, b->font) == 0 &&
+           strcmp(a->meta_font, b->meta_font) == 0;
 }
 
 static void apply_quote_style(struct WidgetCtx *ctx) {
@@ -842,7 +843,7 @@ static void apply_quote_style(struct WidgetCtx *ctx) {
     const QuotesStyle *st = ctx->quotes ? quotes_get_style(ctx->quotes) : NULL;
 
     /* 样式没变就什么都不做：浮窗 30 秒一刷新，避免反复拼 CSS 字符串 */
-    static const QuotesStyle empty_style = { "", 0, 0 };
+    static const QuotesStyle empty_style = { "", 0, 0, "" };
     const QuotesStyle *cur = st ? st : &empty_style;
     if (ctx->quote_style_set && ctx->quote_css &&
         quote_style_same(&ctx->quote_style, cur)) return;
@@ -878,13 +879,28 @@ static void apply_quote_style(struct WidgetCtx *ctx) {
         g_string_append(s, "font-family: 'Noto Serif CJK SC', serif; ");
     g_string_append_printf(s, "font-size: %.1fpx; font-style: %s; }\n",
                            base, italic ? "italic" : "normal");
-    /* 出处 / 作者：同字体、略小字号，居中显示 */
+    /* 出处 / 作者行：与正文分开的独立字体，默认黑体，不做斜体 */
+    char mfam[96] = "";
+    if (st && st->meta_font[0]) {
+        size_t k = 0;
+        for (const char *p = st->meta_font; *p && k + 1 < sizeof(mfam); p++) {
+            if (*p == '\'' || *p == '"' || *p == ';' || *p == '{' ||
+                *p == '}' || *p == ',') continue;
+            mfam[k++] = *p;
+        }
+        mfam[k] = 0;
+        char *s2 = mfam;
+        while (*s2 == ' ') s2++;
+        memmove(mfam, s2, strlen(s2) + 1);
+        size_t l2 = strlen(mfam);
+        while (l2 && mfam[l2 - 1] == ' ') mfam[--l2] = 0;
+    }
     g_string_append_printf(s, "#wquotemeta { color: #9a8e7c; padding-top: 1px; "
                               "font-size: %.1fpx; font-style: normal; ", ms);
-    if (fam[0])
-        g_string_append_printf(s, "font-family: '%s', 'Noto Serif CJK SC', serif; ", fam);
+    if (mfam[0])
+        g_string_append_printf(s, "font-family: '%s', 'Noto Sans CJK SC', sans-serif; ", mfam);
     else
-        g_string_append(s, "font-family: 'Noto Serif CJK SC', serif; ");
+        g_string_append(s, "font-family: 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', sans-serif; ");
     g_string_append(s, "}\n");
 
     if (ctx->quote_css_text && strcmp(ctx->quote_css_text, s->str) == 0) {
@@ -1071,14 +1087,14 @@ static gchar *format_quote_text(const char *q, gboolean plain) {
     return g_strdup_printf("“%s”", q);
 }
 
-/* 组装出处（作品/标题/典籍）与作者，居中显示在正文下方 */
-static gchar *format_quote_meta(const char *source, const char *author) {
+/* 作品/出处与作者各占一行，作者行前加「——」，居中显示在正文下方 */
+gchar *widget_format_quote_meta(const char *source, const char *author) {
     gboolean hs = source && source[0];
     gboolean ha = author && author[0];
     if (!hs && !ha) return g_strdup("");
-    if (hs && ha) return g_strdup_printf("《%s》 · %s", source, author);
+    if (hs && ha) return g_strdup_printf("《%s》\n—— %s", source, author);
     if (hs) return g_strdup_printf("《%s》", source);
-    return g_strdup(author);
+    return g_strdup_printf("—— %s", author);
 }
 
 /* 把一条提示语及其出处/作者写到挂件上；空串则隐藏整块提示语区域 */
@@ -1249,7 +1265,7 @@ void widget_refresh(GtkWidget *win) {
             else {
                 char *q = NULL, *src = NULL, *aut = NULL;
                 q = quotes_pick_ex(ctx->quotes, &src, &aut);
-                gchar *meta = format_quote_meta(src, aut);
+                gchar *meta = widget_format_quote_meta(src, aut);
                 show_quote_text(ctx, q ? q : "", meta);
                 g_free(meta);
                 free(q); free(src); free(aut);
@@ -1778,7 +1794,7 @@ static void on_menu_quote_next(GtkMenuItem *i, gpointer data) {
     quotes_rotate(ctx->quotes);
     char *q = NULL, *src = NULL, *aut = NULL;
     q = quotes_pick_ex(ctx->quotes, &src, &aut);
-    gchar *meta = format_quote_meta(src, aut);
+    gchar *meta = widget_format_quote_meta(src, aut);
     show_quote_text(ctx, q ? q : "", meta);
     g_free(meta);
     free(q); free(src); free(aut);

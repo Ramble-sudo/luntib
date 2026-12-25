@@ -665,6 +665,16 @@ int main(int argc, char **argv) {
             st.size = 999;
             quotes_set_style(q, &st);
             CHECK(quotes_get_style(q)->size == 0, "越界字号被拒绝并归零(默认)");
+            /* 出处/作者行独立字体：留空表示默认黑体 */
+            CHECK(quotes_get_style(q)->meta_font[0] == 0,
+                  "出处/作者行默认留空（浮窗按默认黑体渲染）");
+            snprintf(st.meta_font, sizeof(st.meta_font), "WenQuanYi Zen Hei");
+            quotes_set_style(q, &st);
+            CHECK(strcmp(quotes_get_style(q)->meta_font, "WenQuanYi Zen Hei") == 0,
+                  "出处/作者行字体可独立设置");
+            st.meta_font[0] = 0;
+            quotes_set_style(q, &st);
+            CHECK(quotes_get_style(q)->meta_font[0] == 0, "独立字体可清空恢复默认黑体");
         }
 
         /* ---- 多行条目 + 频率/样式一起落盘重读 ---- */
@@ -675,6 +685,7 @@ int main(int argc, char **argv) {
             QuotesStyle st;
             memset(&st, 0, sizeof(st));
             snprintf(st.font, sizeof(st.font), "Noto Serif CJK SC");
+            snprintf(st.meta_font, sizeof(st.meta_font), "Noto Sans CJK SC");
             st.size = 13;
             st.italic = 1;
             quotes_set_style(q, &st);
@@ -686,7 +697,9 @@ int main(int argc, char **argv) {
                   quotes_get_value(q3) == 5, "重读后频率仍为每 5 分钟");
             CHECK(strcmp(quotes_get_style(q3)->font, "Noto Serif CJK SC") == 0 &&
                   quotes_get_style(q3)->size == 13 &&
-                  quotes_get_style(q3)->italic == 1, "重读后样式一致");
+                  quotes_get_style(q3)->italic == 1 &&
+                  strcmp(quotes_get_style(q3)->meta_font, "Noto Sans CJK SC") == 0,
+                  "重读后样式与出处/作者独立字体一致");
             int gi4 = -1;
             for (int i = 0; i < quotes_group_count(q3); i++)
                 if (strcmp(quotes_group_name(q3, i), "诗词多行") == 0) gi4 = i;
@@ -1208,6 +1221,21 @@ int main(int argc, char **argv) {
         free(txt); free(src); free(aut);
         quotes_set_mode(q2, QUOTES_MODE_RANDOM);
         CHECK(quotes_get_mode(q2) == QUOTES_MODE_RANDOM, "可切回随机显示");
+
+        char *m = widget_format_quote_meta("水调歌头", "苏轼");
+        CHECK(m && strcmp(m, "《水调歌头》\n—— 苏轼") == 0,
+              "作品与作者分两行，作者前用「——」");
+        free(m);
+        m = widget_format_quote_meta("水调歌头", NULL);
+        CHECK(m && strcmp(m, "《水调歌头》") == 0, "仅有作品时只显示《作品》");
+        free(m);
+        m = widget_format_quote_meta("", "苏轼");
+        CHECK(m && strcmp(m, "—— 苏轼") == 0, "仅有作者时显示「—— 作者」");
+        free(m);
+        m = widget_format_quote_meta(NULL, NULL);
+        CHECK(m && m[0] == 0, "作品与作者皆空时返回空串");
+        free(m);
+
         quotes_free(q); quotes_free(q2);
         g_unlink(qp);
     }
