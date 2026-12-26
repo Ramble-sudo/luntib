@@ -296,6 +296,56 @@ static void apply_saved_size(GtkWidget *win) {
     gtk_window_resize(GTK_WINDOW(win), w, h);
 }
 
+/* 按给定期望宽度递归测量一棵控件树所需的真实高度。
+ *
+ * GTK3 的竖向 GtkBox 属于 WIDTH_FOR_HEIGHT 请求模式：直接对 inner_box 调
+ * gtk_widget_get_preferred_height_for_width 时，GTK 会忽略传入宽度，改按
+ * 子控件的最小宽度（提示语 GtkLabel 的 width_chars≈22，仅约 132px）折行，
+ * 把多行藏文/长诗词虚撑出几十像素。于是 fit_window_height 算出的目标虚高，
+ * 浮窗底部留下大块空白，且内容变短时也缩不回去。
+ *
+ * 这里显式把宽度沿容器一路下传到真正会折行的叶子（GtkLabel），竖向累加、
+ * 横向取最大，并按 CSS padding / margin / box spacing 补齐，得到与真实宽度
+ * 一致的内容高度。叶子 preferred height 已含自身 CSS padding，不重复累加。 */
+static gint measure_height_for_width(GtkWidget *w, gint width) {
+    if (!w || !gtk_widget_get_visible(w)) return 0;
+    if (width < 1) width = 1;
+    gint mt = gtk_widget_get_margin_top(w);
+    gint mb = gtk_widget_get_margin_bottom(w);
+
+    GtkStyleContext *sc = gtk_widget_get_style_context(w);
+    GtkBorder pad = {0, 0, 0, 0};
+    if (sc)
+        gtk_style_context_get_padding(sc, gtk_style_context_get_state(sc), &pad);
+
+    if (GTK_IS_BOX(w)) {
+        gint avail = MAX(1, width - pad.left - pad.right);
+        gint sp = gtk_box_get_spacing(GTK_BOX(w));
+        gboolean vert = gtk_orientable_get_orientation(GTK_ORIENTABLE(w)) ==
+                        GTK_ORIENTATION_VERTICAL;
+        gint sum = 0, maxc = 0, n = 0;
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList *l = ch; l; l = l->next) {
+            GtkWidget *c = GTK_WIDGET(l->data);
+            if (!gtk_widget_get_visible(c)) continue;
+            gint h = measure_height_for_width(c, avail);
+            if (vert) {
+                if (n++) sum += sp;
+                sum += h;
+            } else {
+                if (h > maxc) maxc = h;
+                n++;
+            }
+        }
+        g_list_free(ch);
+        return (vert ? sum : maxc) + pad.top + pad.bottom + mt + mb;
+    }
+
+    gint mn = 0, na = 0;
+    gtk_widget_get_preferred_height_for_width(w, width, &mn, &na);
+    return MAX(mn, na) + mt + mb;
+}
+
 /* 按当前内容求浮窗自然高度：宽度沿用当前窗口宽度，外加边框与阴影余量。
  * 内容（提示语行数、待办条数、节日提醒）变少时用它收缩窗口，避免下方空白累积。 */
 static gint natural_height(GtkWidget *win) {
@@ -305,11 +355,9 @@ static gint natural_height(GtkWidget *win) {
     if (w <= 1) w = 208;
     gint content_w = w - 6;   /* 左右边框 2px + 左侧藏红条 3px + 1px 余量 */
     if (content_w < 100) content_w = 100;
-    gint min_h = 0, nat_h = 0;
+    gint target = 6;          /* 上下边框 2px + 阴影/余量 4px */
     if (ctx && ctx->inner_box)
-        gtk_widget_get_preferred_height_for_width(ctx->inner_box, content_w,
-                                                  &min_h, &nat_h);
-    gint target = MAX(min_h, nat_h) + 6;
+        target += measure_height_for_width(ctx->inner_box, content_w);
     if (target < WIDGET_MIN_H) target = WIDGET_MIN_H;
     if (target > WIDGET_MAX_H) target = WIDGET_MAX_H;
     return target;

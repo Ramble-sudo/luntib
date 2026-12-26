@@ -1318,6 +1318,50 @@ int main(int argc, char **argv) {
         widgetstyle_set_opacity(ws4, 0.94);
         widgetstyle_free(ws4);
         widget_refresh(w);
+
+        /* 复现真机多行藏文+出处场景（auto_height=1、宽 196、记住高度 285），
+         * 验证 auto_height 贴合后窗口无多余空白：竖向 GtkBox 的
+         * WIDTH_FOR_HEIGHT 曾把多行藏文按最小宽度折行虚撑约 70px。 */
+        {
+            gchar *p = pos_file();
+            g_file_set_contents(p, "300,200,196,285,1\n", -1, NULL);
+            g_free(p);
+            GtkWidget *wlong = widget_create(e, NULL, NULL);
+            widget_show(wlong);
+            pump();
+            GtkWidget *ql = find_by_name(wlong, "wquote");
+            GtkWidget *qml = find_by_name(wlong, "wquotemeta");
+            if (ql && qml) {
+                /* 直接把真机那条多行藏文与出处写到浮窗上并触发贴合 */
+                gtk_label_set_text(GTK_LABEL(ql),
+                    "ཕྱི་རོལ་གྱི་རྐྱེན་ལ་བརྟེན་ནས་སྐྱིད་སྡུག་འོང་བ་མིན་པར།\n"
+                    "རང་སེམས་ཇི་ལྟར་བལྟ་བ་ལ་རག་ལས།\n"
+                    "སེམས་ཞི་ན་ཡུལ་ཀུན་བདེ་བར་སྣང་།");
+                gtk_label_set_text(GTK_LABEL(qml),
+                    "《ཞི་བདེ་ནི་སེམས་ལ་རག་ལས།》\n—— མི་ཚེའི་བསླབ་བྱ");
+                gtk_widget_set_visible(qml, TRUE);
+            }
+            widget_refresh(wlong);
+            pump();
+            gint ww = 0, hh = 0;
+            gtk_window_get_size(GTK_WINDOW(wlong), &ww, &hh);
+            GtkWidget *inner = find_by_name(wlong, "inner");
+            gint content = 0;
+            if (inner) {
+                GList *ch = gtk_container_get_children(GTK_CONTAINER(inner));
+                for (GList *l = ch; l; l = l->next) {
+                    GtkWidget *c = GTK_WIDGET(l->data);
+                    if (gtk_widget_get_visible(c))
+                        content += gtk_widget_get_allocated_height(c);
+                }
+                g_list_free(ch);
+            }
+            printf("     真机多行藏文场景：窗口 %dx%d，可见块高和=%d（+内边距约28）\n",
+                   ww, hh, content);
+            CHECK(hh - (content + 28) <= 24,
+                  "自动贴合后窗口底部无多余空白（虚高不超过 24px）");
+            gtk_widget_destroy(wlong);
+        }
     }
 
     printf("\n[T] 提示语分类、作品/作者与顺序续播\n");

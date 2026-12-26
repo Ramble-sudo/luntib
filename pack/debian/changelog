@@ -1,3 +1,11 @@
+luntib (1.11.8-1) unstable; urgency=medium
+
+  * 修复自动贴合内容高度仍留空白：natural_height 改用递归测量的
+    measure_height_for_width，把宽度下传到会折行的叶子控件，绕开竖向 GtkBox
+    WIDTH_FOR_HEIGHT 忽略宽度导致的约 70px 虚高。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 26 Dec 2026 13:37:03 +0800
+
 luntib (1.11.7-1) unstable; urgency=medium
 
   * 配置窗口与菜单统一命名为「桌面浮窗配置」，清理用户可见的「挂件」旧称。

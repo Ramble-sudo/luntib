@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.11.7
+Version:        1.11.8
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,11 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.8-1
+- 修复自动贴合内容高度仍留空白：natural_height 改用递归测量的
+  measure_height_for_width，把宽度下传到会折行的叶子控件，绕开竖向 GtkBox
+  WIDTH_FOR_HEIGHT 忽略宽度导致的约 70px 虚高。
+
 * Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.7-1
 - 配置窗口与菜单统一命名为「桌面浮窗配置」，清理用户可见的「挂件」旧称。
 - 修复定时内容刷新打断超长走马灯：内容未变时保留轮换/滚动进度，刷新挂起到
