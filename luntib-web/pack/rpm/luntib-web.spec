@@ -1,6 +1,3 @@
-* Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.0-1
-- 跟随桌面版同步版本号，网页版功能无改动。
-
 Name:           luntib-web
 Version:        1.12.0
 Release:        1%{?dist}

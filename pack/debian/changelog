@@ -9,7 +9,7 @@ luntib (1.12.0-1) unstable; urgency=medium
 
  -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 26 Dec 2026 22:10:00 +0800
 
-luntib (1.12.0-1) unstable; urgency=medium
+luntib (1.11.9-1) unstable; urgency=medium
 
   * 面板插件版本号可见、可核查，与主程序走 src/version.h 单一真源同步升级：
     libluntib-panel.so 内嵌版本串、右键「关于面板插件 <版本>」显示已加载模块
