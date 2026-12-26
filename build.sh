@@ -197,7 +197,7 @@ test)
 
     echo ""
     echo "===== 4. 挂件行为 ====="
-    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c src/theme.c src/feststyle.c src/widgetstyle.c src/iconstyle.c src/jieqi.c src/todo.c src/tododlg.c src/todoview.c
+    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c src/theme.c src/feststyle.c src/widgetstyle.c src/iconstyle.c src/jieqi.c src/todo.c src/tododlg.c src/todoview.c src/panelview.c
     run_gui_test test_widget
 
     echo ""

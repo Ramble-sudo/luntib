@@ -3,6 +3,7 @@
  */
 #include "engine.h"
 #include "widget.h"
+#include "panelview.h"
 #include "quotes.h"
 #include "quotedlg.h"
 #include "feststyle.h"
@@ -199,6 +200,27 @@ int main(int argc, char **argv) {
     printf("     切回桌面浮窗后位置: (%d, %d)\n", xr, yr);
     CHECK(xr == 640 && yr == 220,
           "面板挂靠切回桌面浮窗恢复到切换前位置 (640,220)");
+
+    printf("\n[2d] 单一模式入口 widget_set_panel_mode（显示=桌面浮窗、隐藏=面板挂靠）\n");
+    {
+        gchar *pvpath = g_build_filename(g_get_user_config_dir(), "luntib",
+                                         "panelview.json", NULL);
+        widget_set_panel_mode(TRUE);   /* 隐藏＝面板挂靠 */
+        pump();
+        CHECK(!gtk_widget_get_visible(w), "widget_set_panel_mode(TRUE) 隐藏浮窗");
+        PanelViewModel *pv = panelview_new(pvpath);
+        CHECK(pv && panelview_get(pv)->click_action == 1,
+              "隐藏浮窗同步写 click_action=1（面板挂靠）");
+        panelview_free(pv);
+        widget_set_panel_mode(FALSE);  /* 显示＝桌面浮窗 */
+        pump();
+        CHECK(gtk_widget_get_visible(w), "widget_set_panel_mode(FALSE) 显示浮窗");
+        pv = panelview_new(pvpath);
+        CHECK(pv && panelview_get(pv)->click_action == 0,
+              "显示浮窗同步写 click_action=0（桌面浮窗）");
+        panelview_free(pv);
+        g_free(pvpath);
+    }
 
     printf("\n[3] 位置记忆 —— 失效坐标自动回退\n");
     write_pos(99999, 99999);      /* 屏幕外 */
@@ -1024,11 +1046,11 @@ int main(int argc, char **argv) {
         g_vis_calls = 0;
         widget_hide(w);
         CHECK(!gtk_widget_get_visible(w) && g_vis_calls == 1 && !g_last_visible,
-              "右键隐藏挂件后通知托盘同步（可见性回调 FALSE）");
+              "右键隐藏浮窗后通知托盘同步（可见性回调 FALSE）");
         widget_show(w);
         pump();
         CHECK(gtk_widget_get_visible(w) && g_last_visible,
-              "托盘恢复挂件后通知同步（可见性回调 TRUE）");
+              "托盘恢复浮窗后通知同步（可见性回调 TRUE）");
         widget_set_visibility_cb(NULL, NULL);
     }
 

@@ -18,6 +18,7 @@ typedef struct {
     int show_tibetan;   /* 藏历行 */
     int show_fest;      /* 节日行 */
     int show_bg;        /* 背景纹样 */
+    int week_start;     /* 每周第一天：0=周日、1=周一、6=周六，默认 0 */
     char theme[24];     /* 配色主题 id */
     int bg_group;       /* 背景纹样组：0=自动轮换，1..3=指定组 */
     int bg_pick;        /* 组内固定第几张：-1=按日期轮换，0..7=手动指定 */

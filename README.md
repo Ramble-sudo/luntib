@@ -168,45 +168,45 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.11.4-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.11.4-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.11.5-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.11.5-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.11.4/luntib-1.11.4-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.11.4/luntib-1.11.4-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.11.5/luntib-1.11.5-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.11.5/luntib-1.11.5-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.11.4-x86_64.AppImage
-./luntib-1.11.4-x86_64.AppImage
+chmod +x luntib-1.11.5-x86_64.AppImage
+./luntib-1.11.5-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.11.4-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.11.4-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.11.4-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.11.5-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.11.5-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.11.5-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：发行版原生包（推荐，自动装依赖）
 
 原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、xfce4-panel、duktape 等依赖会自动装好**，
 并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
-`v1.11.4` 同时发布，可一起装。
+`v1.11.5` 同时发布，可一起装。
 
 | 发行版 | 安装命令 | 依赖怎么来 |
 | --- | --- | --- |
 | Arch / Manjaro | `yay -S luntib luntib-web` | PKGBUILD `depends` → pacman 自动装 |
-| Debian / Ubuntu | `sudo apt install ./luntib_1.11.4-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
-| Fedora | `sudo dnf install ./luntib-1.11.4-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
-| openSUSE | `sudo zypper install ./luntib-1.11.4-1.x86_64.rpm` | 同上 |
+| Debian / Ubuntu | `sudo apt install ./luntib_1.11.5-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
+| Fedora | `sudo dnf install ./luntib-1.11.5-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
+| openSUSE | `sudo zypper install ./luntib-1.11.5-1.x86_64.rpm` | 同上 |
 
 打包配方在 [`pack/`](pack/README.md)（含各发行版的构建步骤与 AUR 提交说明）。
 想要免安装、不动系统的用户仍可用上面的 AppImage / .run。
@@ -244,21 +244,24 @@ sudo ./build.sh install-panel  # 安装 XFCE Panel 插件（.so + .desktop 到�
 「显示类别小图标」总开关共同生效）。默认按最长标签请求宽度、文字水平静止并
 加省略号；若在「显示框长度 (px)」里设定固定长度（20~1200px，0=自动），超出该
 长度的单条内容会在框内**从右往左以走马灯滚动**（图标固定、文字只在图标右侧
-滚动，不遮挡图标）。
+滚动，不遮挡图标），滚动快慢可在「上下替换与外观 → 走马灯速度 (px/帧)」
+调节（1~20，默认 4，越大越快）。
 鼠标悬停 tooltip 列出全部条目。内容覆盖公历/农历/藏历月日、农历与藏历传统节日、
 二十四节气、汉传佛教节日与每月斋日、藏传佛教殊胜日、生日/纪念日、临近节日、提示语、
 今日待办等，颜色沿用「显示与历法」里的类别样式（与浮窗、主界面完全一致）。
 
 - **左键**：按配置打开主界面，或在紧贴 Panel 的位置打开桌面浮窗（再点收起）。
-- **与桌面浮窗的关系**：显示方式设为「面板挂靠」时，桌面浮窗平时自动隐藏，
-  由面板左键按需弹出，避免两处同时显示重复内容；若需回到常驻浮窗，在托盘菜单勾选
-  「显示桌面浮窗」，或在右键菜单/属性里切回「桌面浮窗」。浮窗始终只有
-  一个窗口实例，不会与面板各自生成第二个浮窗，切回桌面浮窗时恢复到切换前的位置。
+- **与桌面浮窗的关系（单一真源）**：**显示浮窗即「桌面浮窗」，隐藏浮窗即「面板挂靠」**。
+  处于面板挂靠时浮窗常驻位置被冻结、窗口隐藏，由面板左键按需临时弹出/收起
+  （不算切换模式）；托盘「显示桌面浮窗」、浮窗右键「隐藏浮窗」、主界面顶栏单选
+  与面板右键单选都经同一入口同步 `click_action`、浮窗显隐与托盘勾选，
+  切回桌面浮窗时恢复到切换前的位置。浮窗始终只有一个窗口实例，不会与面板
+  各自生成第二个浮窗。
 - **右键菜单**：
   - **属性…**：两页配置——「显示内容与顺序」逐项勾选、逐项开关圆形小图标并用
-    `↑`/`↓` 调整标签次序，「上下替换与外观」调行数/显示框长度/类别小图标总开关/
-    替换动画/显示时长/替换速度/字号/字体族/统一颜色/tooltip 分隔符/浮窗显示方式；
-    对话框配色与主界面同源。也可在主程序
+    `↑`/`↓` 调整标签次序，「上下替换与外观」调行数/显示框长度/走马灯速度/
+    类别小图标总开关/替换动画/显示时长/替换速度/字号/字体族/统一颜色/
+    tooltip 分隔符/浮窗显示方式；对话框配色与主界面同源。也可在主程序
     「系统设置 → Panel 插件」页配置，两处共享
     `~/.config/luntib/panelview.json`，改动即时生效。
   - **桌面浮窗 / 面板挂靠**：单选切换浮窗展示形式；
@@ -289,10 +292,10 @@ sudo ./build.sh install-panel  # 安装 XFCE Panel 插件（.so + .desktop 到�
 | 顶栏朱红三角 | 始终按天翻上一 / 下一日 |
 | `Page Up` `Page Down` | 同上 |
 | `T` 或 `Home` | 回到今天 |
-| 右上角「桌面浮窗 / 面板挂靠」图标 | 显示 / 隐藏桌面浮窗，并打开浮窗配置；原生 XFCE 面板插件见上文 |
+| 右上角「桌面浮窗 / 面板挂靠」图标 | 「桌面浮窗（显示浮窗）」/「面板挂靠（隐藏浮窗）」单选切换模式，并含面板插件属性入口；原生 XFCE 面板插件见上文 |
 | `☰ → 月/周/日视图` | 切换视图模式 |
 | `☰ → 显示详情栏` | 折叠 / 展开右侧详情（日视图下自动收起） |
-| `☰ → 系统设置 → 显示与历法` | 农历/藏历与 6 类节日显隐、月周日视图、详情栏开关、公历/农历/藏历字体字号颜色、当日详情独立字体字号 |
+| `☰ → 系统设置 → 显示与历法` | 每周第一天（周日/周一/周六，月视图与周视图同步）、开机启动及是否显示主界面、农历/藏历与 6 类节日显隐、月周日视图、详情栏开关、公历/农历/藏历字体字号颜色、当日详情独立字体字号 |
 | `☰ → 系统设置 → 主题与背景` | 四套配色、背景开关、图形组（自动轮换/一/二/三）、上一张/下一张、自定义图片、恢复自动轮换 |
 | `☰ → 浮窗（挂件）配置` | 浮窗各信息块与小图标显示开关、11 个组件独立字体/字号/颜色（留空继承主界面）、三类任务颜色与期限样式 |
 | `☰ → 节日管理` | 打开节日管理（自定义 / 内置 / 类别管理 / 配置） |
@@ -519,7 +522,7 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
 - 首次运行会联网取 AppImage runtime 并缓存到 `build/runtime-x86_64`，之后离线可用；
   若下载被网络中断，可手动把 runtime 放到该路径后重跑 `./pack.sh`
 - `./pack.sh --no-deps` 不打包系统库，体积小很多，但目标机须自备 GTK3
-- 版本号走环境变量：`VER=1.11.4 ./pack.sh`
+- 版本号走环境变量：`VER=1.11.5 ./pack.sh`
 
 ### 目录
 

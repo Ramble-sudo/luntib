@@ -18,6 +18,7 @@
 #include "jieqi.h"
 #include "todoview.h"
 #include "tododlg.h"
+#include "panelview.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -684,6 +685,33 @@ void widget_set_managed_mode(gboolean managed) {
             g_free(path);
         }
         memset(&g_near_req, 0, sizeof(g_near_req));
+    }
+}
+
+/* 单一真源的模式切换：panel_mode=FALSE=桌面浮窗（常驻显示），
+ * TRUE=面板挂靠（隐藏浮窗，由 Panel 左键按需弹出/收起）。
+ * 统一写 panelview.json 的 click_action、冻结/恢复常驻位置、显隐浮窗，
+ * 并借 widget_show/hide 的 g_vis_cb 同步托盘勾选。所有入口（顶栏、托盘、
+ * 浮窗右键、D-Bus PanelAttached）都应调用本函数，避免多份状态不同步。 */
+void widget_set_panel_mode(gboolean panel_mode) {
+    panel_mode = panel_mode ? TRUE : FALSE;
+    PanelViewModel *pv = panelview_new(NULL);
+    if (pv) {
+        PanelViewCfg cfg = *panelview_get(pv);
+        int want = panel_mode ? 1 : 0;
+        if (cfg.click_action != want) {
+            cfg.click_action = want;
+            panelview_set(pv, &cfg);
+        }
+        panelview_free(pv);
+    }
+    widget_set_managed_mode(panel_mode);
+    GtkWidget *win = last_live_widget();
+    if (!win) return;
+    if (panel_mode) {
+        if (gtk_widget_get_visible(win)) widget_hide(win);
+    } else {
+        if (!gtk_widget_get_visible(win)) widget_show(win);
     }
 }
 
@@ -1468,7 +1496,42 @@ static void drop_legacy_autostart(void) {
     g_free(old);
 }
 
-static gboolean autostart_enabled(void) {
+/* 从自启动 desktop 的 Exec= 行判断是否带 --show（开机时是否显示主界面） */
+static gboolean autostart_text_shows_main(const char *text) {
+    if (!text) return FALSE;
+    gchar **lines = g_strsplit(text, "\n", -1);
+    gboolean show = FALSE;
+    for (int i = 0; lines[i]; i++) {
+        if (g_str_has_prefix(lines[i], "Exec=")) {
+            show = strstr(lines[i], "--show") != NULL;
+            break;
+        }
+    }
+    g_strfreev(lines);
+    return show;
+}
+
+/* 生成自启动 desktop 内容；show_main=TRUE 时 Exec 带 --show，
+ * FALSE 时开机只驻留托盘 / 桌面浮窗，不弹出主界面。 */
+static gchar *autostart_build_content(gboolean show_main) {
+    gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+    gchar *content = g_strdup_printf(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=藏汉双历\n"
+        "Name[zh_CN]=藏汉双历\n"
+        "Comment=桌面农历藏历与节日提醒\n"
+        "Exec=%s%s\n"
+        "Icon=luntib\n"
+        "Terminal=false\n"
+        "Categories=Utility;Calendar;\n"
+        "X-GNOME-Autostart-enabled=true\n",
+        exe ? exe : "luntib", show_main ? " --show" : "");
+    g_free(exe);
+    return content;
+}
+
+gboolean widget_autostart_enabled(void) {
     drop_legacy_autostart();
     gchar *p = autostart_path();
     gboolean on = g_file_test(p, G_FILE_TEST_EXISTS);
@@ -1476,33 +1539,43 @@ static gboolean autostart_enabled(void) {
     return on;
 }
 
-static void autostart_toggle(void) {
+gboolean widget_autostart_show_main(void) {
+    drop_legacy_autostart();
     gchar *p = autostart_path();
-    if (autostart_enabled()) {
+    gchar *txt = NULL;
+    gboolean show = FALSE;
+    if (g_file_get_contents(p, &txt, NULL, NULL))
+        show = autostart_text_shows_main(txt);
+    g_free(txt);
+    g_free(p);
+    return show;
+}
+
+static void autostart_write(gboolean show_main) {
+    gchar *p = autostart_path();
+    gchar *dir = g_path_get_dirname(p);
+    g_mkdir_with_parents(dir, 0700);
+    gchar *content = autostart_build_content(show_main);
+    g_file_set_contents(p, content, -1, NULL);
+    g_free(content);
+    g_free(dir);
+    g_free(p);
+}
+
+void widget_autostart_set_enabled(gboolean on) {
+    if (!on) {
+        gchar *p = autostart_path();
         g_unlink(p);
         g_free(p);
         return;
     }
-    gchar *exe = g_file_read_link("/proc/self/exe", NULL);
-    gchar *dir = g_path_get_dirname(p);
-    g_mkdir_with_parents(dir, 0700);
-    gchar *content = g_strdup_printf(
-        "[Desktop Entry]\n"
-        "Type=Application\n"
-        "Name=藏汉双历\n"
-        "Name[zh_CN]=藏汉双历\n"
-        "Comment=桌面农历藏历与节日提醒\n"
-        "Exec=%s\n"
-        "Icon=luntib\n"
-        "Terminal=false\n"
-        "Categories=Utility;Calendar;\n"
-        "X-GNOME-Autostart-enabled=true\n",
-        exe ? exe : "luntib");
-    g_file_set_contents(p, content, -1, NULL);
-    g_free(content);
-    g_free(dir);
-    g_free(exe);
-    g_free(p);
+    /* 重新打开自启时保留原先的「开机显示主界面」选择 */
+    autostart_write(widget_autostart_show_main());
+}
+
+void widget_autostart_set_show_main(gboolean show) {
+    /* 直接写 desktop：即使此前未开启自启，勾选「开机显示主界面」也等于启用自启 */
+    autostart_write(show);
 }
 
 /* ---------- 每日待办 ---------- */
@@ -1782,7 +1855,7 @@ static void on_menu_panel(GtkMenuItem *i, gpointer data) {
 
 static void on_menu_autostart(GtkMenuItem *i, gpointer data) {
     (void)i; (void)data;
-    autostart_toggle();
+    widget_autostart_set_enabled(!widget_autostart_enabled());
 }
 
 static void on_menu_reset(GtkMenuItem *i, gpointer data) {
@@ -1893,11 +1966,12 @@ void widget_set_quit_cb(WidgetQuitFn fn, gpointer data) {
     g_quit_data = data;
 }
 
-/* 隐藏浮窗：走统一隐藏路径，同步托盘菜单「显示桌面浮窗」勾选（见 tray.c） */
+/* 隐藏浮窗：按「隐藏即面板挂靠」统一切到面板挂靠模式（写 click_action、
+ * 冻结常驻位置、隐藏浮窗并同步托盘勾选），与顶栏/托盘/Panel 右键一致。 */
 static void on_menu_hide(GtkMenuItem *i, gpointer data) {
     (void)i;
-    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
-    widget_hide(ctx->window);
+    (void)data;
+    widget_set_panel_mode(TRUE);
 }
 
 /* 置顶开关（永远显示在其它窗口之上）。
@@ -2007,7 +2081,7 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
     GtkWidget *ck = gtk_check_menu_item_new_with_label("开机自动启动");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ck), autostart_enabled());
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ck), widget_autostart_enabled());
     g_signal_connect(ck, "activate", G_CALLBACK(on_menu_autostart), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), ck);
 
@@ -2046,7 +2120,7 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     g_signal_connect(ck3, "toggled", G_CALLBACK(on_menu_sticky), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), ck3);
 
-    it = gtk_menu_item_new_with_label("隐藏挂件（托盘可恢复）");
+    it = gtk_menu_item_new_with_label("隐藏浮窗（托盘可恢复）");
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_hide), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 

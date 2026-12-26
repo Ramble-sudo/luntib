@@ -57,6 +57,7 @@ struct MainWin {
     Engine *engine;
     GtkWidget *win;
     GtkWidget *grid;          /* 月历网格容器 */
+    GtkWidget *week_head;     /* 月视图顶部星期表头（随每周第一天重排） */
     GtkWidget *gridwrap;      /* 网格 + 背景叠层的容器（背景画在它上面） */
     GtkWidget *detail_box;    /* 右侧详情容器 */
     GtkWidget *ym_label;      /* "2026 年 12 月" */
@@ -1260,6 +1261,25 @@ void mainwin_style_changed(MainWin *mw) {
 }
 
 
+/* 月视图星期表头：列 i 对应实际星期 (week_start + i) % 7，
+ * 周末（周六/周日）按实际星期标 .we，随「每周第一天」设置重排。 */
+static void rebuild_month_head(MainWin *mw) {
+    if (!mw->week_head) return;
+    mainwin_clear_box(mw->week_head);
+    static const char *WN[] = {"日", "一", "二", "三", "四", "五", "六"};
+    int ws = CLAMP(mw->view.week_start, 0, 6);
+    for (int i = 0; i < 7; i++) {
+        int wd = (ws + i) % 7;
+        GtkWidget *l = gtk_label_new(WN[wd]);
+        gtk_widget_set_halign(l, GTK_ALIGN_START);
+        gtk_widget_set_margin_start(l, 6);
+        if (wd == 0 || wd == 6)
+            gtk_style_context_add_class(gtk_widget_get_style_context(l), "we");
+        gtk_grid_attach(GTK_GRID(mw->week_head), l, i, 0, 1, 1);
+    }
+    gtk_widget_show_all(mw->week_head);
+}
+
 static void rebuild_grid(MainWin *mw) {
     mainwin_clear_box(mw->grid);
     /* 分片预热还没结束：保持空白，等 warm_tick 收尾后 load_month_now 会再调回来，
@@ -1275,8 +1295,10 @@ static void rebuild_grid(MainWin *mw) {
     const Json *days = json_get(mw->month_data, "days");
     if (nd <= 0 || json_len(days) < nd) nd = json_len(days);
 
-    /* 前导空白格，让 1 号落在正确的星期列 */
-    for (int i = 0; i < fw; i++) {
+    /* 前导空白格，让 1 号落在以「每周第一天」为起点的正确列 */
+    int ws = CLAMP(mw->view.week_start, 0, 6);
+    int lead = (fw - ws + 7) % 7;
+    for (int i = 0; i < lead; i++) {
         GtkWidget *e = gtk_label_new("");
         gtk_widget_set_size_request(e, 1, 1);
         gtk_grid_attach(GTK_GRID(mw->grid), e, i, 0, 1, 1);
@@ -1285,7 +1307,7 @@ static void rebuild_grid(MainWin *mw) {
     for (int i = 0; i < nd; i++) {
         const Json *day = json_at(days, i);
         if (!day) break;
-        int cell = fw + i;
+        int cell = lead + i;
 
         GtkWidget *btn = gtk_button_new();
         gtk_widget_set_name(btn, "cell");
@@ -1359,10 +1381,11 @@ static void rebuild_week(MainWin *mw) {
     if (!mw->week_grid) return;
     mainwin_clear_box(mw->week_grid);
 
-    /* 取选中日所在周：周日为一周起点 */
+    /* 取选中日所在周：以「每周第一天」为起点（0=周日 / 1=周一 / 6=周六） */
+    int ws = CLAMP(mw->view.week_start, 0, 6);
     int wd = ymd_weekday(mw->selected);
     char start[16];
-    ymd_shift(mw->selected, -wd, start, sizeof(start));
+    ymd_shift(mw->selected, -((wd - ws + 7) % 7), start, sizeof(start));
     int y = 2026, m = 1, d = 1;
     sscanf(start, "%d-%d-%d", &y, &m, &d);
 
@@ -1371,12 +1394,14 @@ static void rebuild_week(MainWin *mw) {
     free(js);
     const Json *days = root ? json_get(root, "days") : NULL;
 
-    /* 星期表头 */
+    /* 星期表头：与周起始日一致，周末按实际星期标 .we */
     static const char *WN[] = {"日", "一", "二", "三", "四", "五", "六"};
     for (int i = 0; i < 7; i++) {
-        GtkWidget *l = gtk_label_new(WN[i]);
+        int day_wd = (ws + i) % 7;
+        GtkWidget *l = gtk_label_new(WN[day_wd]);
         gtk_widget_set_name(l, "weekheadlabel");
-        if (i == 0 || i == 6) gtk_style_context_add_class(gtk_widget_get_style_context(l), "we");
+        if (day_wd == 0 || day_wd == 6)
+            gtk_style_context_add_class(gtk_widget_get_style_context(l), "we");
         gtk_grid_attach(GTK_GRID(mw->week_grid), l, i, 0, 1, 1);
     }
     for (int i = 0; i < json_len(days); i++) {
@@ -1854,13 +1879,14 @@ static void save_view(MainWin *mw) {
     /* 路径可能很长（最多 512 字节，转义后翻倍），缓冲区按需分配 */
     GString *b = g_string_new(NULL);
     g_string_append_printf(b,
-        "{\"lunar\":%s,\"tibetan\":%s,\"fest\":%s,\"bg\":%s,\"todo\":%s,\"theme\":\"%s\","
+        "{\"lunar\":%s,\"tibetan\":%s,\"fest\":%s,\"bg\":%s,\"todo\":%s,\"weekStart\":%d,\"theme\":\"%s\","
         "\"mode\":%d,\"detail\":%s,\"bggroup\":%d,\"bgpick\":%d,\"bgcustom\":\"%s\"}\n",
         mw->view.show_lunar ? "true" : "false",
         mw->view.show_tibetan ? "true" : "false",
         mw->view.show_fest ? "true" : "false",
         mw->view.show_bg ? "true" : "false",
         mw->show_todo ? "true" : "false",
+        mw->view.week_start,
         theme,
         (int)mw->mode,
         mw->show_detail ? "true" : "false",
@@ -1878,6 +1904,7 @@ static void load_view(MainWin *mw) {
     mw->view.show_tibetan = 1;
     mw->view.show_fest = 1;
     mw->view.show_bg = 1;
+    mw->view.week_start = 0;   /* 默认周日为一周第一天 */
     mw->show_todo = TRUE;
     mw->mode = MAINVIEW_MONTH;
     mw->show_detail = TRUE;
@@ -1896,6 +1923,10 @@ static void load_view(MainWin *mw) {
             if (json_get(j, "fest")) mw->view.show_fest = json_get_bool(j, "fest");
             if (json_get(j, "bg")) mw->view.show_bg = json_get_bool(j, "bg");
             if (json_get(j, "todo")) mw->show_todo = json_get_bool(j, "todo");
+            if (json_get(j, "weekStart")) {
+                int ws = json_get_int(j, "weekStart");
+                if (ws == 0 || ws == 1 || ws == 6) mw->view.week_start = ws;
+            }
             if (json_get(j, "mode")) {
                 int md = json_get_int(j, "mode");
                 if (md >= MAINVIEW_MONTH && md <= MAINVIEW_DAY) mw->mode = (MainViewMode)md;
@@ -1934,8 +1965,10 @@ void mainwin_set_view(MainWin *mw, const MainWinView *v) {
     if (theme_changed) apply_theme(mw, mw->view.theme);
     save_view(mw);
 
-    /* 行数变了要重排格子，所以整个网格重建，不是只改样式 */
+    /* 行数或每周第一天变了要重排表头与格子，所以整个网格重建 */
+    rebuild_month_head(mw);
     rebuild_grid(mw);
+    if (mw->mode == MAINVIEW_WEEK) rebuild_week(mw);
     if (mw->gridwrap) gtk_widget_queue_draw(mw->gridwrap);
 }
 
@@ -2260,67 +2293,32 @@ static void on_display_btn(GtkButton *b, gpointer data) {
         GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
 }
 
-static void set_panelview_mode(gboolean panel_mode) {
-    PanelViewModel *pv = panelview_new(NULL);
-    PanelViewCfg cfg = *panelview_get(pv);
-    cfg.click_action = panel_mode ? 1 : 0;
-    panelview_set(pv, &cfg);
-    panelview_free(pv);
-    /* 同步浮窗常驻位置记忆；面板挂靠期间不覆盖桌面浮窗位置 */
-    widget_set_managed_mode(panel_mode);
-}
-
-static void on_panel_widget_toggle(GtkCheckMenuItem *it, gpointer data) {
-    (void)data;
-    GtkWidget *w = widget_last_window();
-    if (!w) return;
-    if (gtk_check_menu_item_get_active(it)) {
-        /* 手动恢复常驻浮窗时同步脱离面板挂靠模式，避免插件再次隐藏它 */
-        set_panelview_mode(FALSE);
-        widget_show(w);
-    } else {
-        widget_hide(w);
-    }
-}
-
-/* 桌面浮窗 / 面板挂靠 显示方式单选：写 panelview.json 并同步浮窗显隐，
+/* 桌面浮窗 / 面板挂靠 单选：浮窗常驻显示即桌面浮窗、隐藏即面板挂靠，
+ * 统一经 widget_set_panel_mode 写 click_action、显隐浮窗并同步托盘勾选，
  * Panel 插件通过 mtime 热重载同步右键单选项。 */
 static void on_panel_mode_radio(GtkMenuItem *it, gpointer data) {
     (void)data;
     if (!gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(it))) return;
     gboolean panel_mode =
         GPOINTER_TO_INT(g_object_get_data(G_OBJECT(it), "managed")) != 0;
-    set_panelview_mode(panel_mode);
-    GtkWidget *w = widget_last_window();
-    if (w) {
-        if (panel_mode) widget_hide(w);
-        else widget_show(w);
-    }
+    widget_set_panel_mode(panel_mode);
 }
 
-/* 显示项左边的桌面浮窗 / 面板挂靠按钮：统一控制浮窗显隐、展示方式与面板属性 */
+/* 显示项左边的桌面浮窗 / 面板挂靠按钮：单一单选切换模式，外加面板属性入口 */
 static void on_panel_btn(GtkButton *b, gpointer data) {
     MainWin *mw = (MainWin *)data;
     GtkWidget *menu = gtk_menu_new();
-    GtkWidget *w = widget_last_window();
-    gboolean vis = w && gtk_widget_get_visible(w);
-
-    GtkWidget *it = gtk_check_menu_item_new_with_label("显示桌面浮窗");
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), vis);
-    g_signal_connect(it, "toggled", G_CALLBACK(on_panel_widget_toggle), NULL);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
     PanelViewModel *pv = panelview_new(NULL);
     gboolean managed = panelview_get(pv)->click_action == 1;
     panelview_free(pv);
 
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
     GSList *group = NULL;
-    GtkWidget *mi_desk = gtk_radio_menu_item_new_with_label(group, "桌面浮窗");
+    GtkWidget *mi_desk = gtk_radio_menu_item_new_with_label(group, "桌面浮窗（显示浮窗）");
     group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi_desk));
-    GtkWidget *mi_panel = gtk_radio_menu_item_new_with_label(group, "面板挂靠");
-    gtk_widget_set_tooltip_text(mi_desk, "常驻桌面，左键打开主界面");
-    gtk_widget_set_tooltip_text(mi_panel, "自动隐藏，左键弹出/收起浮窗");
+    GtkWidget *mi_panel = gtk_radio_menu_item_new_with_label(group, "面板挂靠（隐藏浮窗）");
+    gtk_widget_set_tooltip_text(mi_desk, "浮窗常驻桌面，左键打开主界面");
+    gtk_widget_set_tooltip_text(mi_panel, "浮窗隐藏，由面板左键按需弹出/收起");
     g_object_set_data(G_OBJECT(mi_desk), "managed", GINT_TO_POINTER(0));
     g_object_set_data(G_OBJECT(mi_panel), "managed", GINT_TO_POINTER(1));
     gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi_desk), !managed);
@@ -2596,20 +2594,13 @@ MainWin *mainwin_create(Engine *engine) {
     gtk_box_pack_start(GTK_BOX(body), month_view, TRUE, TRUE, 0);
 
     GtkWidget *wh = gtk_grid_new();
+    mw->week_head = wh;
     gtk_widget_set_name(wh, "weekhead");
     gtk_grid_set_column_homogeneous(GTK_GRID(wh), TRUE);
     gtk_grid_set_column_spacing(GTK_GRID(wh), CELL_SPACING);
     gtk_widget_set_margin_start(wh, GRID_PAD);
     gtk_widget_set_margin_end(wh, GRID_PAD);
-    static const char *WN[] = {"日", "一", "二", "三", "四", "五", "六"};
-    for (int i = 0; i < 7; i++) {
-        GtkWidget *l = gtk_label_new(WN[i]);
-        gtk_widget_set_halign(l, GTK_ALIGN_START);
-        gtk_widget_set_margin_start(l, 6);
-        if (i == 0 || i == 6)
-            gtk_style_context_add_class(gtk_widget_get_style_context(l), "we");
-        gtk_grid_attach(GTK_GRID(wh), l, i, 0, 1, 1);
-    }
+    rebuild_month_head(mw);
     gtk_box_pack_start(GTK_BOX(month_view), wh, FALSE, FALSE, 0);
 
     /* 网格区：背景纹样直接画在网格的 draw 前置阶段（见 on_bg_draw），
@@ -2867,7 +2858,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.11.4　·　MIT 许可");
+        "版本 1.11.5　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

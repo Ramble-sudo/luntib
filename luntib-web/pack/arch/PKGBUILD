@@ -1,6 +1,6 @@
 # Maintainer: Ramble-sudo <Ramble-sudo@users.noreply.github.com>
 pkgname=luntib-web
-pkgver=1.11.4
+pkgver=1.11.5
 pkgrel=1
 pkgdesc="luntib 网页版：浏览器离线运行的农历 / 藏历 / 节日提醒日历"
 arch=('any')

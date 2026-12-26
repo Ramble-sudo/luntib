@@ -50,6 +50,11 @@ void widget_set_show_near(int px, int py, int pw, int ph, int side);
  * 恢复到切换前的位置而非面板贴靠位置或初始默认位置。 */
 void widget_set_managed_mode(gboolean managed);
 
+/* 单一真源模式切换：FALSE=桌面浮窗（常驻显示），TRUE=面板挂靠（隐藏，由 Panel 按需弹出）。
+ * 统一写 panelview.json 的 click_action、冻结/恢复常驻位置、显隐浮窗并同步托盘勾选；
+ * 顶栏、托盘、浮窗右键与 D-Bus PanelAttached 都走此入口，避免状态不同步。 */
+void widget_set_panel_mode(gboolean panel_mode);
+
 /* 清除位置记忆，下次启动回到默认位置 */
 void widget_reset_position(void);
 
@@ -91,5 +96,14 @@ gboolean widget_open_todos_last(void);
 /* 取当前存活的最后一个浮窗窗口（主窗「浮窗/Panel」控制按钮用），
  * 供判断显隐并调用 widget_show / widget_hide；无存活实例返回 NULL。 */
 GtkWidget *widget_last_window(void);
+
+/* 开机自启状态（~/.config/autostart/luntib.desktop）：
+ * widget_autostart_enabled 对应条目是否存在；
+ * widget_autostart_show_main 对应 Exec 是否带 --show（开机时是否显示主界面，
+ * 默认 FALSE：仅驻留托盘/浮窗，不弹出主界面）。 */
+gboolean widget_autostart_enabled(void);
+gboolean widget_autostart_show_main(void);
+void widget_autostart_set_enabled(gboolean on);
+void widget_autostart_set_show_main(gboolean show);
 
 #endif /* LUNAR_WIDGET_H */

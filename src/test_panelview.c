@@ -32,6 +32,8 @@ int main(void) {
     CHECK(c && c->scroll && c->pause_hover && !c->always_scroll &&
           c->interval_ms == 60 && c->click_action == 0 && c->font_size == 0,
           "默认滚动、间隔 60ms、自动字号、点击开主界面");
+    CHECK(c && c->step_px == 2 && c->marquee_speed == 4,
+          "默认替换速度 2、走马灯速度 4px/帧");
     CHECK(c && c->lines == 1 && c->animate, "默认单行独立标签且平滑切换");
     CHECK(c && c->box_width == 0 && c->show_icon,
           "默认显示框长度自动适配、开启类别小图标");
@@ -65,6 +67,7 @@ int main(void) {
     want.show[PANELVIEW_TODO_DUE] = 1;
     want.interval_ms = 120;
     want.step_px = 3;
+    want.marquee_speed = 12;
     want.font_size = 14;
     want.click_action = 1;
     want.lines = 2;
@@ -80,8 +83,9 @@ int main(void) {
     panelview_set(pv, &want);
     c = panelview_get(pv);
     CHECK(!c->show[PANELVIEW_QUOTE] && c->show[PANELVIEW_TODO_DUE] &&
-          c->interval_ms == 120 && c->step_px == 3 && c->font_size == 14 &&
-          c->click_action == 1 && strcmp(c->color, "#AABBCC") == 0,
+          c->interval_ms == 120 && c->step_px == 3 && c->marquee_speed == 12 &&
+          c->font_size == 14 && c->click_action == 1 &&
+          strcmp(c->color, "#AABBCC") == 0,
           "设置后立即读回一致");
     CHECK(c->lines == 2 && !c->animate && c->box_width == 60 && !c->show_icon &&
           !c->item_icon[PANELVIEW_QUOTE] && c->item_icon[PANELVIEW_SOLAR] &&
@@ -91,8 +95,9 @@ int main(void) {
     PanelViewModel *pv2 = panelview_new(path);
     const PanelViewCfg *c2 = panelview_get(pv2);
     CHECK(!c2->show[PANELVIEW_QUOTE] && c2->click_action == 1 &&
+          c2->marquee_speed == 12 &&
           strcmp(c2->color, "#AABBCC") == 0 && strcmp(c2->sep, " | ") == 0,
-          "已落盘，新实例读回一致");
+          "已落盘，新实例读回一致（含走马灯速度）");
     CHECK(c2->lines == 2 && !c2->animate && c2->box_width == 60 &&
           !c2->show_icon && !c2->item_icon[PANELVIEW_QUOTE] &&
           c2->item_icon[PANELVIEW_SOLAR] && c2->order[0] == PANELVIEW_LUNAR &&
@@ -109,7 +114,8 @@ int main(void) {
           !c->scroll && strcmp(c->sep, " · ") == 0,
           "外部内容读入正确");
     CHECK(c->interval_ms == 60 && c->font_size == 0 && c->click_action == 0 &&
-          c->color[0] == 0, "越界数值与非法颜色回退默认");
+          c->marquee_speed == 4 && c->color[0] == 0,
+          "越界数值与非法颜色回退默认");
     CHECK(!panelview_reload_if_changed(pv), "未改动时不重复重载");
 
     /* 模拟低精度 mtime 文件系统（如 overlayfs 秒级粒度）：外部改写内容后

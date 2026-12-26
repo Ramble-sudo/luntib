@@ -105,6 +105,7 @@ void panelview_cfg_defaults(PanelViewCfg *c) {
     c->pause_hover = TRUE;
     c->interval_ms = 60;
     c->step_px = 2;
+    c->marquee_speed = 4;
     c->refresh_sec = 60;
     c->font_size = 0;
     c->click_action = 0;
@@ -173,6 +174,10 @@ static void cfg_load(PanelViewModel *pv) {
         if (json_get(root, "step_px")) {
             int n = json_get_int(root, "step_px");
             if (n >= 1 && n <= 6) pv->cfg.step_px = n;
+        }
+        if (json_get(root, "marquee_speed")) {
+            int n = json_get_int(root, "marquee_speed");
+            if (n >= 1 && n <= 20) pv->cfg.marquee_speed = n;
         }
         if (json_get(root, "refresh_sec")) {
             int n = json_get_int(root, "refresh_sec");
@@ -260,6 +265,7 @@ static void cfg_save(PanelViewModel *pv) {
         "  \"pause_hover\": %s,\n"
         "  \"interval_ms\": %d,\n"
         "  \"step_px\": %d,\n"
+        "  \"marquee_speed\": %d,\n"
         "  \"refresh_sec\": %d,\n"
         "  \"font_size\": %d,\n"
         "  \"font\": \"%s\",\n"
@@ -274,7 +280,7 @@ static void cfg_save(PanelViewModel *pv) {
         c->scroll ? "true" : "false",
         c->always_scroll ? "true" : "false",
         c->pause_hover ? "true" : "false",
-        c->interval_ms, c->step_px, c->refresh_sec,
+        c->interval_ms, c->step_px, c->marquee_speed, c->refresh_sec,
         c->font_size, font_esc ? font_esc : "",
         c->color, c->click_action, c->lines,
         c->animate ? "true" : "false", c->box_width,
@@ -333,6 +339,8 @@ void panelview_set(PanelViewModel *pv, const PanelViewCfg *cfg) {
     if (pv->cfg.interval_ms < 30 || pv->cfg.interval_ms > 500)
         pv->cfg.interval_ms = 60;
     if (pv->cfg.step_px < 1 || pv->cfg.step_px > 6) pv->cfg.step_px = 2;
+    if (pv->cfg.marquee_speed < 1 || pv->cfg.marquee_speed > 20)
+        pv->cfg.marquee_speed = 4;
     if (pv->cfg.refresh_sec < 10 || pv->cfg.refresh_sec > 3600)
         pv->cfg.refresh_sec = 60;
     if (pv->cfg.font_size != 0 && (pv->cfg.font_size < 8 || pv->cfg.font_size > 24))

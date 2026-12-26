@@ -212,23 +212,11 @@ static void dbus_method_call(GDBusConnection *conn, const gchar *sender,
         gboolean managed = FALSE;
         g_variant_get(params, "(b)", &managed);
         g_panel_managed = managed;
-        widget_set_managed_mode(managed);
-        /* 面板插件接管浮窗后，把常驻浮窗隐藏，避免面板与浮窗同时展示
-         * 两份几乎相同的内容；用户仍可从托盘「显示桌面浮窗」手动恢复常驻。 */
-        if (managed && g_widget && gtk_widget_get_visible(g_widget)) {
-            widget_hide(g_widget);
-            g_widget_shown_by_panel = FALSE;
-        }
-        if (!managed) {
-            g_widget_shown_by_panel = FALSE;
-            /* 从「面板挂靠」切回「桌面浮窗」：恢复常驻浮窗并同步托盘菜单勾选。
-             * 不依赖 was_managed：主界面顶栏菜单切换不会经过这里的
-             * PanelAttached(true)，只要浮窗当前隐藏就应恢复常驻显示。 */
-            if (g_widget && !gtk_widget_get_visible(g_widget)) {
-                widget_show(g_widget);
-                on_widget_visibility(TRUE, NULL);
-            }
-        }
+        g_widget_shown_by_panel = FALSE;
+        /* 面板插件接管/释放浮窗：统一走单一模式入口（写 click_action、
+         * 冻结/恢复常驻位置、显隐浮窗并同步托盘勾选），避免多份状态不同步。 */
+        widget_set_panel_mode(managed);
+        on_widget_visibility(!managed, NULL);
         g_dbus_method_invocation_return_value(invocation, NULL);
     } else {
         g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR,
@@ -340,7 +328,7 @@ static void on_menu_refresh(GtkMenuItem *item, gpointer data) {
 
 static void on_menu_widget(GtkCheckMenuItem *item, gpointer data);
 
-/* 浮窗显隐变化（浮窗右键「隐藏挂件」/ 托盘恢复）统一同步菜单勾选 */
+/* 浮窗显隐变化（浮窗右键「隐藏浮窗」/ 托盘恢复）统一同步菜单勾选 */
 static void on_widget_visibility(gboolean visible, gpointer data) {
     (void)data;
     if (!g_widget_item) return;
@@ -352,16 +340,12 @@ static void on_widget_visibility(gboolean visible, gpointer data) {
 static void on_menu_widget(GtkCheckMenuItem *item, gpointer data) {
     (void)data;
     if (!g_widget) return;
-    /* 手动切换托盘「显示桌面浮窗」时脱离面板弹出态：
-     * 勾选＝按记忆位置常驻，取消＝隐藏，不再受面板左键 toggle 影响。 */
+    /* 托盘「显示桌面浮窗」勾选＝桌面浮窗（常驻显示），
+     * 取消＝面板挂靠（隐藏浮窗、由面板左键按需弹出）；统一走单一模式入口。 */
     g_widget_shown_by_panel = FALSE;
-    g_panel_managed = FALSE;
-    widget_set_managed_mode(FALSE);
-    if (gtk_check_menu_item_get_active(item)) {
-        widget_show(g_widget);
-    } else {
-        widget_hide(g_widget);
-    }
+    gboolean show_desktop = gtk_check_menu_item_get_active(item);
+    g_panel_managed = !show_desktop;
+    widget_set_panel_mode(!show_desktop);
 }
 
 static void on_quit(GtkMenuItem *item, gpointer data) {

@@ -51,7 +51,7 @@ typedef struct {
     GtkWidget *checks[PANELVIEW_ITEM_COUNT];
     GtkWidget *icon_checks[PANELVIEW_ITEM_COUNT]; /* 页1：逐项小图标开关 */
     GtkWidget *scroll, *always_scroll, *pause_hover, *animate, *show_icon;
-    GtkWidget *interval, *step, *refresh, *font_size, *lines, *box_width;
+    GtkWidget *interval, *step, *marquee_speed, *refresh, *font_size, *lines, *box_width;
     GtkWidget *font, *sep, *color_on, *color_btn, *click;
     gboolean lock;             /* 回填控件时屏蔽 changed/toggled 回调 */
 } CfgUi;
@@ -76,6 +76,7 @@ static void save_from_ui(CfgUi *ui) {
     cfg.show_icon = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->show_icon)) ? 1 : 0;
     cfg.interval_ms = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->interval));
     cfg.step_px = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->step));
+    cfg.marquee_speed = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->marquee_speed));
     cfg.refresh_sec = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->refresh));
     cfg.font_size = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->font_size));
     cfg.lines = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->lines));
@@ -215,6 +216,7 @@ static void fill_ui(CfgUi *ui, const PanelViewCfg *def) {
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui->animate), def->animate);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->interval), def->interval_ms);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->step), def->step_px);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->marquee_speed), def->marquee_speed);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->refresh), def->refresh_sec);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->font_size), def->font_size);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->lines), def->lines);
@@ -344,6 +346,9 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
     ADD_ROW("显示时长 (ms×50)", ui->interval, "");
     ui->step = make_spin(1, 6, cfg->step_px, "上下替换动画的速度档位 1~6，越大切换越快");
     ADD_ROW("替换速度 (1~6)", ui->step, "");
+    ui->marquee_speed = make_spin(1, 20, cfg->marquee_speed,
+        "超长信息在固定显示框内从右向左走马灯的速度（每帧像素数 1~20，越大越快）");
+    ADD_ROW("走马灯速度 (px/帧)", ui->marquee_speed, "");
     ui->refresh = make_spin(10, 3600, cfg->refresh_sec, "重新读取农历/节日/提示语的秒数");
     ADD_ROW("内容刷新 (秒)", ui->refresh, "");
     ui->font_size = make_spin(0, 24, cfg->font_size, "0 = 按 Panel 高度自动适配");

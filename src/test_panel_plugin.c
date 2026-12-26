@@ -350,6 +350,7 @@ int main(int argc, char **argv) {
     cfg = *panelview_get(pv);
     cfg.lines = 2;
     cfg.box_width = 180;
+    cfg.marquee_speed = 9;
     cfg.show_icon = FALSE;
     cfg.animate = FALSE;
     cfg.interval_ms = 120;
@@ -364,12 +365,15 @@ int main(int argc, char **argv) {
               "Panel 属性对话框以 sdroot 根名加载与主界面同源的主题样式（v1.11.4）");
         GtkWidget *sp_lines = find_by_tip(dlg, "一次同时显示几条");
         GtkWidget *sp_box = find_by_tip(dlg, "显示框长度");
+        GtkWidget *sp_mq = find_by_tip(dlg, "从右向左走马灯的速度");
         GtkWidget *ck_icon = find_check(dlg, "显示类别小图标");
         GtkWidget *ck_anim = find_check(dlg, "平滑上下替换动画");
         CHECK(sp_lines && gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sp_lines)) == 2,
               "打开属性页回填已保存 lines=2（不回退初始值）");
         CHECK(sp_box && gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sp_box)) == 180,
               "打开属性页回填已保存 box_width=180");
+        CHECK(sp_mq && gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sp_mq)) == 9,
+              "打开属性页回填已保存走马灯速度 marquee_speed=9");
         CHECK(ck_icon && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ck_icon)),
               "打开属性页回填已保存 show_icon=false");
         CHECK(ck_anim && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ck_anim)),
@@ -397,6 +401,14 @@ int main(int argc, char **argv) {
             CHECK(panelview_get(chk2)->box_width == 240,
                   "属性页改动显示框长度后立即写入 panelview.json");
             panelview_free(chk2);
+        }
+        if (sp_mq) {
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp_mq), 15);
+            pump(250);
+            PanelViewModel *chk4 = panelview_new(NULL);
+            CHECK(panelview_get(chk4)->marquee_speed == 15,
+                  "属性页改动走马灯速度后立即写入 panelview.json");
+            panelview_free(chk4);
         }
         GtkWidget *btn_close = find_button(dlg, "关闭");
         CHECK(btn_close != NULL, "属性对话框有「关闭」按钮");

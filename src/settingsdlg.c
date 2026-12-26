@@ -16,6 +16,7 @@
 #include "detailstyle.h"
 #include "iconstyle.h"
 #include "widgetdlg.h"
+#include "widget.h"
 #include "panelview.h"
 #include "panelviewdlg.h"
 #include "jieqi.h"
@@ -49,6 +50,7 @@ struct SettingsDlg {
 
     /* 页1：显示与历法 */
     GtkWidget *ck_lunar, *ck_tibetan;
+    GtkWidget *week_start_combo; /* 每周第一天：周日 / 周一 / 周六 */
     GtkWidget *rb_mode[3];
     GtkWidget *ck_detail;
     GtkWidget *ck_kind[6];       /* 6 类节日显示开关 */
@@ -58,6 +60,10 @@ struct SettingsDlg {
     GtkWidget *cal_color[3];     /* 颜色按钮 */
     GtkWidget *detail_font;      /* 当日详情字体（空=默认） */
     GtkWidget *detail_size;      /* 当日详情基准字号（0=默认） */
+
+    /* 页1：开机启动 */
+    GtkWidget *ck_autostart;      /* 开机自动启动 */
+    GtkWidget *ck_autostart_main; /* 开机启动时显示主界面（取消=仅托盘/浮窗） */
 
     /* 页2：主题与背景 */
     GtkWidget *rb_theme[8];
@@ -107,6 +113,11 @@ static void view_changed(SettingsDlg *d) {
     mainwin_get_view(d->mw, &v);
     v.show_lunar = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->ck_lunar)) ? 1 : 0;
     v.show_tibetan = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->ck_tibetan)) ? 1 : 0;
+    if (d->week_start_combo) {
+        int idx = gtk_combo_box_get_active(GTK_COMBO_BOX(d->week_start_combo));
+        static const int ws_map[3] = { 0, 1, 6 };   /* 周日 / 周一 / 周六 */
+        if (idx >= 0 && idx < 3) v.week_start = ws_map[idx];
+    }
     mainwin_set_view(d->mw, &v);
 
     for (int i = 0; i < 3; i++) {
@@ -296,6 +307,25 @@ static void on_bg_custom(GtkButton *b, gpointer data) {
     sync_controls(d);
 }
 
+static void on_autostart_toggled(GtkWidget *w, gpointer data) {
+    (void)w;
+    SettingsDlg *d = data;
+    if (!d || d->loading) return;
+    widget_autostart_set_enabled(
+        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->ck_autostart)));
+    if (d->ck_autostart_main)
+        gtk_widget_set_sensitive(d->ck_autostart_main,
+            gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->ck_autostart)));
+}
+
+static void on_autostart_main_toggled(GtkWidget *w, gpointer data) {
+    (void)w;
+    SettingsDlg *d = data;
+    if (!d || d->loading) return;
+    widget_autostart_set_show_main(
+        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->ck_autostart_main)));
+}
+
 /* ---------- 控件同步 ---------- */
 
 static void sync_controls(SettingsDlg *d) {
@@ -306,6 +336,19 @@ static void sync_controls(SettingsDlg *d) {
 
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_lunar), v.show_lunar);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_tibetan), v.show_tibetan);
+    if (d->week_start_combo) {
+        int ws_idx = (v.week_start == 1) ? 1 : (v.week_start == 6 ? 2 : 0);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(d->week_start_combo), ws_idx);
+    }
+    gboolean auto_on = widget_autostart_enabled();
+    if (d->ck_autostart) {
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_autostart), auto_on);
+        if (d->ck_autostart_main) {
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_autostart_main),
+                widget_autostart_show_main());
+            gtk_widget_set_sensitive(d->ck_autostart_main, auto_on);
+        }
+    }
     MainViewMode m = mainwin_get_mode(d->mw);
     if (m >= 0 && m < 3)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->rb_mode[m]), TRUE);
@@ -429,6 +472,19 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     gtk_box_pack_start(GTK_BOX(lrow), d->ck_lunar, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(lrow), d->ck_tibetan, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(b1), lrow, FALSE, FALSE, 0);
+
+    GtkWidget *wsrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    GtkWidget *wslab = gtk_label_new("每周第一天（月视图、周视图同步生效）");
+    gtk_widget_set_name(wslab, "qlabel");
+    gtk_box_pack_start(GTK_BOX(wsrow), wslab, FALSE, FALSE, 0);
+    d->week_start_combo = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->week_start_combo), "周日");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->week_start_combo), "周一");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->week_start_combo), "周六");
+    gtk_widget_set_name(d->week_start_combo, "weekstartcombo");
+    g_signal_connect(d->week_start_combo, "changed", G_CALLBACK(on_view_toggle), d);
+    gtk_box_pack_start(GTK_BOX(wsrow), d->week_start_combo, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b1), wsrow, FALSE, FALSE, 0);
 
     section(b1, "节日类别显示（月/周/日视图、当日详情与浮窗同步生效）");
     static const char *vkind_names[6] = {
@@ -556,6 +612,15 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
         gtk_grid_attach(GTK_GRID(cg), rst, 5, row + 1, 1, 1);
     }
     gtk_box_pack_start(GTK_BOX(b1), cg, FALSE, FALSE, 0);
+
+    section(b1, "开机启动");
+    d->ck_autostart = gtk_check_button_new_with_label("开机自动启动藏汉双历");
+    g_signal_connect(d->ck_autostart, "toggled", G_CALLBACK(on_autostart_toggled), d);
+    gtk_box_pack_start(GTK_BOX(b1), d->ck_autostart, FALSE, FALSE, 0);
+    d->ck_autostart_main = gtk_check_button_new_with_label("开机启动时同时显示主界面（不勾选则仅驻留托盘 / 桌面浮窗）");
+    g_signal_connect(d->ck_autostart_main, "toggled",
+                     G_CALLBACK(on_autostart_main_toggled), d);
+    gtk_box_pack_start(GTK_BOX(b1), d->ck_autostart_main, FALSE, FALSE, 0);
 
     gtk_notebook_append_page(GTK_NOTEBOOK(nb), p1, gtk_label_new("显示与历法"));
 

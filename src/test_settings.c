@@ -16,6 +16,7 @@
 #include "feststyle.h"
 #include "detailstyle.h"
 #include "widgetstyle.h"
+#include "widget.h"
 #include "iconstyle.h"
 #include "json.h"
 #include <gtk/gtk.h>
@@ -330,6 +331,110 @@ int main(int argc, char **argv) {
         g_free(vp);
         v.show_lunar = 1;
         mainwin_set_view(mw, &v);
+    }
+
+    printf("\n[5b] 每周第一天（周日/周一/周六）写盘、回读与月/周视图生效\n");
+    {
+        MainWinView v;
+        mainwin_get_view(mw, &v);
+        CHECK(v.week_start == 0, "默认每周第一天为周日");
+        char *vp = g_build_filename(cfg, "luntib", "view.json", NULL);
+        static const int choices[3] = { 1, 6, 0 };
+        static const char *names[3] = { "周一", "周六", "周日" };
+        for (int k = 0; k < 3; k++) {
+            v.week_start = choices[k];
+            mainwin_set_view(mw, &v);
+            MainWinView got;
+            mainwin_get_view(mw, &got);
+            char *txt = NULL;
+            int ws = -1;
+            if (g_file_get_contents(vp, &txt, NULL, NULL) && txt) {
+                Json *j = json_parse(txt, NULL, 0);
+                if (j) { ws = json_get_int(j, "weekStart"); json_free(j); }
+                g_free(txt);
+            }
+            char msg[160];
+            snprintf(msg, sizeof(msg),
+                     "每周第一天设为%s：内存与 view.json 一致", names[k]);
+            CHECK(got.week_start == choices[k] && ws == choices[k], msg);
+        }
+        /* 月视图表头第一个标签与所选第一天一致 */
+        GtkWidget *wh = NULL;
+        {
+            /* 通过窗口标题下的 #weekhead 查找 */
+            GList *wins = gtk_window_list_toplevels();
+            for (GList *i = wins; i && !wh; i = i->next) {
+                GtkWidget *w = GTK_WIDGET(i->data);
+                /* 递归找名为 weekhead 的容器 */
+                GList *q = g_list_append(NULL, w);
+                while (q && !wh) {
+                    GtkWidget *x = q->data;
+                    q = g_list_remove(q, x);
+                    if (x && g_strcmp0(gtk_widget_get_name(x), "weekhead") == 0)
+                        wh = x;
+                    if (x && GTK_IS_CONTAINER(x)) {
+                        GList *ch = gtk_container_get_children(GTK_CONTAINER(x));
+                        for (GList *c = ch; c; c = c->next)
+                            q = g_list_append(q, c->data);
+                        g_list_free(ch);
+                    }
+                }
+                g_list_free(q);
+            }
+            g_list_free(wins);
+        }
+        CHECK(wh != NULL, "找到月视图星期表头 #weekhead");
+        if (wh && GTK_IS_GRID(wh)) {
+            /* 按列位置取第 0 列（gtk_container_get_children 对 GtkGrid 是内部逆序，
+             * 不能用来判断「首列」） */
+            static const char *WN[] = { "日", "一", "二", "三", "四", "五", "六" };
+            for (int k = 0; k < 3; k++) {
+                v.week_start = choices[k];
+                mainwin_set_view(mw, &v);
+                GtkWidget *first = gtk_grid_get_child_at(GTK_GRID(wh), 0, 0);
+                const char *got_head = (first && GTK_IS_LABEL(first))
+                    ? gtk_label_get_text(GTK_LABEL(first)) : "<none>";
+                char head_msg[160];
+                snprintf(head_msg, sizeof(head_msg),
+                         "每周第一天为%s时表头首列为「%s」（实际「%s」）",
+                         names[k], WN[choices[k]], got_head);
+                CHECK(strcmp(got_head, WN[choices[k]]) == 0, head_msg);
+            }
+            v.week_start = 0;
+            mainwin_set_view(mw, &v);
+        }
+        g_free(vp);
+    }
+
+    printf("\n[5c] 开机启动不显示主界面配置\n");
+    {
+        gchar *adir = g_build_filename(cfg, "autostart", NULL);
+        g_mkdir_with_parents(adir, 0700);
+        gchar *ap = g_build_filename(adir, "luntib.desktop", NULL);
+        g_unlink(ap);
+        CHECK(!widget_autostart_enabled(), "默认无自启动项");
+        widget_autostart_set_enabled(TRUE);
+        CHECK(widget_autostart_enabled(), "开启开机自启后条目存在");
+        CHECK(!widget_autostart_show_main(), "默认开机不显示主界面（仅托盘/浮窗）");
+        gchar *txt = NULL;
+        if (g_file_get_contents(ap, &txt, NULL, NULL)) {
+            CHECK(strstr(txt, "Exec=") != NULL && strstr(txt, "--show") == NULL,
+                  "自启动 Exec 不带 --show（不显示主界面）");
+            g_free(txt);
+        }
+        widget_autostart_set_show_main(TRUE);
+        CHECK(widget_autostart_show_main(), "勾选「开机显示主界面」后状态为 TRUE");
+        if (g_file_get_contents(ap, &txt, NULL, NULL)) {
+            CHECK(strstr(txt, "Exec=") != NULL && strstr(txt, "--show") != NULL,
+                  "自启动 Exec 带 --show（显示主界面）");
+            g_free(txt);
+        }
+        widget_autostart_set_show_main(FALSE);
+        CHECK(!widget_autostart_show_main(), "取消「开机显示主界面」后回到不显示");
+        widget_autostart_set_enabled(FALSE);
+        CHECK(!widget_autostart_enabled(), "关闭开机自启后条目删除");
+        g_free(ap);
+        g_free(adir);
     }
 
     printf("\n[6] 背景纹样组写入配置与回读\n");

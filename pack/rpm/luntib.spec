@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.11.4
+Version:        1.11.5
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,14 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.5-1
+- 系统设置新增「每周第一天」（周日/周一/周六），月视图表头与格子、周视图起始日同步重排。
+- 面板挂靠属性新增「走马灯速度 (px/帧)」，控制超长信息从右向左滚动速度（1~20，默认 4）。
+- 「桌面浮窗 / 面板挂靠」简化为单一真源（显示即桌面浮窗、隐藏即面板挂靠），
+  移除顶栏重叠复选框，统一经 widget_set_panel_mode 同步显隐、位置与托盘状态。
+- 浮窗右键「隐藏挂件」改名「隐藏浮窗」；系统设置新增开机启动是否显示主界面
+  （自启动 Exec 以 --show 区分，默认仅驻留托盘/浮窗）。
+
 * Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.4-1
 - 修复真机旧用户级插件遮挡系统新版的问题：逐项小图标、显示框长度、主题、
   右键单选等新功能全部生效；README 补充清理用户级插件残留的升级说明。

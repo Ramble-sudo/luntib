@@ -597,7 +597,7 @@ static gboolean on_tick(gpointer data) {
         }
     }
     if (any_marquee && !(cfg->pause_hover && c->hovered)) {
-        c->marquee += MAX(1, cfg->step_px * 2);
+        c->marquee += MAX(1, cfg->marquee_speed);
         if (max_cycle > 0 && c->marquee >= max_cycle) c->marquee = 0;
     }
     gtk_widget_queue_draw(c->da);
