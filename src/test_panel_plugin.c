@@ -403,12 +403,19 @@ int main(int argc, char **argv) {
             panelview_free(chk2);
         }
         if (sp_mq) {
-            gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp_mq), 15);
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp_mq), 0.5);
             pump(250);
             PanelViewModel *chk4 = panelview_new(NULL);
-            CHECK(panelview_get(chk4)->marquee_speed == 15,
-                  "属性页改动走马灯速度后立即写入 panelview.json");
+            CHECK(panelview_get(chk4)->marquee_speed > 0.49 &&
+                  panelview_get(chk4)->marquee_speed < 0.51,
+                  "属性页可设亚像素慢速 0.5 px/帧并立即写入 panelview.json");
             panelview_free(chk4);
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp_mq), 15);
+            pump(250);
+            PanelViewModel *chk5 = panelview_new(NULL);
+            CHECK(panelview_get(chk5)->marquee_speed == 15,
+                  "属性页改动走马灯速度后立即写入 panelview.json");
+            panelview_free(chk5);
         }
         GtkWidget *btn_close = find_button(dlg, "关闭");
         CHECK(btn_close != NULL, "属性对话框有「关闭」按钮");

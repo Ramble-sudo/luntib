@@ -135,6 +135,25 @@ int main(void) {
     CHECK(!c->show[PANELVIEW_TIBETAN] && !c->scroll, "内容变化已读入");
     CHECK(!panelview_reload_if_changed(pv), "重载后不再重复触发");
 
+    printf("\n[3b] 走马灯速度支持亚像素慢速（0.1~20，v1.11.6）\n");
+    {
+        PanelViewCfg slow = *panelview_get(pv);
+        slow.marquee_speed = 0.3;
+        panelview_set(pv, &slow);
+        CHECK(panelview_get(pv)->marquee_speed > 0.29 &&
+              panelview_get(pv)->marquee_speed < 0.31,
+              "走马灯速度可设为 0.3 px/帧（比旧的 1 px/帧更慢）");
+        PanelViewModel *pv3 = panelview_new(path);
+        CHECK(panelview_get(pv3)->marquee_speed > 0.29 &&
+              panelview_get(pv3)->marquee_speed < 0.31,
+              "亚像素走马灯速度正确落盘与回读");
+        panelview_free(pv3);
+        slow.marquee_speed = 0.05;
+        panelview_set(pv, &slow);
+        CHECK(panelview_get(pv)->marquee_speed == 4,
+              "低于 0.1 的非法速度回退默认 4");
+    }
+
     printf("\n[4] 恢复默认与颜色校验\n");
     panelview_reset(pv);
     c = panelview_get(pv);

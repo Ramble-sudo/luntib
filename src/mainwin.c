@@ -2858,7 +2858,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.11.5　·　MIT 许可");
+        "版本 1.11.6　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

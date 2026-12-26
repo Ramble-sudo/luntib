@@ -176,8 +176,8 @@ static void cfg_load(PanelViewModel *pv) {
             if (n >= 1 && n <= 6) pv->cfg.step_px = n;
         }
         if (json_get(root, "marquee_speed")) {
-            int n = json_get_int(root, "marquee_speed");
-            if (n >= 1 && n <= 20) pv->cfg.marquee_speed = n;
+            double n = json_get_num(root, "marquee_speed");
+            if (n >= 0.1 && n <= 20) pv->cfg.marquee_speed = n;
         }
         if (json_get(root, "refresh_sec")) {
             int n = json_get_int(root, "refresh_sec");
@@ -265,7 +265,7 @@ static void cfg_save(PanelViewModel *pv) {
         "  \"pause_hover\": %s,\n"
         "  \"interval_ms\": %d,\n"
         "  \"step_px\": %d,\n"
-        "  \"marquee_speed\": %d,\n"
+        "  \"marquee_speed\": %g,\n"
         "  \"refresh_sec\": %d,\n"
         "  \"font_size\": %d,\n"
         "  \"font\": \"%s\",\n"
@@ -339,7 +339,7 @@ void panelview_set(PanelViewModel *pv, const PanelViewCfg *cfg) {
     if (pv->cfg.interval_ms < 30 || pv->cfg.interval_ms > 500)
         pv->cfg.interval_ms = 60;
     if (pv->cfg.step_px < 1 || pv->cfg.step_px > 6) pv->cfg.step_px = 2;
-    if (pv->cfg.marquee_speed < 1 || pv->cfg.marquee_speed > 20)
+    if (pv->cfg.marquee_speed < 0.1 || pv->cfg.marquee_speed > 20)
         pv->cfg.marquee_speed = 4;
     if (pv->cfg.refresh_sec < 10 || pv->cfg.refresh_sec > 3600)
         pv->cfg.refresh_sec = 60;

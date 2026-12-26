@@ -5,7 +5,7 @@
  *     "show": { "solar":1, "lunar":1, ..., "todo_due":0 },
  *     "sep": "  ·  ",
  *     "scroll": true, "always_scroll": false, "pause_hover": true,
- *     "interval_ms": 60, "step_px": 2, "marquee_speed": 4, "refresh_sec": 60,
+ *     "interval_ms": 60, "step_px": 2, "marquee_speed": 4.0, "refresh_sec": 60,
  *     "lines": 1, "animate": true, "box_width": 0, "show_icon": true,
  *     "item_icon": { "solar": 1, ... },
  *     "font": "", "font_size": 0, "color": "", "click_action": 0,
@@ -66,7 +66,7 @@ typedef struct {
     gboolean pause_hover;              /* 鼠标悬停暂停 */
     int  interval_ms;                  /* 每条停留约 interval_ms×50ms，30~500，默认 60→3s */
     int  step_px;                      /* 上下替换速度档位 1~6，默认 2 */
-    int  marquee_speed;                /* 超长内容从右向左走马灯速度 px/帧，1~20，默认 4 */
+    double marquee_speed;              /* 超长内容从右向左走马灯速度 px/帧，0.1~20，默认 4 */
     int  refresh_sec;                  /* 内容重取间隔 10~3600，默认 60 */
     int  font_size;                    /* 0=按 panel 高度自适应；8~24 */
     char font[64];                     /* 字体族，空=默认 */

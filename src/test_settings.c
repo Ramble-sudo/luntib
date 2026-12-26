@@ -16,6 +16,7 @@
 #include "feststyle.h"
 #include "detailstyle.h"
 #include "widgetstyle.h"
+#include "theme.h"
 #include "widget.h"
 #include "iconstyle.h"
 #include "json.h"
@@ -807,6 +808,26 @@ int main(int argc, char **argv) {
         CHECK(!detailstyle_configured(ds), "当日详情恢复默认后回到未配置状态");
         detailstyle_free(ds);
         g_free(dp);
+    }
+
+    printf("\n[10] 所有配置对话框统一字号阶梯\n");
+    {
+        char *css = theme_make_dialog_css(theme_default());
+        CHECK(css && strstr(css, "#fdroot, #qdroot, #sdroot, #tdroot { background:") &&
+              strstr(css, "font-size: 12px; }"),
+              "配置对话框根级统一正文 12px");
+        CHECK(css && strstr(css, "#fdroot label, #qdroot label, #sdroot label, #tdroot label {") &&
+              strstr(css, "font-size: 12px; }"),
+              "所有对话框普通 label 统一 12px（不再继承 GTK 默认字号）");
+        CHECK(css && strstr(css, "entry { min-height: 24px; font-size: 12px; }") &&
+              strstr(css, "spinbutton { font-size: 12px; }") &&
+              strstr(css, "combobox button { font-size: 12px; min-height: 24px; }"),
+              "entry / spinbutton / combobox 正文控件统一 12px");
+        CHECK(css && strstr(css, "#tdformtitle { font-size: 13px;") &&
+              strstr(css, "#formtitle { font-size: 13px;") &&
+              strstr(css, "#qhead { font-size: 13px;"),
+              "各对话框表单标题统一 13px 粗体");
+        g_free(css);
     }
 
     mainwin_destroy(mw);

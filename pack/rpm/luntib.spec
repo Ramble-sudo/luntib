@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.11.5
+Version:        1.11.6
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,12 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.6-1
+- 统一所有配置对话框字号阶梯（正文/控件 12px、辅助 11px、标题 13px 粗体、
+  详情大标题 15px 粗体），修复同一页内字号参差。
+- 超长走马灯条目不受固定「显示时长」限制，须完整滚动一轮再切换下一项。
+- 走马灯速度下限放宽至 0.1 px/帧（0.1~20，步进 0.1），支持更慢的平滑滚动。
+
 * Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.5-1
 - 系统设置新增「每周第一天」（周日/周一/周六），月视图表头与格子、周视图起始日同步重排。
 - 面板挂靠属性新增「走马灯速度 (px/帧)」，控制超长信息从右向左滚动速度（1~20，默认 4）。

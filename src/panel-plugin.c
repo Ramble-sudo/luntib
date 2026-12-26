@@ -66,7 +66,7 @@ typedef struct {
     gint phase;                /* 0=SLEEP 1=TRANSITION（上下替换） */
     gint frac;                 /* 当前替换进度千分比 0..1000 */
     gint64 phase_since;        /* 当前阶段起始单调时间(us) */
-    gint marquee;              /* 单条超宽时的条内走马灯水平偏移(px) */
+    gdouble marquee;           /* 单条超宽时的条内走马灯水平偏移(px，支持亚像素慢速) */
     gboolean hovered;
     gboolean vertical;
     guint tick_id;
@@ -564,7 +564,7 @@ static gboolean on_draw(GtkWidget *da, cairo_t *cr, gpointer data) {
         gint pos = r * g.row_h - (frac * g.row_h) / 1000;
         if (pos + g.row_h <= 0 || pos >= g.across) continue;
         PanelItem *it = g_ptr_array_index(c->items, (c->active + r) % n);
-        draw_row(cr, it, pos, g.row_h, c->vertical, g.along, c->marquee);
+        draw_row(cr, it, pos, g.row_h, c->vertical, g.along, (gint)c->marquee);
     }
     cairo_restore(cr);
     return FALSE;
@@ -586,7 +586,27 @@ static gboolean on_tick(gpointer data) {
         return TRUE;   /* rebuild_content 已重启定时器，终止本次旧源 */
     }
 
-    /* 超宽条目的条内走马灯：按步长自右向左推进，悬停暂停 */
+    gint n = (gint)c->items->len;
+    WeatherGeom g = weather_geom(c, c->da, cfg);
+    /* 全部条目已经同屏可见时不轮换，除非勾选了「内容较短时也轮换」 */
+    gboolean need_swap = n > 1 && (n > g.rows || cfg->always_scroll);
+    gboolean swapping = cfg->scroll && need_swap;
+
+    /* 当前可见行里若有超宽走马灯条目，取跑完一整轮所需的最大位移。
+     * 这类条目的停留时间不受「显示时长」限制：必须完整滚完一轮再切换下一项。 */
+    gint vis_cycle = 0;
+    if (swapping) {
+        for (gint r = 0; r < g.rows; r++) {
+            PanelItem *it = g_ptr_array_index(c->items, (c->active + r) % n);
+            if (it->marquee)
+                vis_cycle = MAX(vis_cycle, it->nat_w + MARQUEE_GAP);
+        }
+    }
+    gboolean wait_marquee = vis_cycle > 0;
+
+    /* 超宽条目的条内走马灯：按速度自右向左推进，悬停暂停；速度支持
+     * 0.1px/帧的亚像素慢速。轮换组内存在走马灯条目时不取模归零，
+     * 由下方在跑满一轮后触发切换；不轮换时循环滚动即可。 */
     gboolean any_marquee = FALSE;
     gint max_cycle = 0;
     for (guint i = 0; i < c->items->len; i++) {
@@ -597,16 +617,13 @@ static gboolean on_tick(gpointer data) {
         }
     }
     if (any_marquee && !(cfg->pause_hover && c->hovered)) {
-        c->marquee += MAX(1, cfg->marquee_speed);
-        if (max_cycle > 0 && c->marquee >= max_cycle) c->marquee = 0;
+        c->marquee += MAX(0.1, cfg->marquee_speed);
+        if (!wait_marquee && max_cycle > 0)
+            while (c->marquee >= max_cycle) c->marquee -= max_cycle;
     }
     gtk_widget_queue_draw(c->da);
 
-    gint n = (gint)c->items->len;
-    WeatherGeom g = weather_geom(c, c->da, cfg);
-    /* 全部条目已经同屏可见时不轮换，除非勾选了「内容较短时也轮换」 */
-    gboolean need_swap = n > 1 && (n > g.rows || cfg->always_scroll);
-    if (!cfg->scroll || !need_swap) {
+    if (!swapping) {
         c->active = 0; c->frac = 0; c->phase = 0;
         c->phase_since = now;
         return TRUE;
@@ -624,7 +641,13 @@ static gboolean on_tick(gpointer data) {
     /* 整体替换过渡时长 450ms，步长越大越快（1~6 -> 550..150ms） */
     gint fade_ms = CLAMP(600 - cfg->step_px * 75, 150, 550);
     if (c->phase == 0) {
-        if (now - c->phase_since >= hold) {
+        /* 可见行有走马灯条目：跑完一轮即切换，忽略停留时长；
+         * 其余条目仍按「显示时长」轮换。 */
+        gboolean ready = wait_marquee
+            ? (c->marquee >= (gdouble)vis_cycle)
+            : (now - c->phase_since >= hold);
+        if (ready) {
+            c->marquee = 0;
             if (cfg->animate) {
                 c->phase = 1;
                 c->phase_since = now;
@@ -644,6 +667,7 @@ static gboolean on_tick(gpointer data) {
             c->frac = 0;
             c->phase = 0;
             c->phase_since = now;
+            c->marquee = 0;   /* 新一组从起点开始滚动 */
         }
     }
     return TRUE;

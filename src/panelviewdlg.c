@@ -76,7 +76,7 @@ static void save_from_ui(CfgUi *ui) {
     cfg.show_icon = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui->show_icon)) ? 1 : 0;
     cfg.interval_ms = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->interval));
     cfg.step_px = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->step));
-    cfg.marquee_speed = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->marquee_speed));
+    cfg.marquee_speed = gtk_spin_button_get_value(GTK_SPIN_BUTTON(ui->marquee_speed));
     cfg.refresh_sec = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->refresh));
     cfg.font_size = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->font_size));
     cfg.lines = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->lines));
@@ -251,6 +251,15 @@ static GtkWidget *make_spin(int lo, int hi, int val, const char *tip) {
     return s;
 }
 
+static GtkWidget *make_spin_dbl(double lo, double hi, double val,
+                                double step, int digits, const char *tip) {
+    GtkWidget *s = gtk_spin_button_new_with_range(lo, hi, step);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(s), digits);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(s), val);
+    gtk_widget_set_tooltip_text(s, tip);
+    return s;
+}
+
 GtkWidget *panelviewdlg_build(PanelViewModel *pv,
                               void (*changed_cb)(void *), void *cb_data) {
     panelview_reload_if_changed(pv);   /* 回填前同步磁盘最新值 */
@@ -346,8 +355,9 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
     ADD_ROW("显示时长 (ms×50)", ui->interval, "");
     ui->step = make_spin(1, 6, cfg->step_px, "上下替换动画的速度档位 1~6，越大切换越快");
     ADD_ROW("替换速度 (1~6)", ui->step, "");
-    ui->marquee_speed = make_spin(1, 20, cfg->marquee_speed,
-        "超长信息在固定显示框内从右向左走马灯的速度（每帧像素数 1~20，越大越快）");
+    ui->marquee_speed = make_spin_dbl(0.1, 20.0, cfg->marquee_speed, 0.1, 1,
+        "超长信息在固定显示框内从右向左走马灯的速度（每帧像素数 0.1~20，越小越慢，越大越快）；"
+        "当显示项走马灯时，需完整滚动一轮才会切换到下一项");
     ADD_ROW("走马灯速度 (px/帧)", ui->marquee_speed, "");
     ui->refresh = make_spin(10, 3600, cfg->refresh_sec, "重新读取农历/节日/提示语的秒数");
     ADD_ROW("内容刷新 (秒)", ui->refresh, "");
