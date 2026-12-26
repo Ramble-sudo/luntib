@@ -169,6 +169,37 @@ int main(int argc, char **argv) {
     CHECK(xh == 640 && yh == 220,
           "重新显示恢复到隐藏前位置，而非初始默认位置");
 
+    printf("\n[2c] 面板挂靠切回桌面浮窗 —— 恢复到切换前的位置（v1.11.4 修复）\n");
+    /* 先把浮窗放到用户习惯的 (640,220)，再切到「面板挂靠」 */
+    gtk_window_move(GTK_WINDOW(w), 640, 220);
+    pump();
+    widget_set_managed_mode(TRUE);
+    widget_hide(w);
+    pump();
+    /* 面板挂靠期间左键弹出（贴靠面板）再收起：临时贴靠不得覆盖常驻位置 */
+    widget_set_show_near(100, 30, 80, 30, 1);
+    widget_show(w);
+    pump();
+    gint xn = 0, yn = 0;
+    gtk_window_get_position(GTK_WINDOW(w), &xn, &yn);
+    printf("     贴靠面板时位置: (%d, %d)\n", xn, yn);
+    widget_hide(w);
+    pump();
+    gchar *during_pos = NULL;
+    g_file_get_contents(pos_file(), &during_pos, NULL, NULL);
+    CHECK(during_pos && g_str_has_prefix(during_pos, "640,220"),
+          "面板挂靠期间贴靠/收起不覆盖桌面浮窗常驻位置 (640,220)");
+    g_free(during_pos);
+    /* 切回「桌面浮窗」：恢复切换前位置，而非初始默认位置或面板贴靠位置 */
+    widget_set_managed_mode(FALSE);
+    widget_show(w);
+    pump();
+    gint xr = 0, yr = 0;
+    gtk_window_get_position(GTK_WINDOW(w), &xr, &yr);
+    printf("     切回桌面浮窗后位置: (%d, %d)\n", xr, yr);
+    CHECK(xr == 640 && yr == 220,
+          "面板挂靠切回桌面浮窗恢复到切换前位置 (640,220)");
+
     printf("\n[3] 位置记忆 —— 失效坐标自动回退\n");
     write_pos(99999, 99999);      /* 屏幕外 */
     widget_place(w);

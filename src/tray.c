@@ -2,7 +2,7 @@
  *
  * 三条并行的呈现路径，互为备份：
  *   1) 主窗口（mainwin.c）：完整月历 + 当日详情 + 节日管理，程序的主入口。
- *   2) 桌面挂件（widget.c）：无边框小条常驻屏幕角，任何 Linux 桌面都能显示。
+ *   2) 桌面浮窗（widget.c）：无边框小条常驻屏幕角，任何 Linux 桌面都能显示。
  *   3) 系统托盘（AppIndicator / SNI）：桌面若有 StatusNotifier host
  *      （KDE、XFCE+appindicator 插件、GNOME 扩展等）则同时出现。
  *
@@ -42,7 +42,7 @@ static Engine *g_engine = NULL;
 static AppIndicator *g_indicator = NULL;
 static MainWin *g_mainwin = NULL;
 static GtkWidget *g_widget = NULL;
-static GtkWidget *g_widget_item = NULL;   /* 托盘「显示桌面挂件」勾选菜单项 */
+static GtkWidget *g_widget_item = NULL;   /* 托盘「显示桌面浮窗」勾选菜单项 */
 static char g_last_day[32] = "";
 static JieqiModel *g_jieqi = NULL;
 static int  g_last_hour = -1;   /* 提示语按小时更新用 */
@@ -194,6 +194,7 @@ static void dbus_method_call(GDBusConnection *conn, const gchar *sender,
         gint px = 0, py = 0, pw = 0, ph = 0, side = 0;
         g_variant_get(params, "(iiiii)", &px, &py, &pw, &ph, &side);
         g_panel_managed = TRUE;
+        widget_set_managed_mode(TRUE);
         /* 浮窗始终只有 g_widget 这一个实例：若它已是「由 Panel 弹出」的状态，
          * 再次左键点击 Panel 就收起，实现「平时不显示、点开、再点收」；
          * 否则把它贴到 Panel 旁显示（含从托盘手动恢复常驻后首次点 Panel 的情形）。 */
@@ -210,19 +211,20 @@ static void dbus_method_call(GDBusConnection *conn, const gchar *sender,
     } else if (g_strcmp0(method, "PanelAttached") == 0) {
         gboolean managed = FALSE;
         g_variant_get(params, "(b)", &managed);
-        gboolean was_managed = g_panel_managed;
         g_panel_managed = managed;
-        /* Panel 插件接管浮窗后，把常驻浮窗隐藏，避免 Panel 与浮窗同时展示
-         * 两份几乎相同的内容；用户仍可从托盘「显示桌面挂件」手动恢复常驻。 */
+        widget_set_managed_mode(managed);
+        /* 面板插件接管浮窗后，把常驻浮窗隐藏，避免面板与浮窗同时展示
+         * 两份几乎相同的内容；用户仍可从托盘「显示桌面浮窗」手动恢复常驻。 */
         if (managed && g_widget && gtk_widget_get_visible(g_widget)) {
             widget_hide(g_widget);
             g_widget_shown_by_panel = FALSE;
         }
         if (!managed) {
             g_widget_shown_by_panel = FALSE;
-            /* 从「Panel 挂靠（自动隐藏）」切回「桌面浮窗（常驻桌面）」：
-             * 恢复常驻浮窗并同步托盘菜单勾选 */
-            if (was_managed && g_widget) {
+            /* 从「面板挂靠」切回「桌面浮窗」：恢复常驻浮窗并同步托盘菜单勾选。
+             * 不依赖 was_managed：主界面顶栏菜单切换不会经过这里的
+             * PanelAttached(true)，只要浮窗当前隐藏就应恢复常驻显示。 */
+            if (g_widget && !gtk_widget_get_visible(g_widget)) {
                 widget_show(g_widget);
                 on_widget_visibility(TRUE, NULL);
             }
@@ -350,9 +352,11 @@ static void on_widget_visibility(gboolean visible, gpointer data) {
 static void on_menu_widget(GtkCheckMenuItem *item, gpointer data) {
     (void)data;
     if (!g_widget) return;
-    /* 手动切换托盘「显示桌面挂件」时脱离 Panel 弹出态：
-     * 勾选＝按记忆位置常驻，取消＝隐藏，不再受 Panel 左键 toggle 影响。 */
+    /* 手动切换托盘「显示桌面浮窗」时脱离面板弹出态：
+     * 勾选＝按记忆位置常驻，取消＝隐藏，不再受面板左键 toggle 影响。 */
     g_widget_shown_by_panel = FALSE;
+    g_panel_managed = FALSE;
+    widget_set_managed_mode(FALSE);
     if (gtk_check_menu_item_get_active(item)) {
         widget_show(g_widget);
     } else {
@@ -394,7 +398,7 @@ static GtkWidget *build_menu(GApplication *app) {
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 
-    g_widget_item = gtk_check_menu_item_new_with_label("显示桌面挂件");
+    g_widget_item = gtk_check_menu_item_new_with_label("显示桌面浮窗");
     gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(g_widget_item),
                                    g_widget && gtk_widget_get_visible(g_widget));
     g_signal_connect(g_widget_item, "toggled", G_CALLBACK(on_menu_widget), NULL);
@@ -747,7 +751,7 @@ static void on_startup(GApplication *app, gpointer data) {
     g_widget = widget_create(g_engine, widget_open_cb, NULL);
     /* 浮窗右键退出 → 退出整个 GtkApplication */
     widget_set_quit_cb(widget_quit_cb, app);
-    /* 浮窗显隐与托盘菜单「显示桌面挂件」双向同步 */
+    /* 浮窗显隐与托盘菜单「显示桌面浮窗」双向同步 */
     widget_set_visibility_cb(on_widget_visibility, NULL);
     /* 浮窗右键「浮窗配置…」复用主窗的独立配置页 */
     widget_set_open_cfg_cb((WidgetOpenPanelFn)open_widget_cfg, NULL);
@@ -785,9 +789,10 @@ static void on_startup(GApplication *app, gpointer data) {
         g_widget_shown_by_panel = TRUE;
     }
 
-    /* Panel 插件左键行为设为「在 Panel 旁打开浮窗」时，浮窗平时隐藏，
-     * 由 Panel 左键按需弹出，不与 Panel 滚动内容重复展示；
-     * 用户仍可从托盘「显示桌面挂件」手动恢复常驻。 */
+    /* 显示方式为「面板挂靠」时，浮窗平时隐藏，
+     * 由面板左键按需弹出，不与面板滚动内容重复展示；
+     * 用户仍可从托盘「显示桌面浮窗」手动恢复常驻。 */
+    widget_set_managed_mode(g_panel_managed);
     if (g_panel_managed && !g_want_widget_near) {
         widget_hide(g_widget);
     } else {
@@ -805,7 +810,7 @@ static void on_startup(GApplication *app, gpointer data) {
     g_message("藏汉双历已启动（%s%s%s）",
               g_indicator ? "托盘图标" : "",
               (g_panel_managed && !g_want_widget_near)
-                  ? " + Panel 按需浮窗" : " + 桌面挂件",
+                  ? " + 面板挂靠" : " + 桌面浮窗",
               g_want_mainwin ? " + 主界面" : "");
 }
 

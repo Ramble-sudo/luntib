@@ -473,7 +473,7 @@ char *theme_make_dialog_css_scale(const Theme *t, double check_scale) {
     return g_string_free(s, FALSE);
 }
 
-/* 桌面挂件（浮窗）主题样式：与 theme_make_css / theme_make_dialog_css 用同一套
+/* 桌面浮窗主题样式：与 theme_make_css / theme_make_dialog_css 用同一套
  * Theme 字段，切主题时重新生成即可让浮窗和主窗、对话框一起换肤。 */
 char *theme_make_widget_css(const Theme *t, gboolean composited) {
     return theme_make_widget_css_alpha(t, composited, 0.94);

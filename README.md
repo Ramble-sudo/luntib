@@ -28,7 +28,7 @@
 ```
 
 再往下是这一天的干支、节气、宜忌、冲煞、纳音，以及往前 45 天内的节日倒计时。
-它该常驻在那儿，随时瞥一眼就行，所以做成托盘 + 桌面挂件 + 完整主界面三个入口。
+它该常驻在那儿，随时瞥一眼就行，所以做成托盘 + 桌面浮窗 + 完整主界面三个入口。
 
 ---
 
@@ -41,7 +41,7 @@
 | **节日管理** | 四页对话框：自定义 / 内置 / 类别管理 / 配置 | 增删改节日，按类别统一配置字体/颜色/图标/提醒/介绍 |
 | **浮窗（挂件）配置** | 独立页面 | 控制浮窗各信息块显隐与 11 个组件独立样式 |
 | **待办事项** | 每日待办清单：浮窗里一键勾完成，对话框里管理 | 记今天要做的事、回看昨天没做完的 |
-| **桌面挂件** | 无边框小卡片，贴屏幕角，不占任务栏 | 一眼看到今天 |
+| **桌面浮窗** | 无边框小卡片，贴屏幕角，不占任务栏 | 一眼看到今天 |
 | **系统托盘** | 托盘图标 + 菜单 | 快速唤起（桌面支持时） |
 
 > 注：主界面、节日管理、挂件三者共享同一个历法引擎，任何一处的改动即时反映到别处。
@@ -154,7 +154,7 @@
   右键可隐藏 / 始终置顶（500ms 置顶守护，仅在真被与挂件**相交**的普通窗口遮挡时
   才抬回并带 1.2 秒防抖 —— 不会因通知/菜单/不相干窗口而反复闪烁）/
   所有工作区显示 / 切换提示语频率与换一条 / 重置位置与大小 / 退出；
-  隐藏后可从托盘「显示桌面挂件」恢复
+  隐藏后可从托盘「显示桌面浮窗」恢复
 - **自动刷新**：每 30 秒检查跨天/跨小时；提示语另有按当前周期（秒/分钟/小时/天）安排的定时器，到点即换
 - **单实例**：重复启动不起第二份，而是把已有窗口唤到前台
 
@@ -168,45 +168,45 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.11.3-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.11.3-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.11.4-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.11.4-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.11.3/luntib-1.11.3-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.11.3/luntib-1.11.3-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.11.4/luntib-1.11.4-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.11.4/luntib-1.11.4-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.11.3-x86_64.AppImage
-./luntib-1.11.3-x86_64.AppImage
+chmod +x luntib-1.11.4-x86_64.AppImage
+./luntib-1.11.4-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.11.3-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.11.3-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.11.3-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.11.4-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.11.4-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.11.4-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：发行版原生包（推荐，自动装依赖）
 
 原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、xfce4-panel、duktape 等依赖会自动装好**，
 并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
-`v1.11.3` 同时发布，可一起装。
+`v1.11.4` 同时发布，可一起装。
 
 | 发行版 | 安装命令 | 依赖怎么来 |
 | --- | --- | --- |
 | Arch / Manjaro | `yay -S luntib luntib-web` | PKGBUILD `depends` → pacman 自动装 |
-| Debian / Ubuntu | `sudo apt install ./luntib_1.11.3-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
-| Fedora | `sudo dnf install ./luntib-1.11.3-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
-| openSUSE | `sudo zypper install ./luntib-1.11.3-1.x86_64.rpm` | 同上 |
+| Debian / Ubuntu | `sudo apt install ./luntib_1.11.4-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
+| Fedora | `sudo dnf install ./luntib-1.11.4-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
+| openSUSE | `sudo zypper install ./luntib-1.11.4-1.x86_64.rpm` | 同上 |
 
 打包配方在 [`pack/`](pack/README.md)（含各发行版的构建步骤与 AUR 提交说明）。
 想要免安装、不动系统的用户仍可用上面的 AppImage / .run。
@@ -250,10 +250,10 @@ sudo ./build.sh install-panel  # 安装 XFCE Panel 插件（.so + .desktop 到�
 今日待办等，颜色沿用「显示与历法」里的类别样式（与浮窗、主界面完全一致）。
 
 - **左键**：按配置打开主界面，或在紧贴 Panel 的位置打开桌面浮窗（再点收起）。
-- **与桌面浮窗的关系**：左键设为「在 Panel 旁打开浮窗」时，桌面浮窗平时自动隐藏，
-  由 Panel 按需弹出，避免两处同时显示重复内容；若需回到常驻浮窗，在托盘菜单勾选
-  「显示桌面挂件」，或在右键菜单/属性里切回「桌面浮窗（常驻桌面）」。浮窗始终只有
-  一个窗口实例，不会与 Panel 各自生成第二个浮窗。
+- **与桌面浮窗的关系**：显示方式设为「面板挂靠」时，桌面浮窗平时自动隐藏，
+  由面板左键按需弹出，避免两处同时显示重复内容；若需回到常驻浮窗，在托盘菜单勾选
+  「显示桌面浮窗」，或在右键菜单/属性里切回「桌面浮窗」。浮窗始终只有
+  一个窗口实例，不会与面板各自生成第二个浮窗，切回桌面浮窗时恢复到切换前的位置。
 - **右键菜单**：
   - **属性…**：两页配置——「显示内容与顺序」逐项勾选、逐项开关圆形小图标并用
     `↑`/`↓` 调整标签次序，「上下替换与外观」调行数/显示框长度/类别小图标总开关/
@@ -261,10 +261,13 @@ sudo ./build.sh install-panel  # 安装 XFCE Panel 插件（.so + .desktop 到�
     对话框配色与主界面同源。也可在主程序
     「系统设置 → Panel 插件」页配置，两处共享
     `~/.config/luntib/panelview.json`，改动即时生效。
-  - **桌面浮窗（常驻桌面） / Panel 挂靠（自动隐藏）**：单选切换浮窗展示形式；
+  - **桌面浮窗 / 面板挂靠**：单选切换浮窗展示形式；
   - **打开藏汉双历主界面**。
 若覆盖安装后 XFCE 应用菜单的图标未刷新，执行一次 `xfce4-panel --restart`
-（或重新登录）即可重建菜单缓存。
+（或重新登录）即可重建菜单缓存。若此前手动在 `~/.local/share/xfce4/panel/plugins/`
+或 `~/.local/lib/xfce4/panel/plugins/` 装过旧版插件，请删除该目录下的
+`luntib-panel.desktop` 与 `libluntib-panel.so`，否则用户级插件会优先于系统新版被加载，
+导致新功能不生效。
 
 ---
 
@@ -286,7 +289,7 @@ sudo ./build.sh install-panel  # 安装 XFCE Panel 插件（.so + .desktop 到�
 | 顶栏朱红三角 | 始终按天翻上一 / 下一日 |
 | `Page Up` `Page Down` | 同上 |
 | `T` 或 `Home` | 回到今天 |
-| 右上角「浮窗 / Panel」图标 | 显示 / 隐藏桌面挂件（浮窗），并打开浮窗配置；原生 XFCE Panel 插件见上文 |
+| 右上角「桌面浮窗 / 面板挂靠」图标 | 显示 / 隐藏桌面浮窗，并打开浮窗配置；原生 XFCE 面板插件见上文 |
 | `☰ → 月/周/日视图` | 切换视图模式 |
 | `☰ → 显示详情栏` | 折叠 / 展开右侧详情（日视图下自动收起） |
 | `☰ → 系统设置 → 显示与历法` | 农历/藏历与 6 类节日显隐、月周日视图、详情栏开关、公历/农历/藏历字体字号颜色、当日详情独立字体字号 |
@@ -391,7 +394,7 @@ sudo ./build.sh install-panel  # 安装 XFCE Panel 插件（.so + .desktop 到�
 | 右键 → 查看详情 / 开机自启 / 重置位置与大小 | 常规操作 |
 | 右键 → 始终置顶 | 永远显示在其他窗口之上（被其他普通窗口实际遮挡时自动抬回，不会因通知/不相干窗口闪烁） |
 | 右键 → 所有工作区显示 | 切换虚拟桌面时挂件始终可见 |
-| 右键 → 隐藏挂件 | 暂时收起，从托盘「显示桌面挂件」恢复 |
+| 右键 → 隐藏浮窗 | 暂时收起，从托盘「显示桌面浮窗」恢复 |
 | 右键 → 提示语 | 每秒/每分钟/每小时/每天更新、换一条、管理提示语…（图形界面） |
 | 右键 → 待办事项… | 打开待办管理对话框（与浮窗「＋添加」同一入口） |
 | 右键 → 关闭 | 退出程序 |
@@ -452,7 +455,7 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
                                     engine.c (C ↔ JS 桥)
                           ┌───────────────────┼───────────────────┐
                     mainwin.c             festdlg.c            widget.c
-                    (主界面)             (节日管理)            (桌面挂件)
+                    (主界面)             (节日管理)            (桌面浮窗)
                           └───────────────────┼───────────────────┘
                                           tray.c (装配 + 托盘)
 ```
@@ -516,7 +519,7 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
 - 首次运行会联网取 AppImage runtime 并缓存到 `build/runtime-x86_64`，之后离线可用；
   若下载被网络中断，可手动把 runtime 放到该路径后重跑 `./pack.sh`
 - `./pack.sh --no-deps` 不打包系统库，体积小很多，但目标机须自备 GTK3
-- 版本号走环境变量：`VER=1.11.3 ./pack.sh`
+- 版本号走环境变量：`VER=1.11.4 ./pack.sh`
 
 ### 目录
 
@@ -533,7 +536,7 @@ luntib/
 │   ├── feststyle.c/.h    13 类字体/字号/颜色 + 类别显示开关（feststyle.json）
 │   ├── iconstyle.c/.h    统一风格圆形徽记小图标（cairo 现画 + 缓存）
 │   ├── jieqi.c/.h        二十四节气独立配置（jieqi.json，旧版兼容）
-│   ├── widget.c/.h       桌面挂件（置顶/工作区/隐藏/提示语/按类别过滤）
+│   ├── widget.c/.h       桌面浮窗（置顶/工作区/隐藏/提示语/按类别过滤）
 │   ├── detailstyle.c/.h  当日详情独立字体/字号（detailstyle.json，仅详情栏与日视图）
 │   ├── widgetstyle.c/.h  浮窗 11 类组件独立样式（widgetstyle.json，留空继承主界面）
 │   ├── widgetdlg.c/.h    独立「浮窗（挂件）配置」页面

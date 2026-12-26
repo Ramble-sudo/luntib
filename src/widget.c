@@ -1,4 +1,4 @@
-/* widget.c —— 无边框常驻桌面挂件
+/* widget.c —— 无边框常驻桌面浮窗
  * 贴在桌面一角的小横条，显示今日公历/农历/藏历与节日。
  * 纯 GTK3 实现，不依赖任何托盘协议，任何 Linux 桌面都能用。
  *
@@ -129,6 +129,15 @@ static gchar *state_path(void) {
     return path;
 }
 
+/* 「面板挂靠（自动隐藏）」模式与桌面浮窗常驻位置：
+ * 面板挂靠期间的贴靠弹出/收起是临时状态，绝不能覆盖用户原先在桌面上的
+ * 常驻位置；切回桌面浮窗时用它把常驻位置写回 state_path()，再 widget_show()
+ * 就能恢复到切换前的位置，而不是初始默认位置或贴着面板的位置。 */
+static gboolean g_managed_mode = FALSE;
+static gboolean g_desktop_pos_valid = FALSE;
+static gint g_desktop_pos_x = 0, g_desktop_pos_y = 0;
+static gint g_desktop_pos_w = 0, g_desktop_pos_h = 0;
+
 static gboolean point_on_any_monitor(gint x, gint y) {
     GdkDisplay *disp = gdk_display_get_default();
     int n = disp ? gdk_display_get_n_monitors(disp) : 0;
@@ -234,6 +243,7 @@ void widget_reset_position(void) {
     gchar *path = state_path();
     g_unlink(path);
     g_free(path);
+    g_desktop_pos_valid = FALSE;
 }
 
 /* 按当前尺寸把窗口夹进显示器可见区域，避免改大/改小后跑出屏幕 */
@@ -521,7 +531,7 @@ static gboolean on_configure(GtkWidget *w, GdkEventConfigure *e, gpointer data) 
     return FALSE;
 }
 
-/* 显隐变化回调（tray.c 用它同步「显示桌面挂件」勾选状态） */
+/* 显隐变化回调（tray.c 用它同步「显示桌面浮窗」勾选状态） */
 static WidgetVisibilityFn g_vis_cb = NULL;
 static gpointer g_vis_data = NULL;
 
@@ -542,9 +552,10 @@ void widget_set_open_cfg_cb(WidgetOpenPanelFn fn, gpointer data) {
 void widget_hide(GtkWidget *win) {
     struct WidgetCtx *ctx = win ? g_object_get_data(G_OBJECT(win), "ctx") : NULL;
     if (!ctx) return;
-    /* 记住隐藏前的即时位置与尺寸：无论这次位置是拖动所得还是 Panel 贴靠
-     * 摆放所得，下次 widget_show() 都能恢复到隐藏前的位置而非最初默认位置。 */
-    if (gtk_widget_get_realized(ctx->window) &&
+    /* 记住隐藏前的即时位置与尺寸，供下次 widget_show() 恢复；
+     * 但「面板挂靠」模式下的隐藏是按需收起，须保留桌面浮窗的常驻位置。 */
+    if (!g_managed_mode &&
+        gtk_widget_get_realized(ctx->window) &&
         gtk_widget_get_visible(ctx->window)) {
         gint x = 0, y = 0, w = 0, h = 0;
         gtk_window_get_position(GTK_WINDOW(ctx->window), &x, &y);
@@ -589,14 +600,8 @@ static void place_near_panel(GtkWidget *win, const NearPanelReq *r) {
     }
     clamp_to_monitors(&x, &y, ww, wh);
     gtk_window_move(GTK_WINDOW(win), x, y);
-    /* 贴靠 Panel 后的位置也记入状态：隐藏再显示时恢复到这个隐藏前位置 */
-    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
-    if (ctx) {
-        gint cw = 0, ch = 0;
-        gtk_window_get_size(GTK_WINDOW(win), &cw, &ch);
-        if (cw > 1 && ch > 1)
-            save_state(x, y, cw, ch, ctx->auto_height, ctx->sticky);
-    }
+    /* 贴靠位置只用于本次按需弹出，不写入常驻位置状态文件：
+     * 否则切回「桌面浮窗」时会错误地恢复到面板旁或最初默认位置。 */
 }
 
 void widget_show(GtkWidget *win) {
@@ -636,6 +641,50 @@ static GtkWidget *last_live_widget(void) {
 
 GtkWidget *widget_last_window(void) {
     return last_live_widget();
+}
+
+void widget_set_managed_mode(gboolean managed) {
+    managed = managed ? TRUE : FALSE;
+    if (managed == g_managed_mode) return;
+    g_managed_mode = managed;
+    if (managed) {
+        /* 进入「面板挂靠」：冻结桌面浮窗当前的常驻位置与尺寸 */
+        gint x = 0, y = 0, w = 0, h = 0;
+        gboolean got = FALSE;
+        GtkWidget *win = last_live_widget();
+        struct WidgetCtx *ctx = win ? g_object_get_data(G_OBJECT(win), "ctx") : NULL;
+        if (ctx && gtk_widget_get_realized(ctx->window) &&
+            gtk_widget_get_visible(ctx->window)) {
+            gtk_window_get_position(GTK_WINDOW(ctx->window), &x, &y);
+            gtk_window_get_size(GTK_WINDOW(ctx->window), &w, &h);
+            got = (w > 1 && h > 1);
+        }
+        if (!got) {
+            gint lw = 0, lh = 0;
+            got = load_position(&x, &y, &lw, &lh);
+            w = (lw > 1) ? lw : 210;
+            h = (lh > 1) ? lh : 100;
+        }
+        if (got) {
+            g_desktop_pos_valid = TRUE;
+            g_desktop_pos_x = x; g_desktop_pos_y = y;
+            g_desktop_pos_w = w; g_desktop_pos_h = h;
+        } else {
+            g_desktop_pos_valid = FALSE;
+        }
+    } else {
+        /* 切回「桌面浮窗」：把常驻位置写回状态文件，并清掉一次性贴靠请求 */
+        if (g_desktop_pos_valid) {
+            gchar *path = state_path();
+            gchar *data = g_strdup_printf("%d,%d,%d,%d\n",
+                g_desktop_pos_x, g_desktop_pos_y,
+                g_desktop_pos_w, g_desktop_pos_h);
+            g_file_set_contents(path, data, -1, NULL);
+            g_free(data);
+            g_free(path);
+        }
+        memset(&g_near_req, 0, sizeof(g_near_req));
+    }
 }
 
 /* 退出回调：程序基于 GtkApplication 且持有 hold，单靠 gtk_main_quit()
@@ -1844,7 +1893,7 @@ void widget_set_quit_cb(WidgetQuitFn fn, gpointer data) {
     g_quit_data = data;
 }
 
-/* 隐藏挂件：走统一隐藏路径，同步托盘菜单「显示桌面挂件」勾选（见 tray.c） */
+/* 隐藏浮窗：走统一隐藏路径，同步托盘菜单「显示桌面浮窗」勾选（见 tray.c） */
 static void on_menu_hide(GtkMenuItem *i, gpointer data) {
     (void)i;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;

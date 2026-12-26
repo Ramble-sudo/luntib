@@ -70,6 +70,16 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.4-1
+- 修复真机旧用户级插件遮挡系统新版的问题：逐项小图标、显示框长度、主题、
+  右键单选等新功能全部生效；README 补充清理用户级插件残留的升级说明。
+- 统一界面命名为「桌面浮窗」与「面板挂靠」，覆盖面板插件、主界面顶栏、
+  属性对话框、托盘菜单与文档。
+- 修复从面板挂靠切回桌面浮窗回到初始位置：挂靠期间贴靠/收起不覆盖常驻位置。
+- 修复 Panel 属性主题与主界面不一致：对话框设置 sdroot 根名匹配同源 CSS；
+  逐项小图标开关增加选中高亮与灰显反馈。
+- 主界面浮窗方式单选同步托盘与浮窗模式状态，任一入口切回均恢复常驻浮窗。
+
 * Fri Dec 25 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.3-1
 - Panel 属性「显示内容与顺序」新增逐项小图标开关（item_icon）；显示框长度
   box_width 下限放宽至 20px 且请求尺寸同步到外层容器，修复设置不起作用。
@@ -82,7 +92,7 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
   整行步进、悬停暂停、tooltip 全量条目与自定义标签顺序；属性对话框重写为
   「显示内容与顺序」「滚动与外观」两页。
 - 修复 Panel 右键菜单：补齐 XFCE 标准「属性…」入口，新增「桌面浮窗（常驻桌面）
-  / Panel 挂靠（自动隐藏）」单选切换与「打开藏汉双历主界面」。
+  / 面板挂靠（自动隐藏）」单选切换与「打开藏汉双历主界面」。
 - 提示语作品/出处与作者分两行（作者前「——」），出处/作者行字体可独立设置，
   留空默认黑体。
 

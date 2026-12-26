@@ -7,7 +7,7 @@
  *     绝不做水平跑马灯：文字完整显示、不横向移动，超宽按省略号截断，保证看清。
  *   · 与天气插件一样，悬停 tooltip 里给出全部条目，方便一次看全。
  *   · 右键菜单：XFCE 标准「属性」（configure-plugin）、「打开主界面」，
- *     以及「桌面浮窗（常驻桌面）」/「Panel 挂靠（自动隐藏）」单选切换。
+ *     以及「桌面浮窗」/「面板挂靠」单选切换。
  *
  * 数据从 engine_panel_json() / quotes / todos 直接读取 ~/.config/luntib/，
  * 与常驻主程序共享同一套配置；点击通过 D-Bus org.luntib.Luntib 唤醒主程序
@@ -728,7 +728,7 @@ static void activate_click(PanelCtx *c) {
 
 /* ---------- 右键菜单：浮窗显示方式切换 ---------- */
 
-/* 把浮窗方式写入配置并同步主程序（桌面浮窗常驻 ↔ Panel 挂靠自动隐藏） */
+/* 把浮窗方式写入配置并同步主程序（桌面浮窗常驻 ↔ 面板挂靠自动隐藏） */
 static void set_widget_mode(PanelCtx *c, int click_action) {
     const PanelViewCfg *old = panelview_get(c->pv);
     PanelViewCfg cfg = old ? *old : (PanelViewCfg){ 0 };
@@ -818,7 +818,7 @@ static void on_panel_cfg_changed(void *data) {
     PanelCtx *c = data;
     rebuild_content(c);
     const PanelViewCfg *cfg = panelview_get(c->pv);
-    /* 切到「Panel 挂靠（自动隐藏）」时，让主程序收起常驻浮窗，避免与 Panel 重复 */
+    /* 切到「面板挂靠」时，让主程序收起常驻浮窗，避免与面板重复 */
     gboolean managed = cfg && cfg->click_action == 1;
     if (!dbus_call("PanelAttached", g_variant_new("(b)", managed ? TRUE : FALSE))) {
         if (managed) spawn_luntib("--panel-managed");
@@ -913,11 +913,13 @@ static void panel_plugin_construct(XfcePanelPlugin *plugin) {
     xfce_panel_plugin_menu_show_configure(plugin);
     g_signal_connect(plugin, "configure-plugin", G_CALLBACK(on_configure_plugin), c);
 
-    /* 浮窗显示方式：桌面浮窗（常驻桌面） / Panel 挂靠（自动隐藏） */
+    /* 浮窗显示方式（统一命名：桌面浮窗 / 面板挂靠） */
     GSList *group = NULL;
-    c->mi_desktop = gtk_radio_menu_item_new_with_label(group, "桌面浮窗（常驻桌面）");
+    c->mi_desktop = gtk_radio_menu_item_new_with_label(group, "桌面浮窗");
     group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(c->mi_desktop));
-    c->mi_panel = gtk_radio_menu_item_new_with_label(group, "Panel 挂靠（自动隐藏）");
+    c->mi_panel = gtk_radio_menu_item_new_with_label(group, "面板挂靠");
+    gtk_widget_set_tooltip_text(c->mi_desktop, "常驻桌面，左键打开主界面");
+    gtk_widget_set_tooltip_text(c->mi_panel, "自动隐藏，左键弹出/收起浮窗");
     g_signal_connect(c->mi_desktop, "activate", G_CALLBACK(on_mode_desktop), c);
     g_signal_connect(c->mi_panel, "activate", G_CALLBACK(on_mode_panel), c);
     GtkWidget *sep = gtk_separator_menu_item_new();

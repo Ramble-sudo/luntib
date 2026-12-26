@@ -25,10 +25,18 @@ static void apply_dialog_theme(GtkWidget *dlg) {
     GdkScreen *scr = gtk_widget_get_screen(dlg);
     if (!scr) scr = gdk_screen_get_default();
     if (!scr) return;
+    /* 与主界面设置页同源：同样以 #sdroot 为根、调用 theme_make_dialog_css，
+     * 否则对话框控件名不匹配，主题色不会生效。另给逐项小图标开关加选中态高亮。 */
     char *css = theme_make_dialog_css(t);
-    GtkCssProvider *p = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(p, css ? css : "", -1, NULL);
+    GString *sb = g_string_new(css ? css : "");
     g_free(css);
+    g_string_append(sb,
+        "#sdroot button#pvitemicon { padding: 1px; border-radius: 5px; }\n"
+        "#sdroot button#pvitemicon:checked { background: rgba(173,59,44,0.22);"
+        " border-color: #ad3b2c; }\n");
+    GtkCssProvider *p = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(p, sb->str, -1, NULL);
+    g_string_free(sb, TRUE);
     gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(p),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_set_data_full(G_OBJECT(dlg), "theme-css", p, g_object_unref);
@@ -97,6 +105,15 @@ static void on_cfg_changed(GtkWidget *w, gpointer data) {
     save_from_ui(ui);
 }
 
+/* 逐项小图标开关的视觉反馈：关闭时灰显、开启时全亮 */
+static void on_item_icon_toggle(GtkToggleButton *tb, gpointer data) {
+    (void)data;
+    GtkWidget *img = g_object_get_data(G_OBJECT(tb), "icon-image");
+    if (img)
+        gtk_widget_set_opacity(img,
+            gtk_toggle_button_get_active(tb) ? 1.0 : 0.30);
+}
+
 static void on_group_toggle(GtkWidget *w, gpointer data) {
     CfgUi *ui = g_object_get_data(G_OBJECT(w), "cfgui");
     int g = GPOINTER_TO_INT(data) / 2;
@@ -145,19 +162,28 @@ static void rebuild_order_box(CfgUi *ui) {
 
         /* 红框列：该项在 Panel 上是否显示对应的圆形类别小图标 */
         GtkWidget *ic = gtk_toggle_button_new();
+        gtk_widget_set_name(ic, "pvitemicon");
         GdkPixbuf *pb = iconstyle_pixbuf(
             (FestKind)panelview_item_festkind(i), NULL, 14);
-        if (pb) gtk_container_add(GTK_CONTAINER(ic),
-                                  gtk_image_new_from_pixbuf(pb));
+        GtkWidget *img = NULL;
+        if (pb) {
+            img = gtk_image_new_from_pixbuf(pb);
+            gtk_container_add(GTK_CONTAINER(ic), img);
+        }
         gtk_button_set_relief(GTK_BUTTON(ic), GTK_RELIEF_HALF);
         gtk_widget_set_size_request(ic, 28, 22);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ic), cfg->item_icon[i]);
+        /* 关闭时图标灰显，开启时全亮，使逐项开关状态一眼可辨 */
+        if (img) gtk_widget_set_opacity(img, cfg->item_icon[i] ? 1.0 : 0.30);
+        g_object_set_data(G_OBJECT(ic), "icon-image", img);
+        g_signal_connect(ic, "toggled", G_CALLBACK(on_item_icon_toggle), NULL);
         gchar *itip = g_strdup_printf(
             "在 Panel 上为「%s」显示类别小图标（总开关：上下替换与外观 → 显示类别小图标）",
             panelview_item_name(i));
         gtk_widget_set_tooltip_text(ic, itip);
         g_free(itip);
         ui->icon_checks[i] = ic;
+        g_signal_connect(ic, "toggled", G_CALLBACK(on_item_icon_toggle), NULL);
         g_signal_connect(ic, "toggled", G_CALLBACK(on_cfg_changed), ui);
         gtk_box_pack_start(GTK_BOX(row), ic, FALSE, FALSE, 0);
 
@@ -361,11 +387,12 @@ GtkWidget *panelviewdlg_build(PanelViewModel *pv,
     r++;
 
     ui->click = gtk_combo_box_text_new();
-    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui->click), "桌面浮窗（常驻桌面，左键开主界面）");
-    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui->click), "Panel 挂靠（自动隐藏，左键弹出/收起浮窗）");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui->click), "桌面浮窗");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui->click), "面板挂靠");
     gtk_combo_box_set_active(GTK_COMBO_BOX(ui->click), cfg->click_action);
     gtk_widget_set_tooltip_text(ui->click,
-        "也可在 Panel 插件右键菜单直接切换浮窗显示方式；两处与托盘菜单保持同步。");
+        "桌面浮窗＝常驻桌面，左键打开主界面；面板挂靠＝自动隐藏，左键弹出/收起浮窗。"
+        "也可在面板插件右键菜单直接切换，两处与托盘菜单保持同步。");
     GtkWidget *al = gtk_label_new("浮窗显示方式");
     gtk_widget_set_halign(al, GTK_ALIGN_START);
     gtk_grid_attach(GTK_GRID(grid), al, 0, r, 1, 1);
@@ -387,9 +414,11 @@ static void on_dialog_response(GtkDialog *dlg, gint response, gpointer data) {
 
 GtkWidget *panelviewdlg_show(GtkWindow *parent, PanelViewModel *pv,
                              void (*changed_cb)(void *), void *cb_data) {
-    GtkWidget *dlg = gtk_dialog_new_with_buttons("藏汉双历 · Panel 插件属性",
+    GtkWidget *dlg = gtk_dialog_new_with_buttons("藏汉双历 · 面板插件属性",
         parent, GTK_DIALOG_DESTROY_WITH_PARENT,
         "恢复默认", 1, "关闭", GTK_RESPONSE_CLOSE, NULL);
+    /* 与主界面设置页同用 sdroot 根名，theme_make_dialog_css 的配色才能匹配 */
+    gtk_widget_set_name(dlg, "sdroot");
     gtk_window_set_default_size(GTK_WINDOW(dlg), 500, 560);
     GtkWidget *nb = panelviewdlg_build(pv, changed_cb, cb_data);
     CfgUi *ui = g_object_get_data(G_OBJECT(nb), "cfgui");

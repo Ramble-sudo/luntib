@@ -20,7 +20,7 @@ void widget_set_visibility_cb(WidgetVisibilityFn fn, gpointer data);
 /* 浮窗右键「浮窗配置…」的回调（由 tray 注册主窗的打开方法） */
 void widget_set_open_cfg_cb(WidgetOpenPanelFn fn, gpointer data);
 
-/* 用户主动隐藏挂件（浮窗右键「隐藏挂件」或托盘「显示桌面挂件」取消勾选）。
+/* 用户主动隐藏浮窗（浮窗右键「隐藏浮窗」或托盘「显示桌面浮窗」取消勾选）。
  * 会区分于「切工作区导致的自动隐藏」，并通知显隐回调。 */
 void widget_hide(GtkWidget *win);
 
@@ -43,6 +43,12 @@ void widget_show(GtkWidget *win);
  *   0=底部（浮窗贴其上方）、1=顶部（贴其下方）、2=左侧（贴其右侧）、3=右侧（贴其左侧）。
  * 供 XFCE Panel 插件通过 D-Bus 触发「在 Panel 旁打开浮窗」。 */
 void widget_set_show_near(int px, int py, int pw, int ph, int side);
+
+/* 切换「面板挂靠（自动隐藏）」/「桌面浮窗（常驻桌面）」模式。
+ * 进入面板挂靠时冻结当前桌面浮窗的常驻位置；挂靠期间的贴靠弹出、收起都
+ * 不再覆盖它；切回桌面浮窗时把常驻位置写回状态文件，保证 widget_show()
+ * 恢复到切换前的位置而非面板贴靠位置或初始默认位置。 */
+void widget_set_managed_mode(gboolean managed);
 
 /* 清除位置记忆，下次启动回到默认位置 */
 void widget_reset_position(void);

@@ -37,7 +37,7 @@ char *theme_make_dialog_css(const Theme *t);
 /* 同上，可指定待办复选框相对标题字号的缩放（0.6~1.6；<=0 时用 1.0） */
 char *theme_make_dialog_css_scale(const Theme *t, double check_scale);
 
-/* 生成桌面挂件（浮窗）专用主题 CSS。之前浮窗样式表把暖黄色写死，
+/* 生成桌面浮窗专用主题 CSS。之前浮窗样式表把暖黄色写死，
  * 换主题后只有主窗口变色，浮窗仍是旧纸色，这里让所有窗口统一换肤。
  * composited 为真时用半透明纸色（带阴影），否则用实底纸色。 */
 char *theme_make_widget_css(const Theme *t, gboolean composited);

@@ -66,7 +66,7 @@ struct MainWin {
     GtkWidget *view_day_btn;  /* 日历（日）视图切换图标 */
     GtkWidget *jump_btn;      /* 跳转到指定日期图标 */
     GtkWidget *display_btn;   /* 显示项显隐图标 */
-    GtkWidget *panel_btn;     /* 浮窗 / Panel 组件显隐图标（显示项左边） */
+    GtkWidget *panel_btn;     /* 桌面浮窗 / 面板挂靠 显隐图标（显示项左边） */
     gboolean show_todo;       /* 主界面三视图是否显示待办（需求5显示菜单控制） */
 
     int view_year;            /* 当前显示的年 */
@@ -2266,6 +2266,8 @@ static void set_panelview_mode(gboolean panel_mode) {
     cfg.click_action = panel_mode ? 1 : 0;
     panelview_set(pv, &cfg);
     panelview_free(pv);
+    /* 同步浮窗常驻位置记忆；面板挂靠期间不覆盖桌面浮窗位置 */
+    widget_set_managed_mode(panel_mode);
 }
 
 static void on_panel_widget_toggle(GtkCheckMenuItem *it, gpointer data) {
@@ -2273,7 +2275,7 @@ static void on_panel_widget_toggle(GtkCheckMenuItem *it, gpointer data) {
     GtkWidget *w = widget_last_window();
     if (!w) return;
     if (gtk_check_menu_item_get_active(it)) {
-        /* 手动恢复常驻浮窗时同步脱离 Panel 挂靠模式，避免插件再次隐藏它 */
+        /* 手动恢复常驻浮窗时同步脱离面板挂靠模式，避免插件再次隐藏它 */
         set_panelview_mode(FALSE);
         widget_show(w);
     } else {
@@ -2281,7 +2283,7 @@ static void on_panel_widget_toggle(GtkCheckMenuItem *it, gpointer data) {
     }
 }
 
-/* 浮窗 / Panel 显示方式单选：写 panelview.json 并同步浮窗显隐，
+/* 桌面浮窗 / 面板挂靠 显示方式单选：写 panelview.json 并同步浮窗显隐，
  * Panel 插件通过 mtime 热重载同步右键单选项。 */
 static void on_panel_mode_radio(GtkMenuItem *it, gpointer data) {
     (void)data;
@@ -2296,14 +2298,14 @@ static void on_panel_mode_radio(GtkMenuItem *it, gpointer data) {
     }
 }
 
-/* 显示项左边的浮窗 / Panel 按钮：统一控制浮窗显隐、展示方式与 Panel 属性 */
+/* 显示项左边的桌面浮窗 / 面板挂靠按钮：统一控制浮窗显隐、展示方式与面板属性 */
 static void on_panel_btn(GtkButton *b, gpointer data) {
     MainWin *mw = (MainWin *)data;
     GtkWidget *menu = gtk_menu_new();
     GtkWidget *w = widget_last_window();
     gboolean vis = w && gtk_widget_get_visible(w);
 
-    GtkWidget *it = gtk_check_menu_item_new_with_label("显示桌面挂件（浮窗）");
+    GtkWidget *it = gtk_check_menu_item_new_with_label("显示桌面浮窗");
     gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), vis);
     g_signal_connect(it, "toggled", G_CALLBACK(on_panel_widget_toggle), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
@@ -2314,9 +2316,11 @@ static void on_panel_btn(GtkButton *b, gpointer data) {
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
     GSList *group = NULL;
-    GtkWidget *mi_desk = gtk_radio_menu_item_new_with_label(group, "桌面浮窗（常驻桌面）");
+    GtkWidget *mi_desk = gtk_radio_menu_item_new_with_label(group, "桌面浮窗");
     group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi_desk));
-    GtkWidget *mi_panel = gtk_radio_menu_item_new_with_label(group, "Panel 挂靠（自动隐藏）");
+    GtkWidget *mi_panel = gtk_radio_menu_item_new_with_label(group, "面板挂靠");
+    gtk_widget_set_tooltip_text(mi_desk, "常驻桌面，左键打开主界面");
+    gtk_widget_set_tooltip_text(mi_panel, "自动隐藏，左键弹出/收起浮窗");
     g_object_set_data(G_OBJECT(mi_desk), "managed", GINT_TO_POINTER(0));
     g_object_set_data(G_OBJECT(mi_panel), "managed", GINT_TO_POINTER(1));
     gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi_desk), !managed);
@@ -2327,7 +2331,7 @@ static void on_panel_btn(GtkButton *b, gpointer data) {
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi_panel);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-    GtkWidget *mi_cfg = gtk_menu_item_new_with_label("Panel 插件属性…");
+    GtkWidget *mi_cfg = gtk_menu_item_new_with_label("面板插件属性…");
     g_signal_connect_swapped(mi_cfg, "activate",
                              G_CALLBACK(mainwin_open_widget_cfg), mw);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi_cfg);
@@ -2574,8 +2578,8 @@ MainWin *mainwin_create(Engine *engine) {
     g_signal_connect(mw->display_btn, "clicked", G_CALLBACK(on_display_btn), mw);
     gtk_box_pack_end(GTK_BOX(top), mw->display_btn, FALSE, FALSE, 0);
 
-    /* 浮窗 / Panel 显示控制图标（显示项左边、最靠近导航组） */
-    NEW_ICON_BTN(mw->panel_btn, "panel.png", "浮窗 / Panel 显示与切换（含属性）", "挂");
+    /* 桌面浮窗 / 面板挂靠 显示控制图标（显示项左边、最靠近导航组） */
+    NEW_ICON_BTN(mw->panel_btn, "panel.png", "桌面浮窗 / 面板挂靠 显示与切换（含属性）", "挂");
     g_signal_connect(mw->panel_btn, "clicked", G_CALLBACK(on_panel_btn), mw);
     gtk_box_pack_end(GTK_BOX(top), mw->panel_btn, FALSE, FALSE, 0);
 
@@ -2863,7 +2867,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.11.3　·　MIT 许可");
+        "版本 1.11.4　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

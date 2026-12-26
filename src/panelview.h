@@ -70,7 +70,7 @@ typedef struct {
     int  font_size;                    /* 0=按 panel 高度自适应；8~24 */
     char font[64];                     /* 字体族，空=默认 */
     char color[32];                    /* #RRGGBB，空=主题默认 */
-    int  click_action;                 /* 0=桌面浮窗常驻（左键开主界面）；1=Panel 挂靠自动隐藏（左键弹出/收起浮窗） */
+    int  click_action;                 /* 0=桌面浮窗（常驻桌面，左键开主界面）；1=面板挂靠（自动隐藏，左键弹出/收起浮窗） */
     int  lines;                        /* 一次同时显示几条独立标签（上下堆叠），1~3，默认 1 */
     gboolean animate;                  /* 标签上下替换是否平滑过渡，默认 TRUE */
     int  box_width;                    /* 显示框长度(px)：0=按最长标签自动；>0 固定长度，超长条内从右往左走马灯 */

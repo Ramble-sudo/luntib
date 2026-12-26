@@ -16,7 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP=Luntib
-VER=${VER:-1.11.3}
+VER=${VER:-1.11.4}
 ARCH=x86_64
 OUT="dist/luntib-${VER}-${ARCH}.AppImage"
 RUNTIME_CACHE="build/runtime-${ARCH}"
@@ -310,7 +310,7 @@ MAGIC=$(od -An -tx1 -j "$SKIP" -N 2 "$RUN" | tr -d ' \n')
 say "完成：$RUN  ($(du -h "$RUN" | cut -f1))"
 echo
 echo "用法："
-echo "  ./$OUT            # 直接运行（常驻托盘 + 桌面挂件）"
+echo "  ./$OUT            # 直接运行（常驻托盘 + 桌面浮窗）"
 echo "  ./$OUT --show     # 启动并打开主界面"
 echo
 echo "库数量：$(find "$APPDIR/usr/lib" -name '*.so*' 2>/dev/null | wc -l) 个"

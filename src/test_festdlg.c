@@ -854,11 +854,11 @@ int main(int argc, char **argv) {
                 for (GList *i = ch; i; i = i->next, idx++) {
                     const char *tip = gtk_widget_get_tooltip_text((GtkWidget *)i->data);
                     if (tip && strstr(tip, "显示项（")) pos_display = idx;
-                    if (tip && strstr(tip, "浮窗 / Panel")) pos_panel = idx;
+                    if (tip && strstr(tip, "桌面浮窗 / 面板挂靠")) pos_panel = idx;
                 }
                 CHECK(pos_display >= 0, "顶栏有显示项图标");
                 CHECK(pos_panel >= 0 && pos_panel < pos_display,
-                      "浮窗/Panel 图标位于显示项图标左边");
+                      "桌面浮窗/面板挂靠 图标位于显示项图标左边");
                 g_list_free(ch);
             }
             g_list_free(rows);

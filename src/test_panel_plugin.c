@@ -144,7 +144,7 @@ static GtkWidget *find_cfg_dialog(void) {
     for (GList *l = tops; l; l = l->next) {
         GtkWidget *w = l->data;
         const char *title = gtk_window_get_title(GTK_WINDOW(w));
-        if (title && strstr(title, "Panel 插件属性")) { found = w; break; }
+        if (title && strstr(title, "面板插件属性")) { found = w; break; }
     }
     g_list_free(tops);
     return found;
@@ -254,13 +254,13 @@ int main(int argc, char **argv) {
         G_BUS_NAME_OWNER_FLAGS_NONE, on_bus_acquired, NULL, NULL, NULL, NULL);
     pump(300);
     gboolean vis_desktop = FALSE, vis_panel = FALSE, vis_main = FALSE;
-    GtkWidget *mi_desktop = find_inserted("桌面浮窗（常驻桌面）", &vis_desktop);
-    GtkWidget *mi_panel = find_inserted("Panel 挂靠（自动隐藏）", &vis_panel);
+    GtkWidget *mi_desktop = find_inserted("桌面浮窗", &vis_desktop);
+    GtkWidget *mi_panel = find_inserted("面板挂靠", &vis_panel);
     GtkWidget *mi_main = find_inserted("打开藏汉双历主界面", &vis_main);
     CHECK(mi_desktop && vis_desktop,
-          "「桌面浮窗（常驻桌面）」显式 gtk_widget_show()（v1.11.1 修复）");
+          "「桌面浮窗」显式 gtk_widget_show()（v1.11.1 修复）");
     CHECK(mi_panel && vis_panel,
-          "「Panel 挂靠（自动隐藏）」显式 gtk_widget_show()（v1.11.1 修复）");
+          "「面板挂靠」显式 gtk_widget_show()（v1.11.1 修复）");
     CHECK(mi_main && vis_main,
           "「打开藏汉双历主界面」显式 gtk_widget_show()");
 
@@ -268,14 +268,14 @@ int main(int argc, char **argv) {
         gtk_menu_item_activate(GTK_MENU_ITEM(mi_panel));
         pump(400);
         CHECK(g_attached_calls >= 1 && g_last_attached == TRUE,
-              "点击「Panel 挂靠」向主程序发送 PanelAttached(true)");
+              "点击「面板挂靠」向主程序发送 PanelAttached(true)");
         PanelViewModel *chk = panelview_new(NULL);
         const PanelViewCfg *cc = panelview_get(chk);
         CHECK(cc && cc->click_action == 1,
-              "点击「Panel 挂靠」写入 click_action=1");
+              "点击「面板挂靠」写入 click_action=1");
         CHECK(gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(mi_panel)) &&
               !gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(mi_desktop)),
-              "右键单选同步选中「Panel 挂靠」");
+              "右键单选同步选中「面板挂靠」");
         panelview_free(chk);
 
         gtk_menu_item_activate(GTK_MENU_ITEM(mi_desktop));
@@ -359,8 +359,9 @@ int main(int argc, char **argv) {
     GtkWidget *dlg = find_cfg_dialog();
     CHECK(dlg != NULL, "configure-plugin 弹出属性对话框");
     if (dlg) {
-        CHECK(g_object_get_data(G_OBJECT(dlg), "theme-css") != NULL,
-              "Panel 属性对话框加载与主界面同源的主题样式（v1.11.3）");
+        CHECK(g_object_get_data(G_OBJECT(dlg), "theme-css") != NULL &&
+              g_strcmp0(gtk_widget_get_name(dlg), "sdroot") == 0,
+              "Panel 属性对话框以 sdroot 根名加载与主界面同源的主题样式（v1.11.4）");
         GtkWidget *sp_lines = find_by_tip(dlg, "一次同时显示几条");
         GtkWidget *sp_box = find_by_tip(dlg, "显示框长度");
         GtkWidget *ck_icon = find_check(dlg, "显示类别小图标");
@@ -377,8 +378,9 @@ int main(int argc, char **argv) {
               "页1 每项均有一列独立小图标显示控制");
         GtkWidget *ic_quote = find_by_tip(dlg, "为「提示语」显示类别小图标");
         CHECK(ic_quote != NULL &&
-              gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ic_quote)),
-              "提示语条目小图标开关默认开启");
+              gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ic_quote)) &&
+              g_strcmp0(gtk_widget_get_name(ic_quote), "pvitemicon") == 0,
+              "提示语条目小图标开关默认开启且带选中态样式名");
         if (ic_quote) {
             gtk_button_clicked(GTK_BUTTON(ic_quote));
             pump(250);
