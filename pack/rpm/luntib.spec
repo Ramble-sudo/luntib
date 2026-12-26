@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.0
+Version:        1.12.1
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,11 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sun Dec 27 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.1-1
+- 待办详述与备忘录新增共用的 Markdown 编辑工具栏（含快捷键与撤销归组），
+  存储与预览格式不变。
+- 修复自动轮换日点击背景翻张无效（bg_group 固定到有效组）。
+
 * Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.0-1
 - 修复隐藏浮窗/面板挂靠「闪一下」又弹回：面板插件 sync_mode_menu 同步
   radio 菜单项时同时屏蔽两个回调，杜绝 GTK3 radio 联动反向触发模式切换。

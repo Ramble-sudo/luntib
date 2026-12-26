@@ -9,6 +9,7 @@
 #include "tododlg.h"     /* tododlg_markdown_to_markup */
 #include "theme.h"
 #include "export.h"
+#include "mditoolbar.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -24,6 +25,7 @@ struct MemoDlg {
     GtkWidget *e_body;
     GtkWidget *preview;
     GtkWidget *paned;
+    GtkWidget *mdi_bar;       /* Markdown 格式工具栏（预览模式下隐藏） */
     GtkWidget *sw_edit, *sw_preview;
     GtkWidget *rb_edit, *rb_split, *rb_preview;
     GtkWidget *btn_del;
@@ -278,6 +280,7 @@ static void apply_view_mode(MemoDlg *d) {
     gboolean prev = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->rb_preview)) ||
                     gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->rb_split));
     gtk_widget_set_visible(d->sw_edit, edit);
+    gtk_widget_set_visible(d->mdi_bar, edit);
     gtk_widget_set_visible(d->sw_preview, prev);
 }
 
@@ -486,6 +489,8 @@ MemoDlg *memodlg_create(MemoStore *ms) {
     gtk_container_add(GTK_CONTAINER(d->sw_preview), d->preview);
     gtk_paned_pack2(GTK_PANED(d->paned), d->sw_preview, TRUE, FALSE);
     gtk_paned_set_position(GTK_PANED(d->paned), 380);
+    d->mdi_bar = mdi_toolbar_new(GTK_TEXT_VIEW(d->e_body));
+    gtk_box_pack_start(GTK_BOX(right), d->mdi_bar, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(right), d->paned, TRUE, TRUE, 0);
 
     d->status = gtk_label_new("点「新建」开始记录灵感");

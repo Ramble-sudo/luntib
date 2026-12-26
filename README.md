@@ -41,7 +41,7 @@
 | **节日管理** | 四页对话框：自定义 / 内置 / 类别管理 / 配置 | 增删改节日，按类别统一配置字体/颜色/图标/提醒/介绍 |
 | **桌面浮窗配置** | 独立页面 | 控制浮窗各信息块显隐与 11 个组件独立样式 |
 | **待办事项** | 每日待办清单：浮窗里一键勾完成，对话框里管理 | 记今天要做的事、回看昨天没做完的；支持补录完成时间与按时间/类型导出 |
-| **备忘录** | Markdown 随手记（无提醒、无结束时间） | 随时记录灵感，支持编辑/分栏/预览与导出 |
+| **备忘录** | Markdown 随手记（无提醒、无结束时间），带格式工具栏 | 随时记录灵感，支持编辑/分栏/预览与导出 |
 | **提示语管理** | 分组语料 + 批量导入 + 导出 | 按组/整体/类型导出 Markdown、JSON 或可再导入的纯文本 |
 | **桌面浮窗** | 无边框小卡片，贴屏幕角，不占任务栏 | 一眼看到今天 |
 | **系统托盘** | 托盘图标 + 菜单 | 快速唤起（桌面支持时） |
@@ -138,6 +138,9 @@
   **＋添加** 按钮（浮窗、托盘菜单、主界面 `☰ → 待办事项` 均可进入）打开
   「待办事项」管理对话框：左侧是清单（类型 + 期限 + 完成勾 / 标题 /
   概要 / 编辑 / 删除），右侧是新建 / 编辑表单（标题、概要、类型及对应字段、详述），
+  详述编辑框上方带 **Markdown 格式工具栏**（粗体 Ctrl+B、斜体 Ctrl+I、删除线 Alt+4、
+  行内代码 Ctrl+Shift+C、标题 Alt+1、列表 Alt+2、引用 Alt+3、链接 Ctrl+K、分隔线 Alt+5），
+  有选区时包裹/切换、无选区时插入占位文字，一次格式动作可 Ctrl+Z 撤销；
   可前后翻日或一键回到今天；顶部支持**按当天 / 本周 / 本月 / 本年 / 全部范围查看**
   及完成情况统计、**标题/概要/详述关键字搜索**、按**任务类型与完成状态过滤**；
   **「批量管理」** 可全选 / 取消全选、标记完成 / 未完成、批量改结束日期时间、批量删除；
@@ -170,45 +173,45 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.12.0-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.12.0-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.12.1-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.12.1-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.12.0/luntib-1.12.0-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.12.0/luntib-1.12.0-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.12.1/luntib-1.12.1-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.12.1/luntib-1.12.1-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.12.0-x86_64.AppImage
-./luntib-1.12.0-x86_64.AppImage
+chmod +x luntib-1.12.1-x86_64.AppImage
+./luntib-1.12.1-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.12.0-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.12.0-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.12.0-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.12.1-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.12.1-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.12.1-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：发行版原生包（推荐，自动装依赖）
 
 原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、xfce4-panel、duktape 等依赖会自动装好**，
 并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
-`v1.12.0` 同时发布，可一起装。
+`v1.12.1` 同时发布，可一起装。
 
 | 发行版 | 安装命令 | 依赖怎么来 |
 | --- | --- | --- |
 | Arch / Manjaro | `yay -S luntib luntib-web` | PKGBUILD `depends` → pacman 自动装 |
-| Debian / Ubuntu | `sudo apt install ./luntib_1.12.0-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
-| Fedora | `sudo dnf install ./luntib-1.12.0-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
-| openSUSE | `sudo zypper install ./luntib-1.12.0-1.x86_64.rpm` | 同上 |
+| Debian / Ubuntu | `sudo apt install ./luntib_1.12.1-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
+| Fedora | `sudo dnf install ./luntib-1.12.1-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
+| openSUSE | `sudo zypper install ./luntib-1.12.1-1.x86_64.rpm` | 同上 |
 
 打包配方在 [`pack/`](pack/README.md)（含各发行版的构建步骤与 AUR 提交说明）。
 想要免安装、不动系统的用户仍可用上面的 AppImage / .run。
@@ -537,7 +540,7 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
 - 首次运行会联网取 AppImage runtime 并缓存到 `build/runtime-x86_64`，之后离线可用；
   若下载被网络中断，可手动把 runtime 放到该路径后重跑 `./pack.sh`
 - `./pack.sh --no-deps` 不打包系统库，体积小很多，但目标机须自备 GTK3
-- 版本号走环境变量：`VER=1.12.0 ./pack.sh`
+- 版本号走环境变量：`VER=1.12.1 ./pack.sh`
 
 ### 目录
 

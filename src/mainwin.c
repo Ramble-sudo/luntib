@@ -2005,16 +2005,18 @@ void mainwin_bg_step(MainWin *mw, int delta) {
     int dg = 1, di = 0;
     bg_day_slot(y, m, d, &dg, &di);
 
+    int fixed_group = (dg >= 1 && dg <= BG_GROUP_COUNT) ? dg : 1;
     if (cur < 0) {
-        /* 自动模式下按"当天实际显示的那张"为基准翻页，并固定到具体组 */
+        /* 自动模式下按"当天实际显示的那张"为基准翻页，并固定到具体组；
+         * 当天落在自动轮换槽位(dg=0)时固定到第一组，否则 bg_pick 会被忽略。 */
         cur = di;
-        mw->view.bg_group = dg;
+        mw->view.bg_group = fixed_group;
     }
     int n = cur + (delta >= 0 ? 1 : -1);
     if (n < 0) n = BG_PER_GROUP - 1;
     if (n >= BG_PER_GROUP) n = 0;
     mw->view.bg_pick = n;
-    if (mw->view.bg_group < 1) mw->view.bg_group = dg;
+    if (mw->view.bg_group < 1) mw->view.bg_group = fixed_group;
     bg_apply(mw);
 }
 

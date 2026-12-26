@@ -25,6 +25,7 @@
 #include "todoview.h"
 #include "engine.h"
 #include "export.h"
+#include "mditoolbar.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2001,6 +2002,8 @@ TodoDlg *tododlg_create(TodoStore *store,
     gtk_text_view_set_right_margin(GTK_TEXT_VIEW(d->e_detail), 6);
     gtk_text_view_set_top_margin(GTK_TEXT_VIEW(d->e_detail), 6);
     gtk_container_add(GTK_CONTAINER(dsw), d->e_detail);
+    gtk_box_pack_start(GTK_BOX(right),
+                       mdi_toolbar_new(GTK_TEXT_VIEW(d->e_detail)), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(right), dsw, TRUE, TRUE, 0);
 
     GtkWidget *mh = gtk_label_new("支持：# 标题  **粗体**  *斜体*  `代码`\n- 列表  > 引用  ``` 代码块");

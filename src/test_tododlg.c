@@ -139,6 +139,13 @@ int main(int argc, char **argv) {
     GtkWidget *e_date = find_named(win, "tdform_date");
     GtkWidget *tv = find_textview(win);
     CHECK(e_title && e_sum && e_date && tv, "标题/概要/日期/详述控件齐全");
+    GtkWidget *mdbar = find_named(win, "mditoolbar");
+    CHECK(mdbar != NULL, "详述编辑区含 Markdown 格式工具栏");
+    if (mdbar) {
+        GList *tkids = gtk_container_get_children(GTK_CONTAINER(mdbar));
+        CHECK(g_list_length(tkids) == 9, "工具栏含 9 个格式按钮");
+        g_list_free(tkids);
+    }
 
     gtk_entry_set_text(GTK_ENTRY(e_title), "写周报");
     gtk_entry_set_text(GTK_ENTRY(e_sum), "给本周工作收个尾");

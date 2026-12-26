@@ -442,7 +442,13 @@ char *theme_make_dialog_css_scale(const Theme *t, double check_scale) {
         "notebook tab { padding: 6px 18px; }\n"
         "scrollbar { background: transparent; }\n"
         "scrollbar slider { background: rgba(150,135,110,0.35);"
-        "  border-radius: 3px; min-width: 5px; }\n",
+        "  border-radius: 3px; min-width: 5px; }\n"
+        /* ---- Markdown 编辑工具栏（待办详述 / 备忘录共用） ---- */
+        "#mditoolbar { background: transparent; padding: 2px 0 0 0; }\n"
+        "button#mditool { background: %s; border: 1px solid %s;"
+        "  border-radius: 4px; box-shadow: none; padding: 1px 7px;"
+        "  font-size: 11.5px; color: %s; min-height: 18px; }\n"
+        "button#mditool:hover { background: %s; border-color: %s; }\n",
         t->paper,
         t->ink,                 /* #sdroot checkbutton/radio label */
         t->ink,                 /* #tddatelabel */
@@ -466,7 +472,8 @@ char *theme_make_dialog_css_scale(const Theme *t, double check_scale) {
         t->card, t->line, t->ink2, t->card2, C_GOLD,
         t->card, t->line, C_RED, C_RED_SOFT,
         t->ink, t->card2, t->paper2, t->ink,
-        t->paper2, t->ink, t->line, C_GOLD);
+        t->paper2, t->ink, t->line, C_GOLD,
+        t->card, t->line, t->ink, t->paper2, t->ink3); /* #mditoolbar / #mditool */
     /* 类别管理卡片与预览：沿用主题纸色/描边，随主题换肤 */
     g_string_append_printf(s,
         "#catcard { background: %s; border: 1px solid %s;"

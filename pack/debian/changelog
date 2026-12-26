@@ -1,3 +1,12 @@
+luntib (1.12.1-1) unstable; urgency=medium
+
+  * 待办详述与备忘录新增共用的 Markdown 编辑工具栏（粗体/斜体/删除线/
+    行内代码/标题/列表/引用/链接/分隔线，含快捷键与撤销归组），
+    存储与预览格式不变。
+  * 修复自动轮换日点击背景翻张无效（bg_group 固定到有效组）。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sun, 27 Dec 2026 05:40:00 +0800
+
 luntib (1.12.0-1) unstable; urgency=medium
 
   * 修复隐藏浮窗/面板挂靠「闪一下」又弹回：面板插件 sync_mode_menu 同步

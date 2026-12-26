@@ -79,6 +79,13 @@ int main(int argc, char **argv) {
     GtkWidget *et = find_by_name(win, "tdform_title");
     GtkWidget *tv = find_by_name(win, "tdtext");
     CHECK(et && tv, "标题输入框与 Markdown 编辑区存在");
+    GtkWidget *mdbar = find_by_name(win, "mditoolbar");
+    CHECK(mdbar != NULL, "备忘录编辑区含 Markdown 格式工具栏");
+    if (mdbar) {
+        GList *tkids = gtk_container_get_children(GTK_CONTAINER(mdbar));
+        CHECK(g_list_length(tkids) == 9, "工具栏含 9 个格式按钮");
+        g_list_free(tkids);
+    }
     gtk_entry_set_text(GTK_ENTRY(et), "测试灵感");
     GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
     gtk_text_buffer_set_text(tb, "# 灵感\n\n**加粗** 与 `代码`", -1);
