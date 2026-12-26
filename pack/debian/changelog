@@ -1,4 +1,15 @@
-luntib (1.11.9-1) unstable; urgency=medium
+luntib (1.12.0-1) unstable; urgency=medium
+
+  * 修复隐藏浮窗/面板挂靠「闪一下」又弹回：面板插件 sync_mode_menu 同步
+    radio 菜单项时同时屏蔽两个回调，杜绝 GTK3 radio 联动反向触发模式切换。
+  * 提示语管理新增按组/整体/类型导出（Markdown/JSON/纯文本）；
+    待办新增完成时间手动补录/更正与按创建/完成/期限/类型/状态导出；
+    新增支持 Markdown 的灵感备忘录（无提醒、无结束时间，入口见托盘/顶栏/浮窗右键）。
+  * 主程序与 XFCE Panel 插件统一升级至 1.12.0。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 26 Dec 2026 22:10:00 +0800
+
+luntib (1.12.0-1) unstable; urgency=medium
 
   * 面板插件版本号可见、可核查，与主程序走 src/version.h 单一真源同步升级：
     libluntib-panel.so 内嵌版本串、右键「关于面板插件 <版本>」显示已加载模块

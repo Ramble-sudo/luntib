@@ -47,7 +47,7 @@ LIBS="-lduktape -lm"
 
 # 全部源码（不含测试）
 SRCS_CORE="src/engine.c src/cache.c src/json.c"
-SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c src/quotedlg.c src/feststyle.c src/detailstyle.c src/widgetstyle.c src/iconstyle.c src/jieqi.c src/settingsdlg.c src/widgetdlg.c src/todo.c src/tododlg.c src/todoview.c src/panelview.c src/panelviewdlg.c"
+SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c src/quotedlg.c src/feststyle.c src/detailstyle.c src/widgetstyle.c src/iconstyle.c src/jieqi.c src/settingsdlg.c src/widgetdlg.c src/todo.c src/tododlg.c src/todoview.c src/panelview.c src/panelviewdlg.c src/export.c src/memo.c src/memodlg.c"
 SRCS_MAIN="$SRCS_CORE $SRCS_UI src/tray.c"
 # XFCE Panel 插件：与常驻程序共享历法引擎、提示语、待办与样式模型
 SRCS_PANEL="src/panel-plugin.c src/engine.c src/cache.c src/json.c src/quotes.c src/todo.c \
@@ -196,8 +196,13 @@ test)
     ./build/test_panelview
 
     echo ""
+    echo "===== 4d. 提示语/待办/备忘录导出与完成时间 ====="
+    build_test test_export src/test_export.c src/quotes.c src/todo.c src/memo.c src/json.c
+    ./build/test_export
+
+    echo ""
     echo "===== 4. 挂件行为 ====="
-    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c src/theme.c src/feststyle.c src/widgetstyle.c src/iconstyle.c src/jieqi.c src/todo.c src/tododlg.c src/todoview.c src/panelview.c
+    build_test test_widget src/test_widget.c $SRCS_CORE src/widget.c src/quotes.c src/quotedlg.c src/theme.c src/feststyle.c src/widgetstyle.c src/iconstyle.c src/jieqi.c src/todo.c src/tododlg.c src/todoview.c src/panelview.c src/export.c src/memo.c src/memodlg.c
     run_gui_test test_widget
 
     echo ""
@@ -214,6 +219,11 @@ test)
     echo "===== 7. 每日待办事项 ====="
     build_test test_tododlg src/test_tododlg.c $SRCS_CORE $SRCS_UI
     run_gui_test test_tododlg
+
+    echo ""
+    echo "===== 8. 备忘录对话框 ====="
+    build_test test_memodlg src/test_memodlg.c $SRCS_CORE $SRCS_UI
+    run_gui_test test_memodlg
 
     if pkg-config --exists "$PANEL_PKG" 2>/dev/null; then
         echo ""

@@ -851,19 +851,27 @@ static void on_mode_panel(GtkMenuItem *mi, gpointer data) {
     set_widget_mode((PanelCtx *)data, 1);
 }
 
+/* 同步右键单选项到磁盘上的 click_action（主程序或设置页改动后由热重载调用）。
+ * 关键：GTK3 中 gtk_check_menu_item_set_active() 会让同组 radio 菜单项联动，
+ * 并给「被取消选中的那一项」发 "activate"。如果只屏蔽当前正在 set_active 的
+ * 那一项，另一项的 on_mode_desktop/on_mode_panel 仍会被误触发，反向写回旧
+ * click_action 并回发 PanelAttached(false) —— 表现为隐藏浮窗后立刻又弹出来
+ * （「闪一下」）。因此必须在两次 set_active 之前同时屏蔽两个回调，之后统一解除。 */
 static void sync_mode_menu(PanelCtx *c) {
     const PanelViewCfg *cfg = panelview_get(c->pv);
     gboolean panel_mode = cfg && cfg->click_action == 1;
-    if (c->mi_desktop) {
+    if (c->mi_desktop)
         g_signal_handlers_block_by_func(c->mi_desktop, on_mode_desktop, c);
-        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(c->mi_desktop), !panel_mode);
-        g_signal_handlers_unblock_by_func(c->mi_desktop, on_mode_desktop, c);
-    }
-    if (c->mi_panel) {
+    if (c->mi_panel)
         g_signal_handlers_block_by_func(c->mi_panel, on_mode_panel, c);
+    if (c->mi_desktop)
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(c->mi_desktop), !panel_mode);
+    if (c->mi_panel)
         gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(c->mi_panel), panel_mode);
+    if (c->mi_desktop)
+        g_signal_handlers_unblock_by_func(c->mi_desktop, on_mode_desktop, c);
+    if (c->mi_panel)
         g_signal_handlers_unblock_by_func(c->mi_panel, on_mode_panel, c);
-    }
 }
 
 /* ---------- 事件 ---------- */

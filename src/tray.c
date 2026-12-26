@@ -21,6 +21,7 @@
 #include "widget.h"
 #include "json.h"
 #include "jieqi.h"
+#include "memodlg.h"
 #include <gtk/gtk.h>
 #include <gio/gio.h>
 #include <libayatana-appindicator/app-indicator.h>
@@ -321,6 +322,11 @@ static void on_menu_todos(GtkMenuItem *item, gpointer data) {
     mainwin_open_todos(g_mainwin, NULL, TRUE);
 }
 
+static void on_menu_memos(GtkMenuItem *item, gpointer data) {
+    (void)item; (void)data;
+    memodlg_open_global(FALSE);
+}
+
 static void on_menu_refresh(GtkMenuItem *item, gpointer data) {
     (void)item; (void)data;
     refresh_everything();
@@ -374,6 +380,10 @@ static GtkWidget *build_menu(GApplication *app) {
 
     item = gtk_menu_item_new_with_label("待办事项");
     g_signal_connect(item, "activate", G_CALLBACK(on_menu_todos), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+
+    item = gtk_menu_item_new_with_label("备忘录");
+    g_signal_connect(item, "activate", G_CALLBACK(on_menu_memos), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
 
     item = gtk_menu_item_new_with_label("浮窗配置…");
@@ -812,6 +822,7 @@ static void on_activate(GApplication *app, gpointer data) {
 
 static void on_shutdown(GApplication *app, gpointer data) {
     (void)data;
+    memodlg_shutdown_global();
     if (g_mainwin) { mainwin_destroy(g_mainwin); g_mainwin = NULL; }
     if (g_widget) { gtk_widget_destroy(g_widget); g_widget = NULL; }
     if (g_jieqi) { jieqi_free(g_jieqi); g_jieqi = NULL; }

@@ -48,6 +48,11 @@ static int g_fail = 0;
     else { printf("  ✗ %s\n", msg); g_fail++; } \
 } while (0)
 
+static void count_activate(GtkMenuItem *it, gpointer data) {
+    (void)it;
+    (*(int *)data)++;
+}
+
 static void pump(int ms) {
     gint64 end = g_get_monotonic_time() + (gint64)ms * 1000;
     while (g_get_monotonic_time() < end) {
@@ -539,6 +544,32 @@ int main(int argc, char **argv) {
     CHECK(untouched, "修改 Panel 配置不会写浮窗样式 / 类别色 / 主题文件");
     g_free(p_pv); g_free(cdir);
     panelview_free(pv);
+
+    printf("\n[5] 单选同步不得因 radio 联动反向触发模式切换（v1.12.0 修复）\n");
+    {
+        GSList *grp = NULL;
+        GtkWidget *a = gtk_radio_menu_item_new_with_label(grp, "桌面浮窗");
+        grp = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(a));
+        GtkWidget *b = gtk_radio_menu_item_new_with_label(grp, "面板挂靠");
+        int fired = 0;
+        g_signal_connect(a, "activate", G_CALLBACK(count_activate), &fired);
+        g_signal_connect(b, "activate", G_CALLBACK(count_activate), &fired);
+        /* 初始在「桌面浮窗」，切到「面板挂靠」时按新写法同时屏蔽两个回调 */
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(a), TRUE);
+        fired = 0;
+        g_signal_handlers_block_by_func(a, count_activate, &fired);
+        g_signal_handlers_block_by_func(b, count_activate, &fired);
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(a), FALSE);
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(b), TRUE);
+        g_signal_handlers_unblock_by_func(a, count_activate, &fired);
+        g_signal_handlers_unblock_by_func(b, count_activate, &fired);
+        CHECK(fired == 0, "同步菜单勾选不会触发 on_mode_desktop/on_mode_panel 反向写回");
+        CHECK(gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(b)) &&
+              !gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(a)),
+              "同步后单选项状态正确（面板挂靠）");
+        gtk_widget_destroy(a);
+        gtk_widget_destroy(b);
+    }
 
     gtk_widget_destroy(win);
     pump(100);

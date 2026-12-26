@@ -31,6 +31,7 @@
 #include "settingsdlg.h"
 #include "widgetdlg.h"
 #include "tododlg.h"
+#include "memodlg.h"
 #include "todo.h"
 #include "todoview.h"
 #include "quotes.h"
@@ -69,6 +70,7 @@ struct MainWin {
     GtkWidget *jump_btn;      /* 跳转到指定日期图标 */
     GtkWidget *display_btn;   /* 显示项显隐图标 */
     GtkWidget *panel_btn;     /* 桌面浮窗 / 面板挂靠 显隐图标（显示项左边） */
+    GtkWidget *memo_btn;      /* 备忘录（Markdown 随手记）入口 */
     gboolean show_todo;       /* 主界面三视图是否显示待办（需求5显示菜单控制） */
 
     int view_year;            /* 当前显示的年 */
@@ -1182,6 +1184,7 @@ static void apply_theme(MainWin *mw, const char *id) {
     if (mw->settings_dlg) settingsdlg_refresh_theme((SettingsDlg *)mw->settings_dlg,
                                                     mw->view.theme);
     if (mw->todo_dlg) tododlg_refresh_theme((TodoDlg *)mw->todo_dlg, mw->view.theme);
+    memodlg_refresh_global_theme(mw->view.theme);
     if (mw->widget_cfg_dlg) widgetdlg_refresh_theme(mw->widget_cfg_dlg, mw->view.theme);
     /* 浮窗与各类别的默认色（ink 相关）也要一起换，避免只有主窗变色 */
     widget_refresh_theme(mw->view.theme);
@@ -2305,6 +2308,12 @@ static void on_panel_mode_radio(GtkMenuItem *it, gpointer data) {
     widget_set_panel_mode(panel_mode);
 }
 
+/* 顶栏备忘录按钮：打开 Markdown 随手记 */
+static void on_memo_btn(GtkButton *b, gpointer data) {
+    (void)b; (void)data;
+    memodlg_open_global(FALSE);
+}
+
 /* 显示项左边的桌面浮窗 / 面板挂靠按钮：单一单选切换模式，外加面板属性入口 */
 static void on_panel_btn(GtkButton *b, gpointer data) {
     MainWin *mw = (MainWin *)data;
@@ -2576,6 +2585,11 @@ MainWin *mainwin_create(Engine *engine) {
     NEW_ICON_BTN(mw->display_btn, "display.png", "显示项（农历/藏历/节日/待办）", "显");
     g_signal_connect(mw->display_btn, "clicked", G_CALLBACK(on_display_btn), mw);
     gtk_box_pack_end(GTK_BOX(top), mw->display_btn, FALSE, FALSE, 0);
+
+    /* 备忘录图标（面板挂靠左边） */
+    NEW_ICON_BTN(mw->memo_btn, "memo.png", "备忘录（Markdown 随手记）", "记");
+    g_signal_connect(mw->memo_btn, "clicked", G_CALLBACK(on_memo_btn), mw);
+    gtk_box_pack_end(GTK_BOX(top), mw->memo_btn, FALSE, FALSE, 0);
 
     /* 桌面浮窗 / 面板挂靠 显示控制图标（显示项左边、最靠近导航组） */
     NEW_ICON_BTN(mw->panel_btn, "panel.png", "桌面浮窗 / 面板挂靠 显示与切换（含属性）", "挂");

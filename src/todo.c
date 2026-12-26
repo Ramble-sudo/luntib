@@ -444,6 +444,52 @@ gboolean todo_set_done(TodoStore *ts, const char *id, gboolean done) {
     return TRUE;
 }
 
+void todo_now_stamp(char *buf, size_t n) {
+    if (!buf || n < 20) return;
+    now_stamp(buf, n);
+}
+
+gboolean todo_set_done_at(TodoStore *ts, const char *id, const char *done_at) {
+    ensure_loaded(ts);
+    int idx = todo_find(ts, id);
+    if (idx < 0) return FALSE;
+    TodoItem *it = g_ptr_array_index(ts->items, (guint)idx);
+    if (!done_at || !done_at[0]) {
+        it->done = FALSE;
+        it->done_at[0] = 0;
+        store_save(ts);
+        return TRUE;
+    }
+    char date[16] = "", hh[4] = "", mm[4] = "", ss[4] = "00";
+    gchar **parts = g_strsplit(done_at, "T", 2);
+    const char *dp = parts[0];
+    const char *tp = parts[1];
+    if (!tp) {
+        g_strfreev(parts);
+        parts = g_strsplit(done_at, " ", 2);
+        dp = parts[0]; tp = parts[1];
+    }
+    g_snprintf(date, sizeof(date), "%s", dp ? dp : "");
+    if (tp) {
+        int h = -1, m = -1, s = 0;
+        if (sscanf(tp, "%2d:%2d:%2d", &h, &m, &s) < 2 ||
+            sscanf(tp, "%2d:%2d", &h, &m) != 2 ||
+            h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 59) {
+            g_strfreev(parts);
+            return FALSE;
+        }
+        g_snprintf(hh, sizeof(hh), "%02d", h);
+        g_snprintf(mm, sizeof(mm), "%02d", m);
+        g_snprintf(ss, sizeof(ss), "%02d", s);
+    }
+    g_strfreev(parts);
+    if (!todo_valid_date(date)) return FALSE;
+    g_snprintf(it->done_at, sizeof(it->done_at), "%sT%s:%s:%s", date, hh, mm, ss);
+    it->done = TRUE;
+    store_save(ts);
+    return TRUE;
+}
+
 gboolean todo_remove(TodoStore *ts, const char *id) {
     ensure_loaded(ts);
     int idx = todo_find(ts, id);
@@ -679,5 +725,158 @@ char *todo_overdue_notification(TodoStore *ts, const char *today) {
     if ((int)un->len > maxn)
         g_string_append_printf(s, "\n… 另有 %d 项未完成", (int)un->len - maxn);
     g_ptr_array_free(un, TRUE);
+    return g_string_free(s, FALSE);
+}
+
+/* ---------- 导出（按创建时间 / 完成时间 / 最终期限 / 类型 / 状态） ---------- */
+
+static void todo_csv_cell(GString *out, const char *s) {
+    if (!s) return;
+    gboolean need = FALSE;
+    for (const char *p = s; *p; p++)
+        if (*p == ',' || *p == '"' || *p == '\n' || *p == '\r') { need = TRUE; break; }
+    if (need) g_string_append_c(out, '"');
+    for (const char *p = s; *p; p++) {
+        if (*p == '"') g_string_append_c(out, '"');
+        if (*p == '\r') continue;
+        g_string_append_c(out, *p == '\n' ? ' ' : *p);
+    }
+    if (need) g_string_append_c(out, '"');
+}
+
+static const char *todo_export_field_date(const TodoItem *it, const char *field,
+                                          char *buf, size_t n) {
+    const char *src = NULL;
+    if (!g_strcmp0(field, "created")) src = it->created;
+    else if (!g_strcmp0(field, "done_at")) src = it->done_at;
+    else if (!g_strcmp0(field, "due_date"))
+        src = (it->type == TODO_LONGTERM && it->due_date[0]) ? it->due_date : it->date;
+    else if (!g_strcmp0(field, "date")) src = it->date;
+    else return NULL;
+    if (!src || !src[0]) return NULL;
+    g_snprintf(buf, n, "%.10s", src);
+    return todo_valid_date(buf) ? buf : NULL;
+}
+
+static gboolean todo_export_match(const TodoItem *it, const TodoExportFilter *f) {
+    if (!f) return TRUE;
+    if (f->type >= 0 && (int)it->type != f->type) return FALSE;
+    if (f->done >= 0 && (it->done ? 1 : 0) != f->done) return FALSE;
+    if (f->time_field && f->time_field[0] &&
+        ((f->from && f->from[0]) || (f->to && f->to[0]))) {
+        char fdate[16] = "";
+        if (!todo_export_field_date(it, f->time_field, fdate, sizeof(fdate)))
+            return FALSE;
+        if (f->from && f->from[0] && strcmp(fdate, f->from) < 0) return FALSE;
+        if (f->to && f->to[0] && strcmp(fdate, f->to) > 0) return FALSE;
+    }
+    if (f->keyword && f->keyword[0]) {
+        char *kw = g_utf8_casefold(f->keyword, -1);
+        const char *fields[3] = { it->title, it->summary,
+                                  it->detail ? it->detail : "" };
+        gboolean hit = FALSE;
+        for (int i = 0; i < 3 && !hit; i++) {
+            char *cf = g_utf8_casefold(fields[i], -1);
+            if (cf && kw && strstr(cf, kw)) hit = TRUE;
+            g_free(cf);
+        }
+        g_free(kw);
+        if (!hit) return FALSE;
+    }
+    return TRUE;
+}
+
+static void todo_export_deadline(const TodoItem *it, char *buf, size_t n) {
+    if (it->type == TODO_RECURRING) {
+        g_snprintf(buf, n, "每年（%s）%s～%s",
+                   todo_cal_name(it->cal), it->from_md, it->to_md);
+        return;
+    }
+    const char *end = (it->type == TODO_LONGTERM && it->due_date[0])
+                      ? it->due_date : NULL;
+    g_snprintf(buf, n, "%s%s%s", it->date, end ? "～" : "", end ? end : "");
+    if (it->due_hhmm[0]) {
+        size_t L = strlen(buf);
+        if (L + 1 < n) g_snprintf(buf + L, n - L, " %s", it->due_hhmm);
+    }
+}
+
+char *todo_export(TodoStore *ts, const TodoExportFilter *f, TodoExportFormat fmt) {
+    if (!ts) return g_strdup("");
+    ensure_loaded(ts);
+    GString *s = g_string_new(NULL);
+    GPtrArray *hits = g_ptr_array_new();
+    for (guint i = 0; i < ts->items->len; i++) {
+        TodoItem *it = g_ptr_array_index(ts->items, i);
+        if (todo_export_match(it, f)) g_ptr_array_add(hits, it);
+    }
+
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    char stamp[32];
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
+
+    if (fmt == TODO_EXPORT_MD) {
+        g_string_append_printf(s, "# 藏汉双历 · 待办事项导出\n\n"
+            "- 导出时间：%s\n- 共 %u 条\n\n", stamp, hits->len);
+    } else if (fmt == TODO_EXPORT_CSV) {
+        g_string_append(s, "\xEF\xBB\xBF"); /* UTF-8 BOM，Excel 打开不乱码 */
+        g_string_append(s, "ID,标题,概要,类型,状态,归属日期,最终期限,创建时间,完成时间,详述(Markdown)\n");
+    } else {
+        g_string_append_printf(s,
+            "{\n  \"app\": \"luntib\",\n  \"exported_at\": \"%s\",\n"
+            "  \"next\": %ld,\n  \"items\": [", stamp, ts->next_id);
+    }
+
+    for (guint i = 0; i < hits->len; i++) {
+        TodoItem *it = g_ptr_array_index(hits, i);
+        char deadline[128] = "";
+        todo_export_deadline(it, deadline, sizeof(deadline));
+        const char *detail = it->detail ? it->detail : "";
+        if (fmt == TODO_EXPORT_MD) {
+            g_string_append_printf(s, "## %u. %s\n\n", i + 1, it->title);
+            g_string_append_printf(s, "- 状态：%s\n- 类型：%s\n- 最终期限：%s\n",
+                it->done ? "已完成" : "未完成", todo_type_name(it->type), deadline);
+            g_string_append_printf(s, "- 创建时间：%s\n- 完成时间：%s\n",
+                it->created[0] ? it->created : "—",
+                it->done_at[0] ? it->done_at : "—");
+            if (it->summary[0])
+                g_string_append_printf(s, "- 概要：%s\n", it->summary);
+            g_string_append_printf(s, "\n%s\n\n---\n\n", detail);
+        } else if (fmt == TODO_EXPORT_CSV) {
+            const char *cols[10] = {
+                it->id, it->title, it->summary, todo_type_name(it->type),
+                it->done ? "已完成" : "未完成", it->date, deadline,
+                it->created, it->done_at, detail
+            };
+            for (int k = 0; k < 10; k++) {
+                if (k) g_string_append_c(s, ',');
+                todo_csv_cell(s, cols[k]);
+            }
+            g_string_append_c(s, '\n');
+        } else {
+            char *ti = json_escape(it->title);
+            char *su = json_escape(it->summary);
+            char *de = it->detail_raw
+                ? g_strndup(it->detail_raw, it->detail_rawlen)
+                : json_escape(detail);
+            g_string_append_printf(s,
+                "%s\n    {\"id\":\"%s\",\"type\":\"%s\",\"date\":\"%s\","
+                "\"due_date\":\"%s\",\"due\":\"%s\",\"cal\":\"%s\","
+                "\"from\":\"%s\",\"to\":\"%s\",\"done\":%s,"
+                "\"created\":\"%s\",\"done_at\":\"%s\","
+                "\"title\":\"%s\",\"summary\":\"%s\",\"detail\":\"%s\"}",
+                i ? "," : "",
+                it->id, todo_type_key(it->type), it->date,
+                it->due_date, it->due_hhmm, todo_cal_key(it->cal),
+                it->from_md, it->to_md, it->done ? "true" : "false",
+                it->created, it->done_at, ti, su, de);
+            g_free(ti); g_free(su); g_free(de);
+        }
+    }
+    if (fmt == TODO_EXPORT_JSON)
+        g_string_append(s, hits->len ? "\n  ]\n}\n" : "]\n}\n");
+    g_ptr_array_free(hits, TRUE);
     return g_string_free(s, FALSE);
 }

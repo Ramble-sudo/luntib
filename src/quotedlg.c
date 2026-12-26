@@ -26,6 +26,7 @@
 #include "quotedlg.h"
 #include "json.h"
 #include "theme.h"
+#include "export.h"
 #include <string.h>
 
 struct QuoteDlg {
@@ -749,6 +750,88 @@ static void on_import_text(GtkButton *b, gpointer data) {
     gtk_widget_destroy(dlg);
 }
 
+/* ---------- 导出（整体 / 当前组 / 按类型） ---------- */
+static void on_combo_sensitive(GtkComboBox *combo, gpointer data) {
+    gtk_widget_set_sensitive(GTK_WIDGET(data),
+                             gtk_combo_box_get_active(combo) == 2);
+}
+
+static void on_export_quotes(GtkButton *b, gpointer data) {
+    (void)b;
+    QuoteDlg *d = (QuoteDlg *)data;
+    GtkWidget *dlg = gtk_dialog_new_with_buttons("导出提示语",
+        GTK_WINDOW(d->win), GTK_DIALOG_MODAL,
+        "取消", GTK_RESPONSE_CANCEL, "导出…", GTK_RESPONSE_OK, NULL);
+    gtk_widget_set_name(dlg, "sdroot");
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_container_set_border_width(GTK_CONTAINER(box), 14);
+    gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), box);
+
+    GtkWidget *sc = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sc), "整体导出（全部组）");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sc), "仅导出当前组");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sc), "按类型导出");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(sc), 0);
+    GtkWidget *cat = gtk_combo_box_text_new();
+    for (int i = 0; i < QUOTES_CAT_COUNT; i++)
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(cat), quotes_category_name(i));
+    gtk_combo_box_set_active(GTK_COMBO_BOX(cat), 0);
+    GtkWidget *fmt = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt), "Markdown (.md)");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt), "JSON (.json)");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt), "纯文本 (.txt)");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(fmt), 0);
+
+    GtkWidget *r1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *l1 = gtk_label_new("导出范围");
+    gtk_box_pack_start(GTK_BOX(r1), l1, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r1), sc, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), r1, FALSE, FALSE, 0);
+
+    GtkWidget *r2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *l2 = gtk_label_new("提示语类型");
+    gtk_box_pack_start(GTK_BOX(r2), l2, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r2), cat, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), r2, FALSE, FALSE, 0);
+    gtk_widget_set_sensitive(r2, FALSE);
+
+    GtkWidget *r3 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *l3 = gtk_label_new("文件格式");
+    gtk_box_pack_start(GTK_BOX(r3), l3, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r3), fmt, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), r3, FALSE, FALSE, 0);
+
+    g_signal_connect(sc, "changed", G_CALLBACK(on_combo_sensitive), cat);
+    gtk_widget_show_all(dlg);
+    int resp = gtk_dialog_run(GTK_DIALOG(dlg));
+    int scope_i = gtk_combo_box_get_active(GTK_COMBO_BOX(sc));
+    int cat_i = gtk_combo_box_get_active(GTK_COMBO_BOX(cat));
+    int fmt_i = gtk_combo_box_get_active(GTK_COMBO_BOX(fmt));
+    gtk_widget_destroy(dlg);
+    if (resp != GTK_RESPONSE_OK) return;
+
+    static const char *exts[] = {"md", "json", "txt"};
+    char *stamp = export_date_stamp();
+    char *def = g_strdup_printf("luntib-quotes-%s.%s",
+                                stamp ? stamp : "export", exts[CLAMP(fmt_i, 0, 2)]);
+    char *path = export_choose_path(GTK_WINDOW(d->win), "保存导出的提示语", def);
+    g_free(def); g_free(stamp);
+    if (!path) return;
+    QuotesExportScope scope = scope_i == 1 ? QUOTES_EXPORT_GROUP
+                            : scope_i == 2 ? QUOTES_EXPORT_CATEGORY
+                                           : QUOTES_EXPORT_ALL;
+    char *content = quotes_export(d->q, scope, d->sel_group,
+                                  (QuotesCategory)CLAMP(cat_i, 0, QUOTES_CAT_COUNT - 1),
+                                  (QuotesExportFormat)CLAMP(fmt_i, 0, 2));
+    if (export_write_file(path, content, d->win) && d->status) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "已导出提示语到：%s", path);
+        gtk_label_set_text(GTK_LABEL(d->status), msg);
+    }
+    g_free(content);
+    g_free(path);
+}
+
 static void rebuild_items(QuoteDlg *d) {
     clear_box(d->item_list);
     if (d->sel_group < 0 || d->sel_group >= quotes_group_count(d->q)) {
@@ -1185,6 +1268,12 @@ QuoteDlg *quotedlg_create(Quotes *q, void (*changed_cb)(void *), void *cb_data) 
         "从文本或 .txt 文件批量导入到当前选中的组：条目之间用单独一行 --- 分隔");
     g_signal_connect(bimp, "clicked", G_CALLBACK(on_import_text), d);
     gtk_box_pack_start(GTK_BOX(improw), bimp, FALSE, FALSE, 0);
+    GtkWidget *bexp = gtk_button_new_with_label("导出…");
+    gtk_widget_set_name(bexp, "mini");
+    gtk_widget_set_tooltip_text(bexp,
+        "导出提示语：整体、当前组或按类型；支持 Markdown / JSON / 纯文本");
+    g_signal_connect(bexp, "clicked", G_CALLBACK(on_export_quotes), d);
+    gtk_box_pack_start(GTK_BOX(improw), bexp, FALSE, FALSE, 0);
     GtkWidget *imp_hint = gtk_label_new(
         "条目间单独一行 --- 分隔；条目内另起一行写「作者：」「作品：」或末行「—— 作者《作品》」区分出处与作者");
     gtk_widget_set_name(imp_hint, "qlabel");

@@ -18,6 +18,7 @@
 #include "jieqi.h"
 #include "todoview.h"
 #include "tododlg.h"
+#include "memodlg.h"
 #include "panelview.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
@@ -2121,6 +2122,11 @@ static void on_menu_todo_manage(GtkMenuItem *i, gpointer data) {
     on_w_todo_add(NULL, data);
 }
 
+static void on_menu_memo_manage(GtkMenuItem *i, gpointer data) {
+    (void)i; (void)data;
+    memodlg_open_global(FALSE);
+}
+
 static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     GtkWidget *menu = gtk_menu_new();
 
@@ -2212,9 +2218,13 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), qsub);
 
-    /* -- 待办 -- */
+    /* -- 待办 / 备忘录 -- */
     it = gtk_menu_item_new_with_label("待办事项…");
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_todo_manage), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+
+    it = gtk_menu_item_new_with_label("备忘录…");
+    g_signal_connect(it, "activate", G_CALLBACK(on_menu_memo_manage), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
     if (g_open_cfg_cb) {

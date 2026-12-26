@@ -1038,3 +1038,136 @@ char *quotes_pick(Quotes *q) {
     g_free(aut);
     return text;
 }
+
+/* ---------- 导出（按组 / 整体 / 按类型） ---------- */
+
+static gboolean quotes_export_hit(QGroup *g, int gi, QuotesExportScope scope,
+                                  int group_idx, QuotesCategory cat) {
+    if (scope == QUOTES_EXPORT_GROUP) return gi == group_idx;
+    if (scope == QUOTES_EXPORT_CATEGORY) return g->category == cat;
+    return TRUE;
+}
+
+static const char *quotes_scope_name(QuotesExportScope scope) {
+    if (scope == QUOTES_EXPORT_GROUP) return "当前组";
+    if (scope == QUOTES_EXPORT_CATEGORY) return "按类型";
+    return "整体（全部组）";
+}
+
+char *quotes_export(Quotes *q, QuotesExportScope scope, int group_idx,
+                    QuotesCategory cat, QuotesExportFormat fmt) {
+    if (!q) return g_strdup("");
+    ensure_loaded(q);
+    GString *s = g_string_new(NULL);
+    int ngroups = 0, nitems = 0;
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    char stamp[32];
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
+
+    if (fmt == QUOTES_EXPORT_MD) {
+        g_string_append_printf(s, "# 藏汉双历 · 提示语导出\n\n"
+            "- 导出范围：%s\n", quotes_scope_name(scope));
+        if (scope == QUOTES_EXPORT_CATEGORY)
+            g_string_append_printf(s, "- 类型：%s\n", quotes_category_name(cat));
+        g_string_append_printf(s, "- 导出时间：%s\n\n", stamp);
+    } else if (fmt == QUOTES_EXPORT_JSON) {
+        g_string_append(s, "{\n  \"app\": \"luntib\",\n");
+        g_string_append_printf(s, "  \"exported_at\": \"%s\",\n  \"scope\": \"%s\",\n",
+                               stamp, scope == QUOTES_EXPORT_GROUP ? "group"
+                               : scope == QUOTES_EXPORT_CATEGORY ? "category" : "all");
+        if (scope == QUOTES_EXPORT_CATEGORY)
+            g_string_append_printf(s, "  \"category\": \"%s\",\n", quotes_category_id(cat));
+        g_string_append(s, "  \"groups\": [\n");
+    } else {
+        g_string_append_printf(s,
+            "# 藏汉双历 · 提示语导出（%s，%s）\n"
+            "# 条目间以单独一行 --- 分隔；按组导入时请分别选取对应段落\n\n",
+            quotes_scope_name(scope), stamp);
+    }
+
+    for (guint gi = 0; gi < q->groups->len; gi++) {
+        QGroup *g = g_ptr_array_index(q->groups, gi);
+        if (!quotes_export_hit(g, (int)gi, scope, group_idx, cat)) continue;
+        ngroups++;
+        int next_hit = -1;
+        for (guint k = gi + 1; k < q->groups->len; k++) {
+            if (quotes_export_hit(g_ptr_array_index(q->groups, k), (int)k,
+                                  scope, group_idx, cat)) { next_hit = (int)k; break; }
+        }
+        if (fmt == QUOTES_EXPORT_MD) {
+            g_string_append_printf(s, "## %s（%s · %s）\n\n",
+                                   g->name, quotes_category_name(g->category),
+                                   g->enabled ? "启用" : "停用");
+        } else if (fmt == QUOTES_EXPORT_JSON) {
+            char *en = json_escape(g->name);
+            g_string_append_printf(s, "    {\"name\": \"%s\", \"category\": \"%s\", "
+                                      "\"enabled\": %s, \"items\": [\n",
+                                   en, quotes_category_id(g->category),
+                                   g->enabled ? "true" : "false");
+            g_free(en);
+        } else {
+            g_string_append_printf(s, "=== 组：%s（%s） ===\n",
+                                   g->name, quotes_category_name(g->category));
+        }
+        for (guint j = 0; j < g->items->len; j++) {
+            QItem *qi = (QItem *)g_ptr_array_index(g->items, j);
+            const char *txt = qitem_text(qi);
+            const char *src = qitem_source(qi);
+            const char *aut = qitem_author(qi);
+            char *who = (src[0] || aut[0])
+                ? g_strdup_printf("%s%s%s%s",
+                    aut[0] ? aut : "",
+                    (aut[0] && src[0]) ? " " : "",
+                    src[0] ? "《" : "",
+                    src[0] ? src : "")
+                : NULL;
+            nitems++;
+            if (fmt == QUOTES_EXPORT_MD) {
+                g_string_append(s, "> ");
+                for (const char *p = txt; *p; p++) {
+                    if (*p == '\r') continue;
+                    if (*p == '\n') g_string_append(s, "\n> ");
+                    else g_string_append_c(s, *p);
+                }
+                g_string_append_c(s, '\n');
+                if (who)
+                    g_string_append_printf(s, "> —— %s%s\n", who, src[0] ? "》" : "");
+                g_string_append_c(s, '\n');
+            } else if (fmt == QUOTES_EXPORT_JSON) {
+                char *et = json_escape(txt);
+                if (who) {
+                    char *es = json_escape(src), *ea = json_escape(aut);
+                    g_string_append_printf(s,
+                        "      {\"text\": \"%s\", \"source\": \"%s\", \"author\": \"%s\"}%s\n",
+                        et, es, ea, (j + 1 < g->items->len) ? "," : "");
+                    g_free(es); g_free(ea);
+                } else {
+                    g_string_append_printf(s, "      \"%s\"%s\n", et,
+                                           (j + 1 < g->items->len) ? "," : "");
+                }
+                g_free(et);
+            } else {
+                g_string_append(s, txt);
+                if (txt[0] && txt[strlen(txt) - 1] != '\n') g_string_append_c(s, '\n');
+                if (who)
+                    g_string_append_printf(s, "—— %s%s\n", who, src[0] ? "》" : "");
+                g_string_append(s, "---\n");
+            }
+            g_free(who);
+        }
+        if (fmt == QUOTES_EXPORT_JSON)
+            g_string_append_printf(s, "    ]}%s\n",
+                                   (next_hit >= 0) ? "," : "");
+        else
+            g_string_append_c(s, '\n');
+    }
+
+    if (fmt == QUOTES_EXPORT_MD) {
+        g_string_append_printf(s, "---\n共导出 %d 组 / %d 条。\n", ngroups, nitems);
+    } else if (fmt == QUOTES_EXPORT_JSON) {
+        g_string_append(s, "  ]\n}\n");
+    }
+    return g_string_free(s, FALSE);
+}

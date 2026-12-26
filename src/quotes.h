@@ -162,4 +162,24 @@ char *quotes_default_path(void);
 /* 当前 Quotes 实际使用的配置文件路径（内部指针，勿 free） */
 const char *quotes_path(Quotes *q);
 
+/* ---------- 导出接口（提示语管理「导出…」） ---------- */
+
+typedef enum {
+    QUOTES_EXPORT_ALL = 0,      /* 整体：全部组 */
+    QUOTES_EXPORT_GROUP = 1,    /* 只导出指定组 */
+    QUOTES_EXPORT_CATEGORY = 2  /* 按类别导出（跨组） */
+} QuotesExportScope;
+
+typedef enum {
+    QUOTES_EXPORT_MD = 0,       /* Markdown（可读、便于分享） */
+    QUOTES_EXPORT_JSON = 1,     /* JSON（保真备份，结构与 quotes.json 一致） */
+    QUOTES_EXPORT_TEXT = 2      /* 纯文本（与批量导入的 --- 分隔格式兼容） */
+} QuotesExportFormat;
+
+/* 按范围/类别/格式导出语料。scope=GROUP 时用 group_idx 指定组；
+ * scope=CATEGORY 时用 cat 指定类别。返回 malloc 字符串，调用方 g_free；
+ * 无匹配内容返回空串。 */
+char *quotes_export(Quotes *q, QuotesExportScope scope, int group_idx,
+                    QuotesCategory cat, QuotesExportFormat fmt);
+
 #endif /* LUNTIB_QUOTES_H */

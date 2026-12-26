@@ -117,6 +117,15 @@ gboolean todo_update(TodoStore *ts, const char *id, const char *title,
 /* 标记完成 / 未完成（会记录 / 清空 done_at）。 */
 gboolean todo_set_done(TodoStore *ts, const char *id, gboolean done);
 
+/* 手动设定 / 补录完成时间。done_at 接受 "YYYY-MM-DDTHH:MM:SS"、
+ * "YYYY-MM-DD HH:MM:SS" 或 "YYYY-MM-DD HH:MM"（秒缺省补 00），
+ * 存回统一格式 "YYYY-MM-DDTHH:MM:SS"；空串表示取消完成并清空 done_at。
+ * 非法格式返回 FALSE 且不改动数据。 */
+gboolean todo_set_done_at(TodoStore *ts, const char *id, const char *done_at);
+
+/* 当前本地时间戳 "YYYY-MM-DDTHH:MM:SS"（供界面「此刻」按钮填入完成时间）。 */
+void todo_now_stamp(char *buf, size_t n);
+
 gboolean todo_remove(TodoStore *ts, const char *id);
 
 /* 某一天的待办：未完成在前、已完成在后，组内保持原有顺序。
@@ -169,5 +178,26 @@ gboolean todo_valid_date(const char *ymd);
 
 /* 把文本压成单行（换行/制表变空格，合并连续空白，去首尾）。 */
 void todo_oneline(const char *in, char *out, size_t n);
+
+/* ---------- 导出接口（待办管理「导出…」） ---------- */
+
+typedef enum {
+    TODO_EXPORT_MD = 0,    /* Markdown（分条，含完整 Markdown 详述） */
+    TODO_EXPORT_CSV = 1,   /* CSV（UTF-8 BOM，Excel 可直接打开） */
+    TODO_EXPORT_JSON = 2   /* JSON（结构与 todos.json 一致，可作备份） */
+} TodoExportFormat;
+
+typedef struct {
+    const char *time_field; /* NULL/""=不限；"created"/"done_at"/"due_date"/"date" */
+    const char *from;       /* 起始日期 YYYY-MM-DD（含） */
+    const char *to;         /* 截止日期 YYYY-MM-DD（含） */
+    int type;               /* -1=全部；0=daily 1=longterm 2=recurring */
+    int done;               /* -1=全部；0=未完成 1=已完成 */
+    const char *keyword;    /* 可选关键词（标题/概要/详述） */
+} TodoExportFilter;
+
+/* 按筛选条件导出待办。返回 malloc 字符串，调用方 g_free；无匹配返回空串。
+ * 时间筛选仅在 time_field 与 at least one of from/to 均给出时生效。 */
+char *todo_export(TodoStore *ts, const TodoExportFilter *f, TodoExportFormat fmt);
 
 #endif /* LUNTIB_TODO_H */
