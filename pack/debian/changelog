@@ -1,3 +1,11 @@
+luntib (1.11.9-1) unstable; urgency=medium
+
+  * 面板插件版本号可见、可核查，与主程序走 src/version.h 单一真源同步升级：
+    libluntib-panel.so 内嵌版本串、右键「关于面板插件 <版本>」显示已加载模块
+    路径、属性页标题带版本、desktop 增加 X-Luntib-Version 且安装时同步写入。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 26 Dec 2026 14:00:01 +0800
+
 luntib (1.11.8-1) unstable; urgency=medium
 
   * 修复自动贴合内容高度仍留空白：natural_height 改用递归测量的

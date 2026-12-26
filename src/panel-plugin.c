@@ -6,8 +6,8 @@
  *     状态机，旧标签向上移出、新标签自下方移入（animate=false 时整条瞬间替换）。
  *     绝不做水平跑马灯：文字完整显示、不横向移动，超宽按省略号截断，保证看清。
  *   · 与天气插件一样，悬停 tooltip 里给出全部条目，方便一次看全。
- *   · 右键菜单：XFCE 标准「属性」（configure-plugin）、「打开主界面」，
- *     以及「桌面浮窗」/「面板挂靠」单选切换。
+ *   · 右键菜单：XFCE 标准「属性」（configure-plugin）、「打开主界面」、
+ *     「桌面浮窗」/「面板挂靠」单选切换，以及带版本号的「关于面板插件」。
  *
  * 数据从 engine_panel_json() / quotes / todos 直接读取 ~/.config/luntib/，
  * 与常驻主程序共享同一套配置；点击通过 D-Bus org.luntib.Luntib 唤醒主程序
@@ -16,6 +16,9 @@
  * 右键「属性…」可勾选组件、调顺序/滚动/字号/颜色，配置保存到
  * ~/.config/luntib/panelview.json，主程序「设置 → Panel 插件」也能改。
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE   /* dladdr / Dl_info：用于「关于」里显示实际加载的 .so 路径 */
+#endif
 #include <libxfce4panel/libxfce4panel.h>
 #include <gtk/gtk.h>
 #include "engine.h"
@@ -29,10 +32,16 @@
 #include "panelview.h"
 #include "panelviewdlg.h"
 #include "iconstyle.h"
+#include "version.h"
 
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <dlfcn.h>
+
+/* 嵌入二进制的版本串：strings libluntib-panel.so | grep 1.11 可直接核查
+ * 当前被 XFCE 加载的插件版本（用户级/系统级覆盖时尤其有用）。 */
+const char *luntib_panel_version = LUNTIB_VERSION;
 
 typedef struct {
     char *markup;              /* 单条独立标签的 Pango markup */
@@ -765,6 +774,33 @@ static void activate_main(PanelCtx *c) {
     if (!dbus_call("ShowMain", NULL)) spawn_luntib("--show");
 }
 
+/* 右键「关于面板插件」：显示内嵌版本与当前实际加载的 .so 路径，
+ * 便于核对用户级插件是否覆盖了系统包里的新版。 */
+static void show_about(GtkMenuItem *mi, gpointer data) {
+    (void)mi;
+    (void)data;
+    Dl_info info;
+    const char *mod = "<未知>";
+    if (dladdr((void *)luntib_panel_version, &info) && info.dli_fname)
+        mod = info.dli_fname;
+    char *msg = g_strdup_printf(
+        "<b>luntib · 藏汉双历 XFCE 面板插件</b>\n\n"
+        "面板插件版本 %s　·　MIT 许可\n"
+        "已加载模块：%s\n"
+        "配置文件：~/.config/luntib/panelview.json\n\n"
+        "若与主程序「关于」里的版本不一致，请更新用户级插件并重启面板：\n"
+        "PREFIX=\"$HOME/.local\" ./build.sh install-panel &amp;&amp; xfce4-panel --restart",
+        LUNTIB_VERSION, mod);
+    GtkWidget *dlg = gtk_message_dialog_new(NULL, GTK_DIALOG_DESTROY_WITH_PARENT,
+        GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE, "%s", "");
+    gtk_window_set_title(GTK_WINDOW(dlg), "关于面板插件");
+    gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
+    gtk_message_dialog_set_markup(GTK_MESSAGE_DIALOG(dlg), msg);
+    gtk_dialog_run(GTK_DIALOG(dlg));
+    gtk_widget_destroy(dlg);
+    g_free(msg);
+}
+
 static void activate_click(PanelCtx *c) {
     const PanelViewCfg *cfg = panelview_get(c->pv);
     if (!cfg || cfg->click_action == 0) {
@@ -990,12 +1026,18 @@ static void panel_plugin_construct(XfcePanelPlugin *plugin) {
     GtkWidget *mi_main = gtk_menu_item_new_with_label("打开藏汉双历主界面");
     g_signal_connect_swapped(mi_main, "activate", G_CALLBACK(activate_main), c);
     xfce_panel_plugin_menu_insert_item(plugin, GTK_MENU_ITEM(mi_main));
+    char *about_label = g_strdup_printf("关于面板插件 %s", LUNTIB_VERSION);
+    GtkWidget *mi_about = gtk_menu_item_new_with_label(about_label);
+    g_free(about_label);
+    g_signal_connect(mi_about, "activate", G_CALLBACK(show_about), c);
+    xfce_panel_plugin_menu_insert_item(plugin, GTK_MENU_ITEM(mi_about));
     /* XFCE 的 menu_get() 只 append 自定义项、不会替插件 gtk_widget_show()，
      * 而 show_all(c->ebox) 也不覆盖这些 menu item；必须逐项显式 show 才会出现。 */
     gtk_widget_show(sep);
     gtk_widget_show(c->mi_desktop);
     gtk_widget_show(c->mi_panel);
     gtk_widget_show(mi_main);
+    gtk_widget_show(mi_about);
     sync_mode_menu(c);
 
     /* 先建条目再按实际尺寸排版，避免 on_size_changed 里访问空 items */

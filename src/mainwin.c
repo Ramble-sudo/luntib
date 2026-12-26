@@ -24,6 +24,7 @@
  *   关闭窗口   只隐藏，程序继续在托盘/挂件驻留
  */
 #include "mainwin.h"
+#include "version.h"
 #include "json.h"
 #include "festdlg.h"
 #include "quotedlg.h"
@@ -2858,7 +2859,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.11.8　·　MIT 许可");
+        "版本 " LUNTIB_VERSION "　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

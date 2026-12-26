@@ -7,6 +7,7 @@
 #include "panelviewdlg.h"
 #include "iconstyle.h"
 #include "theme.h"
+#include "version.h"
 #include <string.h>
 
 /* Panel 属性对话框的主题样式（与主界面/其它对话框同源），关闭时移除 */
@@ -432,9 +433,11 @@ static void on_dialog_response(GtkDialog *dlg, gint response, gpointer data) {
 
 GtkWidget *panelviewdlg_show(GtkWindow *parent, PanelViewModel *pv,
                              void (*changed_cb)(void *), void *cb_data) {
-    GtkWidget *dlg = gtk_dialog_new_with_buttons("藏汉双历 · 面板插件属性",
+    char *title = g_strdup_printf("藏汉双历 · 面板插件属性（%s）", LUNTIB_VERSION);
+    GtkWidget *dlg = gtk_dialog_new_with_buttons(title,
         parent, GTK_DIALOG_DESTROY_WITH_PARENT,
         "恢复默认", 1, "关闭", GTK_RESPONSE_CLOSE, NULL);
+    g_free(title);
     /* 与主界面设置页同用 sdroot 根名，theme_make_dialog_css 的配色才能匹配 */
     gtk_widget_set_name(dlg, "sdroot");
     gtk_window_set_default_size(GTK_WINDOW(dlg), 500, 560);

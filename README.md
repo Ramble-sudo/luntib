@@ -168,45 +168,45 @@
 
 | 文件 | 体积 | 说明 |
 | --- | --- | --- |
-| `luntib-1.11.8-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
-| `luntib-1.11.8-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
+| `luntib-1.11.9-x86_64.AppImage` | 28 MB | 单文件，双击即用，需要 FUSE |
+| `luntib-1.11.9-x86_64.run` | 31 MB | 自解包，不依赖 FUSE |
 
 直接下载链接（版本号按需替换）：
 
 ```
-https://github.com/Ramble-sudo/luntib/releases/download/v1.11.8/luntib-1.11.8-x86_64.AppImage
-https://github.com/Ramble-sudo/luntib/releases/download/v1.11.8/luntib-1.11.8-x86_64.run
+https://github.com/Ramble-sudo/luntib/releases/download/v1.11.9/luntib-1.11.9-x86_64.AppImage
+https://github.com/Ramble-sudo/luntib/releases/download/v1.11.9/luntib-1.11.9-x86_64.run
 ```
 
 两者都内置二进制、76 个共享库、图标与背景素材。拷到任意 x86_64 Linux 上即可运行，
 **不需要装 GTK3，不需要 root，不污染系统目录**。
 
 ```bash
-chmod +x luntib-1.11.8-x86_64.AppImage
-./luntib-1.11.8-x86_64.AppImage
+chmod +x luntib-1.11.9-x86_64.AppImage
+./luntib-1.11.9-x86_64.AppImage
 ```
 
 `.run` 版本适合容器、CI、精简系统（没有 `/dev/fuse` 时 AppImage 会报
 `Cannot mount AppImage`）：
 
 ```bash
-./luntib-1.11.8-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
-./luntib-1.11.8-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
-./luntib-1.11.8-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
+./luntib-1.11.9-x86_64.run             # 解包到 ~/.local/share/luntib 后启动
+./luntib-1.11.9-x86_64.run --install   # 只安装不启动，并在 ~/.local/bin 放 luntib 入口
+./luntib-1.11.9-x86_64.run --remove    # 卸载，连同 PATH 入口一起清掉
 ```
 
 ### 方式二：发行版原生包（推荐，自动装依赖）
 
 原生包由包管理器安装，**gtk3、libayatana-appindicator、libnotify、xfce4-panel、duktape 等依赖会自动装好**，
 并进入应用菜单，支持系统级卸载与升级。`luntib` 与网页版 `luntib-web` 从同一个 tag
-`v1.11.8` 同时发布，可一起装。
+`v1.11.9` 同时发布，可一起装。
 
 | 发行版 | 安装命令 | 依赖怎么来 |
 | --- | --- | --- |
 | Arch / Manjaro | `yay -S luntib luntib-web` | PKGBUILD `depends` → pacman 自动装 |
-| Debian / Ubuntu | `sudo apt install ./luntib_1.11.8-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
-| Fedora | `sudo dnf install ./luntib-1.11.8-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
-| openSUSE | `sudo zypper install ./luntib-1.11.8-1.x86_64.rpm` | 同上 |
+| Debian / Ubuntu | `sudo apt install ./luntib_1.11.9-1_amd64.deb` | `control` 的 `Depends` → apt 自动装 |
+| Fedora | `sudo dnf install ./luntib-1.11.9-1.fc*.x86_64.rpm` | spec `Requires` → dnf 自动装 |
+| openSUSE | `sudo zypper install ./luntib-1.11.9-1.x86_64.rpm` | 同上 |
 
 打包配方在 [`pack/`](pack/README.md)（含各发行版的构建步骤与 AUR 提交说明）。
 想要免安装、不动系统的用户仍可用上面的 AppImage / .run。
@@ -274,12 +274,16 @@ sudo ./build.sh install-panel  # 安装 XFCE Panel 插件（.so + .desktop 到�
     「系统设置 → Panel 插件」页配置，两处共享
     `~/.config/luntib/panelview.json`，改动即时生效。
   - **桌面浮窗 / 面板挂靠**：单选切换浮窗展示形式；
-  - **打开藏汉双历主界面**。
+  - **打开藏汉双历主界面**；
+  - **关于面板插件 <版本>**：显示内嵌版本、当前实际加载的 `.so` 路径与配置路径；
+    属性对话框标题同样带版本号。插件版本与主程序走单一真源 `src/version.h`，
+    随每次发版一起升级，也可用 `strings libluntib-panel.so | grep '^1\.11'` 核查。
 若覆盖安装后 XFCE 应用菜单的图标未刷新，执行一次 `xfce4-panel --restart`
 （或重新登录）即可重建菜单缓存。若此前手动在 `~/.local/share/xfce4/panel/plugins/`
 或 `~/.local/lib/xfce4/panel/plugins/` 装过旧版插件，请删除该目录下的
-`luntib-panel.desktop` 与 `libluntib-panel.so`，否则用户级插件会优先于系统新版被加载，
-导致新功能不生效。
+`luntib-panel.desktop` 与 `libluntib-panel.so`，或执行
+`PREFIX="$HOME/.local" ./build.sh install-panel` 把用户级插件更新到最新版；
+否则用户级插件会优先于系统新版被加载，导致新功能不生效。
 
 ---
 
@@ -531,7 +535,7 @@ Calendar Engine (JS)  ──embed_js.py──▶  embedded_js.h (C 字符串)
 - 首次运行会联网取 AppImage runtime 并缓存到 `build/runtime-x86_64`，之后离线可用；
   若下载被网络中断，可手动把 runtime 放到该路径后重跑 `./pack.sh`
 - `./pack.sh --no-deps` 不打包系统库，体积小很多，但目标机须自备 GTK3
-- 版本号走环境变量：`VER=1.11.8 ./pack.sh`
+- 版本号走环境变量：`VER=1.11.9 ./pack.sh`
 
 ### 目录
 

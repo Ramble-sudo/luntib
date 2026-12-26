@@ -295,8 +295,12 @@ install-panel)
     DESK_DIR="$PREFIX/share/xfce4/panel/plugins"
     install -d "$PANEL_DIR" "$DESK_DIR"
     install -m755 build/libluntib-panel.so "$PANEL_DIR/libluntib-panel.so"
-    install -m644 pack/luntib-panel.desktop "$DESK_DIR/luntib-panel.desktop"
-    echo "已安装 XFCE Panel 插件："
+    # 版本号以 src/version.h 单一真源为准，安装时同步写进 desktop，
+    # 避免出现「主程序新版 + 面板旧描述」的不一致。
+    PLUGIN_VER="$(sed -n 's/^#define LUNTIB_VERSION "\([^"]*\)"/\1/p' src/version.h)"
+    sed "s/^X-Luntib-Version=.*/X-Luntib-Version=${PLUGIN_VER}/" \
+        pack/luntib-panel.desktop > "$DESK_DIR/luntib-panel.desktop"
+    echo "已安装 XFCE Panel 插件（版本 ${PLUGIN_VER}）："
     echo "  模块：$PANEL_DIR/libluntib-panel.so"
     echo "  描述：$DESK_DIR/luntib-panel.desktop"
     echo "  面板右键 → 添加新项 → 藏汉双历；或执行 xfce4-panel --add luntib-panel"

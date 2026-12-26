@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.11.8
+Version:        1.11.9
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,11 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.9-1
+- 面板插件版本号可见、可核查，与主程序走 src/version.h 单一真源同步升级：
+  libluntib-panel.so 内嵌版本串、右键「关于面板插件 <版本>」显示已加载模块
+  路径、属性页标题带版本、desktop 增加 X-Luntib-Version 且安装时同步写入。
+
 * Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.8-1
 - 修复自动贴合内容高度仍留空白：natural_height 改用递归测量的
   measure_height_for_width，把宽度下传到会折行的叶子控件，绕开竖向 GtkBox

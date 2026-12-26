@@ -11,6 +11,7 @@
 #include <glib/gstdio.h>
 #include <dlfcn.h>
 #include "panelview.h"
+#include "version.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -214,6 +215,13 @@ int main(int argc, char **argv) {
     ConstructFn construct = NULL;
     CHECK(g_module_symbol(m, "xfce_panel_module_construct", (gpointer *)&construct) &&
           construct != NULL, "导出 xfce_panel_module_construct 入口");
+    gpointer ver_sym = NULL;
+    const char *ver = NULL;
+    /* g_module_symbol 返回符号的地址，即 &luntib_panel_version（char **） */
+    CHECK(g_module_symbol(m, "luntib_panel_version", &ver_sym) && ver_sym &&
+          (ver = *(const char **)ver_sym) != NULL &&
+          g_strcmp0(ver, LUNTIB_VERSION) == 0,
+          "插件二进制内嵌版本串与主程序同源（strings 可核查）");
     if (!construct) return 1;
 
     printf("\n[2] 构造插件并触发 realize\n");
@@ -248,8 +256,8 @@ int main(int argc, char **argv) {
     g_free(tip);
 
     printf("\n[2b] 右键自定义菜单项可见性与浮窗方式切换\n");
-    CHECK(g_inserted_items->len == 4,
-          "插件插入 4 个自定义右键菜单项（分隔线/浮窗方式两项/主界面）");
+    CHECK(g_inserted_items->len == 5,
+          "插件插入 5 个自定义右键菜单项（分隔线/浮窗方式两项/主界面/关于）");
     guint bus_id = g_bus_own_name(G_BUS_TYPE_SESSION, "org.luntib.Luntib",
         G_BUS_NAME_OWNER_FLAGS_NONE, on_bus_acquired, NULL, NULL, NULL, NULL);
     pump(300);
@@ -263,6 +271,12 @@ int main(int argc, char **argv) {
           "「面板挂靠」显式 gtk_widget_show()（v1.11.1 修复）");
     CHECK(mi_main && vis_main,
           "「打开藏汉双历主界面」显式 gtk_widget_show()");
+    gboolean vis_about = FALSE;
+    char *about_label = g_strdup_printf("关于面板插件 %s", LUNTIB_VERSION);
+    GtkWidget *mi_about = find_inserted(about_label, &vis_about);
+    g_free(about_label);
+    CHECK(mi_about && vis_about,
+          "「关于面板插件 <版本>」显式显示且带版本号（与主程序同源）");
 
     if (mi_panel && mi_desktop) {
         gtk_menu_item_activate(GTK_MENU_ITEM(mi_panel));
@@ -363,6 +377,9 @@ int main(int argc, char **argv) {
         CHECK(g_object_get_data(G_OBJECT(dlg), "theme-css") != NULL &&
               g_strcmp0(gtk_widget_get_name(dlg), "sdroot") == 0,
               "Panel 属性对话框以 sdroot 根名加载与主界面同源的主题样式（v1.11.4）");
+        const char *dt = gtk_window_get_title(GTK_WINDOW(dlg));
+        CHECK(dt && strstr(dt, LUNTIB_VERSION) != NULL,
+              "Panel 属性对话框标题带版本号（与主程序同源）");
         GtkWidget *sp_lines = find_by_tip(dlg, "一次同时显示几条");
         GtkWidget *sp_box = find_by_tip(dlg, "显示框长度");
         GtkWidget *sp_mq = find_by_tip(dlg, "从右向左走马灯的速度");
