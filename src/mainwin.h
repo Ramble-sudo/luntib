@@ -77,7 +77,7 @@ gboolean mainwin_get_detail_visible(MainWin *mw);
 /* 打开统一「系统设置」对话框（多 TAB）。重复调用只置前。 */
 void mainwin_open_settings(MainWin *mw);
 
-/* 打开独立的「浮窗（挂件）配置」对话框。重复调用只置前。 */
+/* 打开独立的「桌面浮窗配置」对话框。重复调用只置前。 */
 void mainwin_open_widget_cfg(MainWin *mw);
 
 /* 打开"关于"对话框。 */

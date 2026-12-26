@@ -32,6 +32,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 
 typedef struct {
     char *markup;              /* 单条独立标签的 Pango markup */
@@ -67,6 +68,7 @@ typedef struct {
     gint frac;                 /* 当前替换进度千分比 0..1000 */
     gint64 phase_since;        /* 当前阶段起始单调时间(us) */
     gdouble marquee;           /* 单条超宽时的条内走马灯水平偏移(px，支持亚像素慢速) */
+    gboolean refresh_pending;  /* 到点的内容刷新挂起，等走马灯跑完一轮再执行 */
     gboolean hovered;
     gboolean vertical;
     guint tick_id;
@@ -135,15 +137,18 @@ static void panel_item_free(gpointer p) {
 
 /* 组装滚动条目：每个勾选组件生成一条独立标签，按 cfg->order 排列 */
 static void rebuild_content(PanelCtx *c) {
+    /* 定时刷新/配置热重载都会走到这里。若内容没变，必须保留轮换与走马灯
+     * 进度，否则默认 60s 的刷新会把正在滚动的长提示语拨回起点、把 active
+     * 拨回第一项，看起来就像「才显示一部分就切换了」。 */
+    char *old_tip = c->tip ? g_strdup(c->tip) : NULL;
+    gint old_active = c->active;
+    gint old_phase = c->phase, old_frac = c->frac;
+    gint64 old_since = c->phase_since;
+    gdouble old_marquee = c->marquee;
     if (c->items) g_ptr_array_free(c->items, TRUE);
     c->items = NULL;
     g_free(c->tip);
     c->tip = NULL;
-    c->active = 0;
-    c->phase = 0;
-    c->frac = 0;
-    c->marquee = 0;
-    c->phase_since = g_get_monotonic_time();
 
     /* 若外部改了 panelview.json，先重载配置；字号/顺序与定时器在 apply_cfg 里按新值重建 */
     panelview_reload_if_changed(c->pv);
@@ -274,19 +279,26 @@ static void rebuild_content(PanelCtx *c) {
         GPtrArray *arr = c->todos
             ? todo_list_for_date_full(c->todos, today, FALSE, cal)
             : g_ptr_array_new();
-        char titles[512] = "", dues[512] = "";
+        /* 标题串与期限串各用 GString 累积：只在真正有内容时才加顿号，
+         * 期限按「标题：期限」成对，避免出现一串认不出对应哪条的孤立期限
+         * 或「、、」这类空分隔符。 */
+        GString *ts = g_string_new(NULL), *ds = g_string_new(NULL);
         for (guint i = 0; i < arr->len; i++) {
             const TodoItem *it = g_ptr_array_index(arr, i);
-            if (i > 0) {
-                g_strlcat(titles, "、", sizeof(titles));
-                g_strlcat(dues, "、", sizeof(dues));
-            }
-            g_strlcat(titles, it->title, sizeof(titles));
+            if (!it->title[0]) continue;
+            if (ts->len) g_string_append(ts, "、");
+            g_string_append(ts, it->title);
             if (SHOW(PANELVIEW_TODO_DUE)) {
                 char *d = todo_deadline_text(it, 0, 0);
-                if (d) { g_strlcat(dues, d, sizeof(dues)); g_free(d); }
+                if (d && d[0]) {
+                    if (ds->len) g_string_append(ds, "、");
+                    g_string_append_printf(ds, "%s：%s", it->title, d);
+                }
+                g_free(d);
             }
         }
+        char *titles = g_string_free(ts, FALSE);
+        char *dues = g_string_free(ds, FALSE);
         SET_SLOT(PANELVIEW_TODO, titles);
         if (SHOW(PANELVIEW_TODO_COUNT) && arr->len > 0) {
             char cnt[32];
@@ -294,6 +306,8 @@ static void rebuild_content(PanelCtx *c) {
             SET_SLOT(PANELVIEW_TODO_COUNT, cnt);
         }
         SET_SLOT(PANELVIEW_TODO_DUE, dues);
+        g_free(titles);
+        g_free(dues);
         g_ptr_array_free(arr, TRUE);
         free(cal);
     }
@@ -332,6 +346,19 @@ static void rebuild_content(PanelCtx *c) {
         g_string_append(tip, "藏汉双历");
     }
     c->tip = g_string_free(tip, FALSE);
+    gboolean changed = g_strcmp0(old_tip, c->tip) != 0;
+    g_free(old_tip);
+    if (!changed && c->items) {
+        c->active = CLAMP(old_active, 0, (gint)c->items->len - 1);
+        c->phase = old_phase;
+        c->frac = old_frac;
+        c->phase_since = old_since;
+        c->marquee = old_marquee;
+    } else {
+        c->active = 0; c->phase = 0; c->frac = 0;
+        c->marquee = 0;
+        c->phase_since = g_get_monotonic_time();
+    }
     if (root) json_free(root);
     g_free(text);
 
@@ -349,7 +376,7 @@ static void panel_item_set_icon(PanelItem *it, gboolean show_icon, gint size) {
     if (it->icon) { g_object_unref(it->icon); it->icon = NULL; }
     it->icon_w = it->icon_h = 0;
     if (!show_icon || size <= 0) return;
-    FestKind k = (FestKind)panelview_item_festkind(it->item_id);
+    FestKind k = (FestKind)panelview_item_iconkind(it->item_id);
     GdkPixbuf *pb = iconstyle_pixbuf(k, it->color[0] ? it->color : NULL, size);
     if (pb) {
         it->icon = g_object_ref(pb);   /* iconstyle 缓存为借用，需自行增引用 */
@@ -501,12 +528,13 @@ static WeatherGeom weather_geom(PanelCtx *c, GtkWidget *da, const PanelViewCfg *
 
 /* 在统一局部坐标 (u=沿文字走向 0..along, v=沿替换方向 0..across) 里画一行 */
 static void draw_row_uv(cairo_t *cr, PanelItem *it, gint top, gint row_h,
-                        gint along, gint marquee) {
+                        gint along, gdouble marquee) {
     if (!it || !it->layout) return;
     gint center = top + MAX(0, (row_h - it->h) / 2);
     gint text_x = WEATHER_PAD + it->icon_w;
     gint cycle = it->nat_w + MARQUEE_GAP;
-    gint shift = it->marquee && cycle > 0 ? (marquee % cycle) : 0;
+    /* 用浮点取模，慢速 0.1px/帧时也能逐帧亚像素推进而不是每 10 帧跳 1px */
+    gdouble shift = it->marquee && cycle > 0 ? fmod(marquee, (gdouble)cycle) : 0.0;
 
     cairo_save(cr);
     if (it->marquee) {
@@ -529,7 +557,7 @@ static void draw_row_uv(cairo_t *cr, PanelItem *it, gint top, gint row_h,
 
 /* 画一条完整标签：top 为该行在替换方向上的起始坐标 */
 static void draw_row(cairo_t *cr, PanelItem *it, gint top, gint row_h,
-                     gboolean vertical, gint along, gint marquee) {
+                     gboolean vertical, gint along, gdouble marquee) {
     if (vertical) {
         /* 旋转 -90°：局部 u 自下而上、v 向右，与水平面板语义完全一致 */
         cairo_save(cr);
@@ -564,7 +592,7 @@ static gboolean on_draw(GtkWidget *da, cairo_t *cr, gpointer data) {
         gint pos = r * g.row_h - (frac * g.row_h) / 1000;
         if (pos + g.row_h <= 0 || pos >= g.across) continue;
         PanelItem *it = g_ptr_array_index(c->items, (c->active + r) % n);
-        draw_row(cr, it, pos, g.row_h, c->vertical, g.along, (gint)c->marquee);
+        draw_row(cr, it, pos, g.row_h, c->vertical, g.along, c->marquee);
     }
     cairo_restore(cr);
     return FALSE;
@@ -581,10 +609,9 @@ static gboolean on_tick(gpointer data) {
         return TRUE;
     }
     gint64 now = g_get_monotonic_time();
-    if (now - c->last_refresh >= (gint64)cfg->refresh_sec * G_USEC_PER_SEC) {
-        rebuild_content(c);
-        return TRUE;   /* rebuild_content 已重启定时器，终止本次旧源 */
-    }
+    /* 到点的内容刷新先挂起：等本组走马灯完整跑完一轮再执行，绝不中途打断 */
+    if (now - c->last_refresh >= (gint64)cfg->refresh_sec * G_USEC_PER_SEC)
+        c->refresh_pending = TRUE;
 
     gint n = (gint)c->items->len;
     WeatherGeom g = weather_geom(c, c->da, cfg);
@@ -616,12 +643,22 @@ static gboolean on_tick(gpointer data) {
             max_cycle = MAX(max_cycle, it->nat_w + MARQUEE_GAP);
         }
     }
-    if (any_marquee && !(cfg->pause_hover && c->hovered)) {
+    if (any_marquee && !(cfg->pause_hover && c->hovered) && c->phase == 0 &&
+        (!wait_marquee || c->marquee < (gdouble)vis_cycle)) {
         c->marquee += MAX(0.1, cfg->marquee_speed);
         if (!wait_marquee && max_cycle > 0)
             while (c->marquee >= max_cycle) c->marquee -= max_cycle;
     }
     gtk_widget_queue_draw(c->da);
+
+    /* 挂起的刷新：当前可见组含走马灯条目时必须等它跑满一轮；不含则立即刷新。
+     * rebuild_content 已改为「内容未变则保留轮换/滚动进度」，双重保险。 */
+    if (c->refresh_pending &&
+        (!wait_marquee || c->marquee >= (gdouble)vis_cycle)) {
+        c->refresh_pending = FALSE;
+        rebuild_content(c);
+        return TRUE;   /* rebuild_content 已重启定时器，终止本次旧源 */
+    }
 
     if (!swapping) {
         c->active = 0; c->frac = 0; c->phase = 0;

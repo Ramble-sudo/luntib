@@ -52,7 +52,7 @@ static const KindInfo g_kinds[FESTK_COUNT] = {
     { "todorecur", "循环待办事项",
       "#celltodo.recur, #celltodo-full.recur, button#wtodotitle-recur, #dtodotitle.recur",
       "#7a4a86", NULL },
-    { "quote", "挂件提示语",
+    { "quote", "浮窗提示语",
       "#wquote", NULL, "ink3" },
 };
 

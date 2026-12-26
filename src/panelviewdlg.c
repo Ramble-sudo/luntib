@@ -156,6 +156,8 @@ static void rebuild_order_box(CfgUi *ui) {
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
         GtkWidget *ck = gtk_check_button_new_with_label(panelview_item_name(i));
         gtk_widget_set_size_request(ck, 178, -1);
+        const char *tip = panelview_item_tip(i);
+        if (tip) gtk_widget_set_tooltip_text(ck, tip);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ck), cfg->show[i]);
         ui->checks[i] = ck;
         g_signal_connect(ck, "toggled", G_CALLBACK(on_cfg_changed), ui);
@@ -164,8 +166,9 @@ static void rebuild_order_box(CfgUi *ui) {
         /* 红框列：该项在 Panel 上是否显示对应的圆形类别小图标 */
         GtkWidget *ic = gtk_toggle_button_new();
         gtk_widget_set_name(ic, "pvitemicon");
+        /* 与 Panel 上真正绘制的徽记同源：见 panelview_item_iconkind() */
         GdkPixbuf *pb = iconstyle_pixbuf(
-            (FestKind)panelview_item_festkind(i), NULL, 14);
+            (FestKind)panelview_item_iconkind(i), NULL, 14);
         GtkWidget *img = NULL;
         if (pb) {
             img = gtk_image_new_from_pixbuf(pb);
@@ -179,8 +182,8 @@ static void rebuild_order_box(CfgUi *ui) {
         g_object_set_data(G_OBJECT(ic), "icon-image", img);
         g_signal_connect(ic, "toggled", G_CALLBACK(on_item_icon_toggle), NULL);
         gchar *itip = g_strdup_printf(
-            "在 Panel 上为「%s」显示类别小图标（总开关：上下替换与外观 → 显示类别小图标）",
-            panelview_item_name(i));
+            "在 Panel 上为「%s」显示类别小图标（总开关：上下替换与外观 → 显示类别小图标）%s%s",
+            panelview_item_name(i), tip ? "\n" : "", tip ? tip : "");
         gtk_widget_set_tooltip_text(ic, itip);
         g_free(itip);
         ui->icon_checks[i] = ic;

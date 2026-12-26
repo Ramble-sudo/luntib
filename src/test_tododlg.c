@@ -577,7 +577,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    printf("\n[9] 独立「浮窗（挂件）配置」页面\n");
+    printf("\n[9] 独立「桌面浮窗配置」页面\n");
     {
         mainwin_open_settings(mw);
         pump(6);
@@ -595,7 +595,7 @@ int main(int argc, char **argv) {
         }
         mainwin_open_widget_cfg(mw);
         pump(6);
-        GtkWidget *wd = find_window("浮窗（挂件）配置");
+        GtkWidget *wd = find_window("桌面浮窗配置");
         CHECK(wd != NULL, "独立浮窗配置对话框已创建");
         if (wd) {
             GtkWidget *wf = find_named(wd, "wstylefont");

@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.11.6
+Version:        1.11.7
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,13 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.7-1
+- 配置窗口与菜单统一命名为「桌面浮窗配置」，清理用户可见的「挂件」旧称。
+- 修复定时内容刷新打断超长走马灯：内容未变时保留轮换/滚动进度，刷新挂起到
+  跑完一轮；绘制改浮点 fmod 实现真正的亚像素慢速。
+- 厘清今日待办事项/待办数量/待办期限三项语义，期限按「标题：期限」成对显示；
+  三项各有专属圆形徽记（对勾/清单计数/时钟）。
+
 * Sat Dec 26 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.11.6-1
 - 统一所有配置对话框字号阶梯（正文/控件 12px、辅助 11px、标题 13px 粗体、
   详情大标题 15px 粗体），修复同一页内字号参差。

@@ -2170,7 +2170,7 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
     if (g_open_cfg_cb) {
-        it = gtk_menu_item_new_with_label("浮窗配置…");
+        it = gtk_menu_item_new_with_label("桌面浮窗配置…");
         g_signal_connect_swapped(it, "activate", G_CALLBACK(g_open_cfg_cb),
                                  g_open_cfg_data);
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);

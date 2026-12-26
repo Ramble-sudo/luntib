@@ -19,6 +19,7 @@
 #include "theme.h"
 #include "widget.h"
 #include "iconstyle.h"
+#include "panelview.h"
 #include "json.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
@@ -731,8 +732,8 @@ int main(int argc, char **argv) {
         /* 独立浮窗配置页：11 个组件独立字体/字号/颜色 + 9 个显示开关 */
         mainwin_open_widget_cfg(mw);
         pump(4);
-        GtkWidget *wd = find_window("浮窗（挂件）配置");
-        CHECK(wd != NULL, "独立浮窗（挂件）配置窗口已创建");
+        GtkWidget *wd = find_window("桌面浮窗配置");
+        CHECK(wd != NULL, "独立桌面浮窗配置窗口已创建");
         if (wd) {
             GList *wfonts = NULL;
             collect(wd, "wstylefont", &wfonts);
@@ -828,6 +829,20 @@ int main(int argc, char **argv) {
               strstr(css, "#qhead { font-size: 13px;"),
               "各对话框表单标题统一 13px 粗体");
         g_free(css);
+    }
+
+    printf("\n[11] 面板待办三项的圆形徽记与属性页同源\n");
+    {
+        GdkPixbuf *p1 = iconstyle_pixbuf(
+            (FestKind)panelview_item_iconkind(PANELVIEW_TODO), NULL, 14);
+        GdkPixbuf *p2 = iconstyle_pixbuf(
+            (FestKind)panelview_item_iconkind(PANELVIEW_TODO_COUNT), NULL, 14);
+        GdkPixbuf *p3 = iconstyle_pixbuf(
+            (FestKind)panelview_item_iconkind(PANELVIEW_TODO_DUE), NULL, 14);
+        CHECK(p1 && p2 && p3 && p1 != p2 && p1 != p3 && p2 != p3,
+              "三项待办各自生成不同的圆形徽记（不是复用同一图标）");
+        CHECK(p1 && gdk_pixbuf_get_width(p1) == 14 && gdk_pixbuf_get_height(p1) == 14,
+              "徽记按属性页尺寸 14px 生成");
     }
 
     mainwin_destroy(mw);

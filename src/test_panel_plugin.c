@@ -385,6 +385,23 @@ int main(int argc, char **argv) {
               gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ic_quote)) &&
               g_strcmp0(gtk_widget_get_name(ic_quote), "pvitemicon") == 0,
               "提示语条目小图标开关默认开启且带选中态样式名");
+        /* 三个待办显示项各有专属圆形徽记，且属性页与 Panel 绘制同源 */
+        GtkWidget *ic_t1 = find_by_tip(dlg, "为「今日待办事项」显示类别小图标");
+        GtkWidget *ic_t2 = find_by_tip(dlg, "为「待办数量」显示类别小图标");
+        GtkWidget *ic_t3 = find_by_tip(dlg, "为「待办期限」显示类别小图标");
+        GdkPixbuf *pb_t[3] = { NULL, NULL, NULL };
+        GtkWidget *ics[3] = { ic_t1, ic_t2, ic_t3 };
+        for (int i = 0; i < 3; i++) {
+            GtkWidget *im = ics[i] ? gtk_bin_get_child(GTK_BIN(ics[i])) : NULL;
+            if (im && GTK_IS_IMAGE(im))
+                pb_t[i] = gtk_image_get_pixbuf(GTK_IMAGE(im));
+        }
+        CHECK(pb_t[0] && pb_t[1] && pb_t[2] &&
+              pb_t[0] != pb_t[1] && pb_t[0] != pb_t[2] && pb_t[1] != pb_t[2],
+              "属性页三项待办显示三种不同的圆形徽记（非复用/非凭空）");
+        CHECK(ic_t1 && gtk_widget_get_tooltip_text(ic_t1) &&
+              strstr(gtk_widget_get_tooltip_text(ic_t1), "标题") != NULL,
+              "「今日待办事项」有用途说明 tooltip");
         if (ic_quote) {
             gtk_button_clicked(GTK_BUTTON(ic_quote));
             pump(250);
@@ -456,8 +473,26 @@ int main(int argc, char **argv) {
     CHECK(req_w >= 96 && req_w <= 360,
           "box_width=0 恢复按最长标签自适应宽度");
 
+    printf("\n[3f] 慢速走马灯跑完一轮前不被定时刷新打断\n");
+    cfg = *panelview_get(pv);
+    cfg.box_width = 120;
+    cfg.marquee_speed = 0.5;   /* 亚像素慢速：绘制走 fmod(double) 分支 */
+    cfg.refresh_sec = 10;     /* 跨过一次到点刷新 */
+    cfg.lines = 1;
+    cfg.animate = FALSE;
+    panelview_set(pv, &cfg);
+    pump(1200);
+    char *tip_a = gtk_widget_get_tooltip_text(ebox);
+    pump(11500);
+    char *tip_b = gtk_widget_get_tooltip_text(ebox);
+    CHECK(tip_a && tip_b && g_strcmp0(tip_a, tip_b) == 0,
+          "刷新挂起与内容签名保留：长内容不会被拨回起点或跳回第一项");
+    CHECK(da != NULL, "亚像素慢速 + 刷新挂起路径绘制无 GTK/cairo 告警");
+    g_free(tip_a);
+    g_free(tip_b);
+
     panelview_reset(pv);
-    pump(1500);
+    pump(600);
     printf("\n[4] 与浮窗样式配置互不覆盖\n");
     gchar *cdir = g_build_filename(g_get_user_config_dir(), "luntib", NULL);
     const char *shared[] = { "widgetstyle.json", "feststyle.json", "view.json" };

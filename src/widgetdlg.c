@@ -1,4 +1,4 @@
-/* widgetdlg.c —— 独立「浮窗（挂件）配置」对话框
+/* widgetdlg.c —— 独立「桌面浮窗配置」对话框
  *
  * 把原先夹在「系统设置 → 待办事项显示」里的浮窗信息开关，以及新增的
  * 浮窗各组件独立字体/字号/颜色，收拢到独立配置页。存储：
@@ -499,7 +499,7 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     d->win = win;
     apply_css(d, NULL);
-    gtk_window_set_title(GTK_WINDOW(win), "浮窗（挂件）配置");
+    gtk_window_set_title(GTK_WINDOW(win), "桌面浮窗配置");
     gtk_window_set_default_size(GTK_WINDOW(win), 700, 640);
     gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
     gtk_window_set_icon_name(GTK_WINDOW(win), "luntib");

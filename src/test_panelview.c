@@ -1,6 +1,7 @@
 /* test_panelview.c —— XFCE Panel 插件显示配置测试 */
 #include "panelview.h"
 #include "feststyle.h"
+#include "iconstyle.h"
 #include "filemtime.h"
 #include <glib/gstdio.h>
 #include <fcntl.h>
@@ -60,6 +61,29 @@ int main(void) {
     CHECK(groups[0] == 3 && groups[1] == 8 && groups[2] == 4,
           "分组 3 日期 + 8 节日 + 4 其他");
     CHECK(panelview_item_from_id("not-exist") == -1, "未知 id 返回 -1");
+
+    printf("\n[2b] 待办三项各有专属圆形徽记与用途说明\n");
+    CHECK(panelview_item_iconkind(PANELVIEW_TODO) == FESTK_TODO_DAILY &&
+          panelview_item_iconkind(PANELVIEW_TODO_COUNT) == ICONK_TODO_COUNT &&
+          panelview_item_iconkind(PANELVIEW_TODO_DUE) == ICONK_TODO_DUE,
+          "今日待办事项/待办数量/待办期限分别用对勾/清单计数/时钟徽记");
+    CHECK(panelview_item_iconkind(-1) == FESTK_COUNT &&
+          panelview_item_iconkind(PANELVIEW_ITEM_COUNT) == FESTK_COUNT,
+          "越界组件图标类别回退 FESTK_COUNT");
+    CHECK(panelview_item_festkind(PANELVIEW_TODO_COUNT) == FESTK_TODO_DAILY &&
+          panelview_item_festkind(PANELVIEW_TODO_DUE) == FESTK_TODO_DAILY,
+          "三项待办的文字颜色仍统一取单日待办类别色");
+    CHECK(panelview_item_tip(PANELVIEW_TODO) &&
+          strstr(panelview_item_tip(PANELVIEW_TODO), "标题") &&
+          panelview_item_tip(PANELVIEW_TODO_COUNT) &&
+          panelview_item_tip(PANELVIEW_TODO_DUE) &&
+          strstr(panelview_item_tip(PANELVIEW_TODO_DUE), "标题：期限") &&
+          !panelview_item_tip(PANELVIEW_SOLAR),
+          "三项待办有用途说明（期限按标题：期限成对），其他项不强行加说明");
+    CHECK(strcmp(panelview_item_name(PANELVIEW_TODO), "今日待办事项") == 0 &&
+          strcmp(panelview_item_name(PANELVIEW_TODO_DUE), "待办期限") == 0 &&
+          strcmp(panelview_item_id(PANELVIEW_TODO_DUE), "todo_due") == 0,
+          "命名统一为「今日待办事项 / 待办期限」，配置 id 保持兼容");
 
     printf("\n[3] 设置 / 落盘 / 外部修改\n");
     PanelViewCfg want = *c;

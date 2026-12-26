@@ -856,7 +856,7 @@ static int parse_args(int *argc, char *argv[]) {
             printf("藏汉双历 —— 农历藏历与节日提醒\n\n"
                    "用法: %s [选项]\n"
                    "  --show, -s   启动后直接打开主界面\n"
-                   "  --hidden     仅在托盘/挂件驻留（默认）\n"
+                   "  --hidden     仅在托盘/桌面浮窗驻留（默认）\n"
                    "  --panel-managed  Panel 插件已接管浮窗，启动时不常驻显示（插件内部用）\n"
                    "  --widget-near=px,py,pw,ph,side  启动时把浮窗贴到 Panel 旁（插件内部用）\n"
                    "  --help, -h   显示本帮助\n\n"

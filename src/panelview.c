@@ -2,6 +2,7 @@
  * 读用 json.h 解析，写手工序列化；与 todoview 同样的 mtime 重载模式。
  */
 #include "panelview.h"
+#include "iconstyle.h"
 #include "json.h"
 #include "filemtime.h"
 #include <gio/gio.h>
@@ -38,9 +39,16 @@ static const char *item_names[PANELVIEW_ITEM_COUNT] = {
     "生日 / 纪念日",
     "临近节日",
     "提示语",
-    "今日待办",
+    "今日待办事项",
     "待办数量",
-    "待办限期"
+    "待办期限"
+};
+
+/* 「显示内容与顺序」页的说明：把三项待办与浮窗「待办事项」区的分工讲清楚 */
+static const char *todo_tips[3] = {
+    "今天该做的待办事项标题，多条用「、」连接（只列未完成项；完整清单在桌面浮窗/主界面）",
+    "今日未完成待办事项的条数",
+    "每条今日未完成待办事项的截止时间/倒计时，按「标题：期限」成对显示"
 };
 
 /* 分组：0=日期，1=节日，2=其他 */
@@ -60,6 +68,18 @@ static const int item_festkind[PANELVIEW_ITEM_COUNT] = {
     FESTK_FEST_LUNAR, FESTK_FEST_LUNAR,
     FESTK_QUOTE,
     FESTK_TODO_DAILY, FESTK_TODO_DAILY, FESTK_TODO_DAILY
+};
+
+/* 图标类别：绝大多数组件与语义类别一致；三个待办显示项各有专属徽记，
+ * 否则属性页与 Panel 上会出现三个一模一样的「对勾」，无法区分。
+ * 颜色仍统一取 item_festkind（单日待办类别色）。 */
+static const int item_iconkind[PANELVIEW_ITEM_COUNT] = {
+    FESTK_SOLAR, FESTK_LUNAR, FESTK_TIBETAN,
+    FESTK_FEST_LUNAR, FESTK_FEST_TIBETAN, FESTK_JIEQI,
+    FESTK_FEST_HAN, FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL,
+    FESTK_FEST_LUNAR, FESTK_FEST_LUNAR,
+    FESTK_QUOTE,
+    FESTK_TODO_DAILY, ICONK_TODO_COUNT, ICONK_TODO_DUE
 };
 
 /* 默认勾选的组件：日期三历 + 主要节日 + 提示语与待办标题 */
@@ -84,6 +104,15 @@ int panelview_item_group(int i) {
 
 int panelview_item_festkind(int i) {
     return (i >= 0 && i < PANELVIEW_ITEM_COUNT) ? item_festkind[i] : FESTK_COUNT;
+}
+
+int panelview_item_iconkind(int i) {
+    return (i >= 0 && i < PANELVIEW_ITEM_COUNT) ? item_iconkind[i] : FESTK_COUNT;
+}
+
+const char *panelview_item_tip(int i) {
+    return (i >= PANELVIEW_TODO && i <= PANELVIEW_TODO_DUE)
+        ? todo_tips[i - PANELVIEW_TODO] : NULL;
 }
 
 int panelview_item_from_id(const char *id) {

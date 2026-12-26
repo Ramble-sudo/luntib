@@ -342,7 +342,7 @@ int main(int argc, char **argv) {
         g_free(fp);
     }
 
-    /* ---- 10c) 独立「浮窗（挂件）配置」窗口 ---- */
+    /* ---- 10c) 独立「桌面浮窗配置」窗口 ---- */
     {
         mainwin_open_widget_cfg(mw);
         pump(8);
@@ -352,7 +352,7 @@ int main(int argc, char **argv) {
             GtkWidget *t = GTK_WIDGET(i->data);
             if (!gtk_widget_get_visible(t)) continue;
             const char *title = gtk_window_get_title(GTK_WINDOW(t));
-            if (title && strcmp(title, "浮窗（挂件）配置") == 0) { wd = t; break; }
+            if (title && strcmp(title, "桌面浮窗配置") == 0) { wd = t; break; }
         }
         g_list_free(wins);
         if (wd) {
@@ -362,7 +362,7 @@ int main(int argc, char **argv) {
             snprintf(path, sizeof(path), "%s-widgetcfg.png", prefix);
             dump_widget(wd, path, 1);
         } else {
-            fprintf(stderr, "没找到浮窗（挂件）配置窗口\n");
+            fprintf(stderr, "没找到桌面浮窗配置窗口\n");
         }
     }
 

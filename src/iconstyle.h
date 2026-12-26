@@ -16,12 +16,15 @@
 
 /* 自定义「生日 / 纪念日」也用同一套圆底徽记，只是内部符号不同；
  * 它们不参与 13 类字体颜色设置，颜色取自定义类型的语义色。 */
-#define ICONK_BIRTHDAY  FESTK_COUNT
-#define ICONK_MEMORIAL  (FESTK_COUNT + 1)
-#define ICONK_COUNT     (FESTK_COUNT + 2)
+#define ICONK_BIRTHDAY    FESTK_COUNT
+#define ICONK_MEMORIAL    (FESTK_COUNT + 1)
+/* Panel 插件的三个待办显示项各有专属符号，颜色仍取单日待办类别色 */
+#define ICONK_TODO_COUNT  (FESTK_COUNT + 2)
+#define ICONK_TODO_DUE    (FESTK_COUNT + 3)
+#define ICONK_COUNT       (FESTK_COUNT + 4)
 
 /* 取某类别、某颜色、某尺寸（像素）的图标。返回的是缓存对象（借用，勿 unref）。
- * k 可取 FestKind 或 ICONK_BIRTHDAY / ICONK_MEMORIAL。 */
+ * k 可取 FestKind 或 ICONK_BIRTHDAY / ICONK_MEMORIAL / ICONK_TODO_*。 */
 GdkPixbuf *iconstyle_pixbuf(FestKind k, const char *color, int size);
 
 /* 颜色/主题变化后清缓存，下次取图自动按新色重画。 */

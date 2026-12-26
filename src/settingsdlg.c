@@ -5,7 +5,7 @@
  *           公历/农历/藏历字体字号颜色、当日详情独立字体字号）、主题与背景、
  *           XFCE Panel 插件的勾选组合/滚动/字号/颜色/点击行为；
  *   · 节日管理 → 类别管理：6 类节日的字体/颜色/小图标/提醒/节日介绍；
- *   · 独立「浮窗（挂件）配置」：浮窗内容开关与各组件独立样式。
+ *   · 独立「桌面浮窗配置」：浮窗内容开关与各组件独立样式。
  *
  * 显示类设置通过 mainwin 的公开接口写回 view.json；类别显隐与公历/农历/藏历
  * 样式写回 feststyle.json；当日详情字体/字号写回 detailstyle.json。
@@ -705,7 +705,7 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     gtk_widget_set_margin_top(cb, 8);
     gtk_widget_set_margin_bottom(cb, 10);
     gtk_widget_set_margin_end(cb, 14);
-    GtkWidget *wcfg = gtk_button_new_with_label("浮窗（挂件）配置…");
+    GtkWidget *wcfg = gtk_button_new_with_label("桌面浮窗配置…");
     gtk_widget_set_name(wcfg, "mini");
     g_signal_connect_swapped(wcfg, "clicked",
                              G_CALLBACK(mainwin_open_widget_cfg), mw);

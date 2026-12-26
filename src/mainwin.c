@@ -2379,7 +2379,7 @@ static GtkWidget *build_hamburger_menu(MainWin *mw) {
     g_signal_connect(cfg, "activate", G_CALLBACK(on_menu_settings), mw);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), cfg);
 
-    it = gtk_menu_item_new_with_label("浮窗（挂件）配置…");
+    it = gtk_menu_item_new_with_label("桌面浮窗配置…");
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_widget_cfg), mw);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 
@@ -2858,7 +2858,7 @@ void mainwin_open_about(MainWin *mw) {
         "名称取自 lunar（农历）与 tibetan（藏历）。\n\n"
         "纯 C + GTK3 + Duktape，无浏览器内核。\n"
         "历法算法基于 lunar-javascript（MIT）。\n\n"
-        "版本 1.11.6　·　MIT 许可");
+        "版本 1.11.7　·　MIT 许可");
     gtk_window_set_title(GTK_WINDOW(dlg), "关于");
     gtk_window_set_icon_name(GTK_WINDOW(dlg), "luntib");
     gtk_dialog_run(GTK_DIALOG(dlg));

@@ -4,7 +4,7 @@
  *   旧格式 { "font":"", "size":0, "color":"" } 仍然有效，作为「全局兜底」；
  *   新格式额外带 "styles": { "<kind>": {"font":"","size":0,"color":""}, ... }。
  *
- * 一共 FESTK_COUNT 类（公历/农历/藏历/六类节日/三类待办/挂件提示语），
+ * 一共 FESTK_COUNT 类（公历/农历/藏历/六类节日/三类待办/浮窗提示语），
  * 每类可单独设置字体族、字号、颜色。留空 / 0 表示用该类的默认语义色。
  *
  * 各消费方各持有一个 FestStyleModel 指向同一文件；每次刷新前调用
@@ -37,7 +37,7 @@ typedef enum {
     FESTK_TODO_DAILY,       /* 单日待办事项 */
     FESTK_TODO_LONGTERM,    /* 长期待办事项 */
     FESTK_TODO_RECURRING,   /* 循环待办事项 */
-    FESTK_QUOTE,            /* 挂件提示语 */
+    FESTK_QUOTE,            /* 浮窗提示语 */
     FESTK_COUNT
 } FestKind;
 

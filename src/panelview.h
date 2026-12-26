@@ -23,7 +23,7 @@
  *   日期：公历、农历、藏历
  *   节日：农历传统节日、藏历传统节日、节气、汉传佛教节日、汉传每月斋日、
  *         藏传佛教殊胜日、生日/纪念日、临近节日
- *   其他：提示语、今日待办、待办数量、待办限期
+ *   其他：提示语、今日待办事项（标题）、待办数量、待办期限
  *
  * 留空 / 0 表示沿用主题默认；各组件文字颜色自动取 feststyle.json 里
  * 对应类别的生效色，与浮窗保持一致。
@@ -107,6 +107,10 @@ const char *panelview_item_name(int i);
 int  panelview_item_group(int i);
 /* 组件在 feststyle 中对应的语义类别（FESTK_*），用于取默认色 */
 int  panelview_item_festkind(int i);
+/* 组件对应的圆形徽记类别（FESTK_* 或 ICONK_*，见 iconstyle.h） */
+int  panelview_item_iconkind(int i);
+/* 组件的用途说明（仅部分组件有，配置页 tooltip 用），无则返回 NULL */
+const char *panelview_item_tip(int i);
 int  panelview_item_from_id(const char *id);
 void panelview_cfg_defaults(PanelViewCfg *c);
 /* 把某个组件在 order 数组中上移(delta=-1)或下移(delta=+1)，返回是否移动 */

@@ -186,6 +186,28 @@ static void draw_glyph(cairo_t *cr, int k, double c, double r,
             cairo_stroke(cr);
         }
         break;
+    case ICONK_TODO_COUNT:      /* 清单与计数（待办数量）：三行点 + 短横 */
+        for (int i = -1; i <= 1; i++) {
+            double yy = c + i * q * 0.56;
+            cairo_new_path(cr);
+            cairo_arc(cr, c - q * 0.62, yy, lw * 0.85, 0, 2 * M_PI);
+            cairo_fill(cr);
+            cairo_new_path(cr);
+            cairo_move_to(cr, c - q * 0.28, yy);
+            cairo_line_to(cr, c + q * 0.72, yy);
+            cairo_stroke(cr);
+        }
+        break;
+    case ICONK_TODO_DUE:        /* 时钟（待办限期）：圆面 + 时针分针 */
+        cairo_new_path(cr);
+        cairo_arc(cr, c, c, q * 0.86, 0, 2 * M_PI);
+        cairo_stroke(cr);
+        cairo_new_path(cr);
+        cairo_move_to(cr, c, c);
+        cairo_line_to(cr, c, c - q * 0.58);
+        cairo_line_to(cr, c + q * 0.46, c + q * 0.10);
+        cairo_stroke(cr);
+        break;
     case FESTK_TODO_RECURRING:  /* 环形箭头（循环待办） */
         cairo_new_path(cr);
         cairo_arc(cr, c, c, q * 0.72, 0.25 * M_PI, 1.75 * M_PI);

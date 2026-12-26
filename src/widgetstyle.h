@@ -1,4 +1,4 @@
-/* widgetstyle.h —— 浮窗（挂件）各组件独立的字体 / 字号 / 颜色
+/* widgetstyle.h —— 桌面浮窗各组件独立的字体 / 字号 / 颜色
  *
  * 配置：~/.config/luntib/widgetstyle.json
  *   { "styles": { "<kind>": {"font":"","size":0,"color":""}, ... } }
