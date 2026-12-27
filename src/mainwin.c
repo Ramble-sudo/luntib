@@ -71,6 +71,7 @@ struct MainWin {
     GtkWidget *display_btn;   /* 显示项显隐图标 */
     GtkWidget *panel_btn;     /* 桌面浮窗 / 面板挂靠 显隐图标（显示项左边） */
     GtkWidget *memo_btn;      /* 备忘录（Markdown 随手记）入口 */
+    GtkWidget *todo_btn;      /* 待办事项管理入口 */
     gboolean show_todo;       /* 主界面三视图是否显示待办（需求5显示菜单控制） */
 
     int view_year;            /* 当前显示的年 */
@@ -2316,6 +2317,13 @@ static void on_memo_btn(GtkButton *b, gpointer data) {
     memodlg_open_global(FALSE);
 }
 
+static void on_todo_btn(GtkButton *b, gpointer data) {
+    (void)b;
+    MainWin *mw = (MainWin *)data;
+    if (!mw) return;
+    mainwin_open_todos(mw, NULL, TRUE);
+}
+
 /* 显示项左边的桌面浮窗 / 面板挂靠按钮：单一单选切换模式，外加面板属性入口 */
 static void on_panel_btn(GtkButton *b, gpointer data) {
     MainWin *mw = (MainWin *)data;
@@ -2507,6 +2515,11 @@ MainWin *mainwin_create(Engine *engine) {
     g_signal_connect(mw->view_day_btn, "clicked", G_CALLBACK(on_view_day_btn), mw);
     gtk_box_pack_start(GTK_BOX(top), mw->view_day_btn, FALSE, FALSE, 0);
 
+    /* 日期跳转移到日视图图标右边，与视图切换同在一组 */
+    NEW_ICON_BTN(mw->jump_btn, "jump.png", "跳转到指定日期", "跳");
+    g_signal_connect(mw->jump_btn, "clicked", G_CALLBACK(on_jump_btn), mw);
+    gtk_box_pack_start(GTK_BOX(top), mw->jump_btn, FALSE, FALSE, 0);
+
     /* 居中的导航组：年双尖角 / 月单尖角 / 日红三角，标题夹在日的中间。
      * 六个翻页按钮统一走 NEW_ICON_BTN（18x18 PNG + topicon 圆角方形），
      * 与回到今天、视图切换、跳转、显隐、汉堡菜单图标风格完全一致；
@@ -2551,10 +2564,11 @@ MainWin *mainwin_create(Engine *engine) {
     /* 主 child 中间留弹簧撑开两端，导航组由 overlay 覆盖居中 */
     gtk_box_pack_start(GTK_BOX(top), gtk_label_new(""), TRUE, TRUE, 0);
 
-    /* 右侧：浮窗/Panel 显隐 / 显示项显隐 / 跳转日期 / 汉堡菜单。
+    /* 右侧：备忘录 / 待办事项 / 桌面浮窗显隐 / 显示项显隐 / 汉堡菜单。
      * pack_end 的调用顺序与视觉左右相反（后调用的更靠左），
-     * 所以按 hamburger → jump → display → panel 调用，
-     * 得到视觉顺序 panel, display, jump, hamburger。 */
+     * 所以按 hamburger → display → panel → todo → memo 调用，
+     * 得到视觉顺序 memo, todo, panel, display, hamburger：
+     * 备忘录位于桌面浮窗图标左边，待办事项位于备忘录右边。 */
 
     /* 右上角汉堡菜单：与其他顶栏按钮同样用 PNG 图标，尺寸形状严格一致。
      * 之前用「☰」字形，受字体度量影响会比其余图标按钮大一圈。 */
@@ -2578,25 +2592,25 @@ MainWin *mainwin_create(Engine *engine) {
     gtk_box_pack_end(GTK_BOX(top), hb, FALSE, FALSE, 0);
     mw->hamburger = hb;
 
-    /* 跳转图标（汉堡左边） */
-    NEW_ICON_BTN(mw->jump_btn, "jump.png", "跳转到指定日期", "跳");
-    g_signal_connect(mw->jump_btn, "clicked", G_CALLBACK(on_jump_btn), mw);
-    gtk_box_pack_end(GTK_BOX(top), mw->jump_btn, FALSE, FALSE, 0);
-
-    /* 显示图标（跳转左边） */
+    /* 显示图标（汉堡左边） */
     NEW_ICON_BTN(mw->display_btn, "display.png", "显示项（农历/藏历/节日/待办）", "显");
     g_signal_connect(mw->display_btn, "clicked", G_CALLBACK(on_display_btn), mw);
     gtk_box_pack_end(GTK_BOX(top), mw->display_btn, FALSE, FALSE, 0);
 
-    /* 备忘录图标（面板挂靠左边） */
-    NEW_ICON_BTN(mw->memo_btn, "memo.png", "备忘录（Markdown 随手记）", "记");
-    g_signal_connect(mw->memo_btn, "clicked", G_CALLBACK(on_memo_btn), mw);
-    gtk_box_pack_end(GTK_BOX(top), mw->memo_btn, FALSE, FALSE, 0);
-
-    /* 桌面浮窗 / 面板挂靠 显示控制图标（显示项左边、最靠近导航组） */
+    /* 桌面浮窗 / 面板挂靠 显示控制图标（显示项左边） */
     NEW_ICON_BTN(mw->panel_btn, "panel.png", "桌面浮窗 / 面板挂靠 显示与切换（含属性）", "挂");
     g_signal_connect(mw->panel_btn, "clicked", G_CALLBACK(on_panel_btn), mw);
     gtk_box_pack_end(GTK_BOX(top), mw->panel_btn, FALSE, FALSE, 0);
+
+    /* 待办事项管理图标（备忘录右边） */
+    NEW_ICON_BTN(mw->todo_btn, "todo.png", "待办事项管理", "办");
+    g_signal_connect(mw->todo_btn, "clicked", G_CALLBACK(on_todo_btn), mw);
+    gtk_box_pack_end(GTK_BOX(top), mw->todo_btn, FALSE, FALSE, 0);
+
+    /* 备忘录图标（桌面浮窗图标左边、待办事项左边） */
+    NEW_ICON_BTN(mw->memo_btn, "memo.png", "备忘录（Markdown 随手记）", "记");
+    g_signal_connect(mw->memo_btn, "clicked", G_CALLBACK(on_memo_btn), mw);
+    gtk_box_pack_end(GTK_BOX(top), mw->memo_btn, FALSE, FALSE, 0);
 
     /* 导航组作为 overlay 覆盖层：相对窗口严格居中，且保持可点击 */
     gtk_overlay_add_overlay(GTK_OVERLAY(topov), nav);

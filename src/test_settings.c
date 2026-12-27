@@ -40,6 +40,29 @@ static void pump(int n) {
     }
 }
 
+/* 顶栏按钮按 tooltip 定位（返回在 topbarrow 中的视觉位置） */
+static int top_icon_at(GtkWidget *top, const char *tip, gboolean *has_pixbuf) {
+    int idx = 0;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(top));
+    for (GList *l = ch; l; l = l->next, idx++) {
+        GtkWidget *w = GTK_WIDGET(l->data);
+        char *t = gtk_widget_get_tooltip_text(w);
+        if (t && strcmp(t, tip) == 0) {
+            if (has_pixbuf) {
+                GtkWidget *img = GTK_IS_BUTTON(w) ? gtk_button_get_image(GTK_BUTTON(w)) : NULL;
+                *has_pixbuf = img && GTK_IS_IMAGE(img) &&
+                              gtk_image_get_pixbuf(GTK_IMAGE(img)) != NULL;
+            }
+            g_free(t);
+            g_list_free(ch);
+            return idx;
+        }
+        g_free(t);
+    }
+    g_list_free(ch);
+    return -1;
+}
+
 static GtkWidget *find_window(const char *title) {
     GtkWidget *hit = NULL;
     GList *wins = gtk_window_list_toplevels();
@@ -215,6 +238,24 @@ int main(int argc, char **argv) {
     MainWin *mw = mainwin_create(e);
     mainwin_show(mw);
     pump(30);
+
+    printf("\n[0] 顶栏图标顺序与新图标\n");
+    {
+        GtkWidget *top = find_by_name(mainwin_widget(mw), "topbarrow");
+        CHECK(top != NULL, "主界面顶栏容器存在");
+        if (top) {
+            gboolean has_memo = FALSE, has_todo = FALSE, has_jump = FALSE;
+            int i_day  = top_icon_at(top, "日历（日）视图", NULL);
+            int i_jump = top_icon_at(top, "跳转到指定日期", &has_jump);
+            int i_memo = top_icon_at(top, "备忘录（Markdown 随手记）", &has_memo);
+            int i_todo = top_icon_at(top, "待办事项管理", &has_todo);
+            int i_panel = top_icon_at(top, "桌面浮窗 / 面板挂靠 显示与切换（含属性）", NULL);
+            CHECK(i_day >= 0 && i_jump == i_day + 1, "日期跳转图标紧邻日视图图标右边");
+            CHECK(i_memo >= 0 && i_panel >= 0 && i_memo < i_panel, "备忘录图标在桌面浮窗图标左边");
+            CHECK(i_todo == i_memo + 1, "待办事项管理图标紧邻备忘录右边");
+            CHECK(has_memo && has_jump && has_todo, "备忘录/待办/跳转均加载 PNG 图标而非文字回退");
+        }
+    }
 
     printf("\n[1] 打开系统设置对话框\n");
     mainwin_open_settings(mw);

@@ -543,6 +543,17 @@ void memodlg_open_global(gboolean focus_new) {
     memodlg_present(g_global_dlg, focus_new);
 }
 
+void memodlg_open_global_id(const char *id) {
+    if (!id || !id[0]) { memodlg_open_global(FALSE); return; }
+    if (!g_global_ms) g_global_ms = memo_new(NULL);
+    if (!g_global_dlg) g_global_dlg = memodlg_create(g_global_ms);
+    flush_save(g_global_dlg);
+    memodlg_present(g_global_dlg, FALSE);
+    const MemoItem *it = memo_find_ptr(g_global_ms, id);
+    if (it) load_memo(g_global_dlg, it);
+    rebuild_list(g_global_dlg);
+}
+
 void memodlg_refresh_global_theme(const char *id) {
     if (g_global_dlg) memodlg_refresh_theme(g_global_dlg, id);
 }

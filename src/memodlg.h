@@ -28,6 +28,8 @@ void memodlg_destroy(MemoDlg *d);
 
 /* 进程级单例入口：托盘、主界面顶栏、浮窗右键共用同一份数据与窗口 */
 void memodlg_open_global(gboolean focus_new);
+/* 打开备忘录管理并定位到指定 id（供桌面浮窗条目点击） */
+void memodlg_open_global_id(const char *id);
 void memodlg_refresh_global_theme(const char *id);
 void memodlg_shutdown_global(void);
 

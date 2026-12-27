@@ -16,7 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP=Luntib
-VER=${VER:-1.12.1}
+VER=${VER:-1.12.2}
 ARCH=x86_64
 OUT="dist/luntib-${VER}-${ARCH}.AppImage"
 RUNTIME_CACHE="build/runtime-${ARCH}"
@@ -98,7 +98,7 @@ cp -r assets/icons "$APPDIR/usr/share/luntib/icons"
 cp assets/logo.svg  "$APPDIR/usr/share/luntib/logo.svg"
 cp assets/today.png assets/view-month.png assets/view-week.png assets/view-day.png \
    assets/jump.png assets/display.png assets/menu.png assets/jieqi.png assets/birthday.png assets/memorial.png \
-   assets/panel.png assets/nav-prev-year.png assets/nav-next-year.png \
+   assets/panel.png assets/memo.png assets/todo.png assets/nav-prev-year.png assets/nav-next-year.png \
    assets/nav-prev-month.png assets/nav-next-month.png \
    assets/nav-prev-day.png assets/nav-next-day.png "$APPDIR/usr/share/luntib/"
 

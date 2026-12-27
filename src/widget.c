@@ -105,6 +105,17 @@ struct WidgetCtx {
     guint todo_idle;          /* 延迟刷新（避免在按钮回调里销毁自己） */
     char todo_sig[128];       /* 上次渲染的今日待办签名，未变则不重建 */
     char overdue_notified[16];/* 已发过「昨日未完成」桌面提醒的日期 */
+
+    /* ---- 浮窗「待办事项 / 备忘录」互斥切换卡片 ---- */
+    MemoStore *memos;         /* 备忘录数据（共用 memos.json） */
+    GtkWidget *card_title;    /* 卡片标题按钮：点击在待办/备忘录间切换 */
+    GtkWidget *card_add;      /* ＋添加 / ＋记一条 */
+    GtkWidget *memo_section;  /* 备忘录组件容器 */
+    GtkWidget *memo_box;      /* 备忘录条目列表 */
+    char memo_sig[128];       /* 上次渲染的备忘录签名 */
+    char todo_cnt[32];        /* 待办卡片计数文案 */
+    char memo_cnt[32];        /* 备忘录卡片计数文案 */
+    int card_mode;            /* 0=待办事项 1=备忘录 */
     WidgetNotifyFn notify_cb; /* NULL = 未注册（测试/离屏渲染不弹通知） */
     void *notify_data;
 };
@@ -1305,6 +1316,8 @@ static gboolean quote_tick(gpointer data) {
 }
 
 static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc);
+static void render_memos(struct WidgetCtx *ctx);
+static void update_card_header(struct WidgetCtx *ctx);
 static void sync_todo_visibility(struct WidgetCtx *ctx, const TodoViewCfg *tvc);
 static void maybe_notify_overdue(struct WidgetCtx *ctx);
 
@@ -1467,12 +1480,14 @@ void widget_refresh(GtkWidget *win) {
     }
     free(json);
 
-    /* 每日待办：检测外部改动并渲染今日清单 */
+    /* 每日待办 / 备忘录：检测外部改动并渲染当前卡片内容 */
     if (ctx->todos) {
         todo_reload_if_changed(ctx->todos);
         render_todos(ctx, tvc);
-        sync_todo_visibility(ctx, tvc);
     }
+    if (ctx->memos) render_memos(ctx);
+    update_card_header(ctx);
+    sync_todo_visibility(ctx, tvc);
 
     /* 浮窗主题与背景透明度：浮窗配置页改了 widgetstyle.json 的 opacity 后即时生效。
      * apply_widget_theme 内部已按 mtime 读取最新 opacity 并重建 #widget 的 rgba 背景，
@@ -1788,9 +1803,9 @@ static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc) {
         gtk_widget_show(none);
     }
 
-    char cnt[32];
-    snprintf(cnt, sizeof(cnt), "完成 %d/%d", done, (int)arr->len);
-    gtk_label_set_text(GTK_LABEL(ctx->todo_count), cnt);
+    snprintf(ctx->todo_cnt, sizeof(ctx->todo_cnt), "完成 %d/%d", done, (int)arr->len);
+    if (ctx->card_mode == 0)
+        gtk_label_set_text(GTK_LABEL(ctx->todo_count), ctx->todo_cnt);
     if (arr->len > 0 && done == (int)arr->len)
         gtk_style_context_add_class(gtk_widget_get_style_context(ctx->todo_count), "all");
     else
@@ -1883,15 +1898,186 @@ static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc) {
     g_ptr_array_free(arr, TRUE);
 }
 
+/* ---------- 浮窗「待办事项 / 备忘录」互斥切换卡片 ----------
+ * 两个组件共用同一块位置（标题行 + 分隔线），点标题按钮即在二者间切换：
+ * 点一下显示待办事项组件，再点一下显示备忘录组件。 */
+
+static void trunc_utf8(const char *s, int max_chars, char *out, size_t outsz) {
+    if (!s || !out || outsz < 2) return;
+    const char *p = s;
+    size_t used = 0;
+    int n = 0;
+    while (*p && n < max_chars) {
+        int clen = g_utf8_next_char(p) - p;
+        if (used + (size_t)clen + 4 > outsz) break;
+        memcpy(out + used, p, (size_t)clen);
+        used += (size_t)clen;
+        p += clen;
+        n++;
+    }
+    if (*p && n >= max_chars) {
+        memcpy(out + used, "…", 3);
+        used += 3;
+    }
+    out[used] = 0;
+}
+
+/* 从 Markdown 正文提取一行简短摘要（去标题/列表等前导标记） */
+static void memo_snippet(const char *content, char *out, size_t outsz) {
+    out[0] = 0;
+    if (!content || !out || outsz < 2) return;
+    const char *p = content;
+    while (*p) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        const char *s = p, *stop = p + len;
+        while (s < stop && (*s == ' ' || *s == '\t' || *s == '\r')) s++;
+        while (stop > s && (stop[-1] == ' ' || stop[-1] == '\t' || stop[-1] == '\r')) stop--;
+        if (s < stop) {
+            while (s < stop && (*s == '#' || *s == '*' || *s == '-' ||
+                                *s == '>' || *s == '`' || *s == ' ' || *s == '\t')) s++;
+        }
+        if (s < stop) {
+            char line[256];
+            size_t n = (size_t)(stop - s);
+            if (n >= sizeof(line)) n = sizeof(line) - 1;
+            memcpy(line, s, n);
+            line[n] = 0;
+            trunc_utf8(line, 18, out, outsz);
+            return;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+}
+
+static void on_w_memo_open(GtkButton *b, gpointer data);
+
+static void render_memos(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->memo_box || !ctx->memos) return;
+    memo_reload_if_changed(ctx->memos);
+    int n = memo_count(ctx->memos);
+    int *idx = g_new0(int, n > 0 ? n : 1);
+    for (int i = 0; i < n; i++) idx[i] = i;
+    /* 按 updated 降序：ISO 时间戳可直接字典序比较 */
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++) {
+            const MemoItem *a = memo_get(ctx->memos, idx[i]);
+            const MemoItem *b = memo_get(ctx->memos, idx[j]);
+            if (strcmp(b->updated, a->updated) > 0) {
+                int t = idx[i]; idx[i] = idx[j]; idx[j] = t;
+            }
+        }
+    int take = n < 5 ? n : 5;
+    guint32 h = (guint32)take;
+    char sig[128];
+    for (int k = 0; k < take; k++) {
+        const MemoItem *it = memo_get(ctx->memos, idx[k]);
+        h = h * 31u + g_str_hash(it->id);
+        h = h * 31u + g_str_hash(it->updated);
+        h = h * 31u + g_str_hash(it->title);
+    }
+    snprintf(sig, sizeof(sig), "%04x:%d", h, take);
+    snprintf(ctx->memo_cnt, sizeof(ctx->memo_cnt), "%d 条", n);
+    if (strcmp(sig, ctx->memo_sig) == 0) { g_free(idx); return; }
+    snprintf(ctx->memo_sig, sizeof(ctx->memo_sig), "%s", sig);
+
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(ctx->memo_box));
+    for (GList *i = ch; i; i = i->next) gtk_widget_destroy(GTK_WIDGET(i->data));
+    g_list_free(ch);
+
+    if (take == 0) {
+        GtkWidget *none = gtk_label_new("还没有备忘录，点「＋记一条」记录灵感");
+        gtk_widget_set_name(none, "wtodoempty");
+        gtk_label_set_xalign(GTK_LABEL(none), 0.0);
+        gtk_box_pack_start(GTK_BOX(ctx->memo_box), none, FALSE, FALSE, 0);
+        gtk_widget_show(none);
+    }
+    for (int k = 0; k < take; k++) {
+        const MemoItem *it = memo_get(ctx->memos, idx[k]);
+        char title[96], snip[96], label[192];
+        trunc_utf8(it->title, 16, title, sizeof(title));
+        memo_snippet(it->content, snip, sizeof(snip));
+        if (snip[0]) g_snprintf(label, sizeof(label), "%s · %s", title, snip);
+        else g_snprintf(label, sizeof(label), "%s", title);
+        GtkWidget *b = gtk_button_new_with_label(label);
+        gtk_widget_set_name(b, "wtodotitle");
+        gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
+        gtk_widget_set_tooltip_text(b, it->updated[0] ? it->updated : it->created);
+        gtk_label_set_xalign(GTK_LABEL(gtk_bin_get_child(GTK_BIN(b))), 0.0);
+        g_object_set_data_full(G_OBJECT(b), "mid", g_strdup(it->id), g_free);
+        g_signal_connect(b, "clicked", G_CALLBACK(on_w_memo_open), ctx);
+        gtk_box_pack_start(GTK_BOX(ctx->memo_box), b, FALSE, FALSE, 0);
+        gtk_widget_show(b);
+    }
+    g_free(idx);
+}
+
+static void on_w_memo_open(GtkButton *b, gpointer data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    (void)ctx;
+    const char *id = g_object_get_data(G_OBJECT(b), "mid");
+    memodlg_open_global_id(id);
+}
+
+static void update_card_header(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->card_title) return;
+    if (ctx->card_mode == 1) {
+        gtk_button_set_label(GTK_BUTTON(ctx->card_title), "备忘录 ⇄");
+        gtk_widget_set_tooltip_text(ctx->card_title, "点击切换回待办事项组件");
+        if (ctx->card_add) {
+            gtk_button_set_label(GTK_BUTTON(ctx->card_add), "＋记一条");
+            gtk_widget_set_tooltip_text(ctx->card_add, "打开备忘录，新建一条随手记");
+        }
+        if (ctx->todo_count)
+            gtk_label_set_text(GTK_LABEL(ctx->todo_count), ctx->memo_cnt[0] ? ctx->memo_cnt : "0 条");
+    } else {
+        gtk_button_set_label(GTK_BUTTON(ctx->card_title), "今日待办 ⇄");
+        gtk_widget_set_tooltip_text(ctx->card_title, "点击切换到备忘录组件");
+        if (ctx->card_add) {
+            gtk_button_set_label(GTK_BUTTON(ctx->card_add), "＋添加");
+            gtk_widget_set_tooltip_text(ctx->card_add, "打开待办事项管理，新建一条待办");
+        }
+        if (ctx->todo_count)
+            gtk_label_set_text(GTK_LABEL(ctx->todo_count), ctx->todo_cnt[0] ? ctx->todo_cnt : "完成 0/0");
+    }
+}
+
+static void on_card_switch(GtkButton *b, gpointer data) {
+    (void)b;
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx) return;
+    ctx->card_mode = ctx->card_mode == 0 ? 1 : 0;
+    update_card_header(ctx);
+    const TodoViewCfg *tvc = todoview_get(ctx->tv);
+    sync_todo_visibility(ctx, tvc);
+    if (ctx->todo_count)
+        gtk_widget_set_visible(ctx->todo_count,
+            tvc ? tvc->show[TODOVIEW_SHOW_TODO_COUNT] : 1);
+    if (ctx->auto_height && ctx->window && gtk_widget_get_realized(ctx->window))
+        fit_window_height(ctx->window, TRUE);
+}
+
+static void on_card_add(GtkButton *b, gpointer data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx) return;
+    if (ctx->card_mode == 1) memodlg_open_global(TRUE);
+    else on_w_todo_add(b, data);
+}
+
 /* 待办区域是否需要显示：今天有待办，或用户在设置里常显。
- * 这里按「今天有待办就显示，没有就只留最小的一行入口」处理 ——
- * 标题行始终显示，方便随时点「＋」添加。 */
+ * 标题行始终显示（点击可在待办 / 备忘录间切换，并随时新建），
+ * 两个内容组件按当前 card_mode 互斥显示。 */
 static void sync_todo_visibility(struct WidgetCtx *ctx, const TodoViewCfg *tvc) {
     if (!ctx) return;
     gboolean show = tvc ? tvc->show[TODOVIEW_SHOW_TODO] : TRUE;
-    if (ctx->todo_section) gtk_widget_set_visible(ctx->todo_section, show);
-    if (ctx->todo_sep) gtk_widget_set_visible(ctx->todo_sep,
-        show && (!tvc || tvc->show[TODOVIEW_SHOW_SEP]));
+    if (ctx->todo_section)
+        gtk_widget_set_visible(ctx->todo_section, show && ctx->card_mode == 0);
+    if (ctx->memo_section)
+        gtk_widget_set_visible(ctx->memo_section, show && ctx->card_mode == 1);
+    if (ctx->todo_sep)
+        gtk_widget_set_visible(ctx->todo_sep,
+            show && (!tvc || tvc->show[TODOVIEW_SHOW_SEP]));
 }
 
 /* ---------- 交互 ---------- */
@@ -2443,6 +2629,7 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
     }
     if (ctx->todos) { todo_free(ctx->todos); ctx->todos = NULL; }
     if (ctx->tv) { todoview_free(ctx->tv); ctx->tv = NULL; }
+    if (ctx->memos) { memo_free(ctx->memos); ctx->memos = NULL; }
     if (ctx->quote_css) {
         GdkScreen *scr = ctx->window ? gtk_widget_get_screen(ctx->window) : NULL;
         if (scr && gdk_screen_get_default() == scr)
@@ -2536,6 +2723,8 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     ctx->jieqi = jieqi_new(NULL);
     ctx->todos = todo_new(NULL);
     ctx->tv = todoview_new(NULL);
+    ctx->memos = memo_new(NULL);
+    ctx->card_mode = 0;
     todo_remind_load(ctx);
     g_object_set_data_full(G_OBJECT(win), "ctx", ctx, g_free);
 
@@ -2618,35 +2807,45 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_box_pack_start(GTK_BOX(fest_block), ctx->jieqi_row, FALSE, FALSE, 0);
     ctx->block[WIDGET_BLOCK_FEST] = fest_block;
 
-    /* 待办模块：分隔线 + 标题行（计数 + ＋按钮）+ 清单 */
+    /* 待办 / 备忘录切换模块：分隔线 + 可点击标题行 + 两个互斥内容组件 */
     GtkWidget *todo_block = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_name(todo_block, "wblocktodo");
     ctx->todo_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_widget_set_name(ctx->todo_sep, "wsep");
     gtk_box_pack_start(GTK_BOX(todo_block), ctx->todo_sep, FALSE, FALSE, 2);
 
-    ctx->todo_section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
-    gtk_widget_set_name(ctx->todo_section, "wtodos");
     GtkWidget *thead = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    GtkWidget *tl = gtk_label_new("今日待办");
-    gtk_widget_set_name(tl, "wtodohdr");
-    gtk_label_set_xalign(GTK_LABEL(tl), 0.0);
-    gtk_box_pack_start(GTK_BOX(thead), tl, FALSE, FALSE, 0);
+    ctx->card_title = gtk_button_new_with_label("今日待办 ⇄");
+    gtk_widget_set_name(ctx->card_title, "wtodohdrbtn");
+    gtk_widget_set_tooltip_text(ctx->card_title, "点击切换到备忘录组件");
+    gtk_button_set_relief(GTK_BUTTON(ctx->card_title), GTK_RELIEF_NONE);
+    gtk_label_set_xalign(GTK_LABEL(gtk_bin_get_child(GTK_BIN(ctx->card_title))), 0.0);
+    g_signal_connect(ctx->card_title, "clicked", G_CALLBACK(on_card_switch), ctx);
+    gtk_box_pack_start(GTK_BOX(thead), ctx->card_title, FALSE, FALSE, 0);
     ctx->todo_count = gtk_label_new("");
     gtk_widget_set_name(ctx->todo_count, "wtodocount");
     gtk_box_pack_start(GTK_BOX(thead), ctx->todo_count, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(thead), gtk_label_new(""), TRUE, TRUE, 0);
-    GtkWidget *addb = gtk_button_new_with_label("＋添加");
-    gtk_widget_set_name(addb, "wtodoadd");
-    gtk_widget_set_tooltip_text(addb, "打开待办事项管理，新建一条待办");
-    g_signal_connect(addb, "clicked", G_CALLBACK(on_w_todo_add), ctx);
-    gtk_box_pack_end(GTK_BOX(thead), addb, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(ctx->todo_section), thead, FALSE, FALSE, 0);
+    ctx->card_add = gtk_button_new_with_label("＋添加");
+    gtk_widget_set_name(ctx->card_add, "wtodoadd");
+    gtk_widget_set_tooltip_text(ctx->card_add, "打开待办事项管理，新建一条待办");
+    g_signal_connect(ctx->card_add, "clicked", G_CALLBACK(on_card_add), ctx);
+    gtk_box_pack_end(GTK_BOX(thead), ctx->card_add, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(todo_block), thead, FALSE, FALSE, 0);
 
+    ctx->todo_section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    gtk_widget_set_name(ctx->todo_section, "wtodos");
     ctx->todo_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
     gtk_widget_set_name(ctx->todo_box, "wtodolist");
     gtk_box_pack_start(GTK_BOX(ctx->todo_section), ctx->todo_box, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(todo_block), ctx->todo_section, FALSE, FALSE, 0);
+
+    ctx->memo_section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    gtk_widget_set_name(ctx->memo_section, "wmemos");
+    ctx->memo_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    gtk_widget_set_name(ctx->memo_box, "wmemolist");
+    gtk_box_pack_start(GTK_BOX(ctx->memo_section), ctx->memo_box, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(todo_block), ctx->memo_section, FALSE, FALSE, 0);
     ctx->block[WIDGET_BLOCK_TODO] = todo_block;
 
     /* 提示语模块：分隔线 + 正文 + 出处/作者（均居中） */

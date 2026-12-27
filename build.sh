@@ -274,6 +274,7 @@ install)
     install -m644 assets/view-month.png assets/view-week.png assets/view-day.png \
                  assets/jump.png assets/display.png assets/menu.png assets/jieqi.png \
                  assets/birthday.png assets/memorial.png assets/panel.png \
+                 assets/memo.png assets/todo.png \
                  assets/nav-prev-year.png assets/nav-next-year.png \
                  assets/nav-prev-month.png assets/nav-next-month.png \
                  assets/nav-prev-day.png assets/nav-next-day.png \

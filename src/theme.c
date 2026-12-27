@@ -519,6 +519,9 @@ char *theme_make_widget_css_alpha(const Theme *t, gboolean composited, double op
         "#wquote { color: %s; font-size: 10.5px; font-style: italic;"
         "  padding-top: 2px; }\n"
         "#wtodohdr { color: %s; font-size: 11px; font-weight: bold; }\n"
+        "button#wtodohdrbtn { background: transparent; border: none; box-shadow: none;"
+        "  padding: 0 2px 0 0; min-height: 0; color: %s; font-size: 11px; font-weight: bold; }\n"
+        "button#wtodohdrbtn:hover { color: %s; }\n"
         "#wtodocount { color: %s; font-size: 10px; padding-left: 4px; }\n"
         "#wtodocount.all { color: %s; }\n"
         "button#wtodoadd { background: transparent; border: 1px solid %s;"
@@ -552,7 +555,7 @@ char *theme_make_widget_css_alpha(const Theme *t, gboolean composited, double op
         C_GOLD, t->ink3,
         C_GREEN,
         t->ink3,
-        t->ink2, t->ink3,
+        t->ink2, t->ink2, C_RED, t->ink3,
         C_GREEN,
         t->line, t->ink3,
         t->card2, C_RED, C_RED,

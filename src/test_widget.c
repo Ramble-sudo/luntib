@@ -12,6 +12,7 @@
 #include "theme.h"
 #include "todo.h"
 #include "todoview.h"
+#include "memo.h"
 #include "json.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
@@ -1537,6 +1538,40 @@ int main(int argc, char **argv) {
         quotes_free(q);
         g_unlink(qp);
         g_free(qp);
+    }
+
+    printf("\n[N] 浮窗待办 / 备忘录互斥切换\n");
+    {
+        MemoStore *ms = memo_new(NULL);
+        char *mid = memo_add(ms, "灵感测试", "# 标题\n收到了一条灵感");
+        memo_free(ms);
+
+        GtkWidget *wt = widget_create(e, NULL, NULL);
+        gtk_widget_show_all(wt);
+        widget_refresh(wt);   /* show_all 会重新显示隐藏组件，刷新纠正一次 */
+        pump();
+        GtkWidget *hdr = find_by_name(wt, "wtodohdrbtn");
+        GtkWidget *ts = find_by_name(wt, "wtodos");
+        GtkWidget *mbs = find_by_name(wt, "wmemos");
+        CHECK(hdr && ts && mbs, "切换标题按钮、待办组件与备忘录组件齐全");
+        if (hdr && ts && mbs) {
+            CHECK(gtk_widget_get_visible(ts) && !gtk_widget_get_visible(mbs),
+                  "初始显示待办事项组件、隐藏备忘录组件");
+            gtk_button_clicked(GTK_BUTTON(hdr));
+            pump();
+            CHECK(!gtk_widget_get_visible(ts) && gtk_widget_get_visible(mbs),
+                  "点一下标题切换到备忘录组件");
+            GtkWidget *entry = find_by_name(mbs, "wtodotitle");
+            CHECK(entry != NULL, "备忘录组件渲染出条目按钮");
+            gtk_button_clicked(GTK_BUTTON(hdr));
+            pump();
+            CHECK(gtk_widget_get_visible(ts) && !gtk_widget_get_visible(mbs),
+                  "再点一下切回待办事项组件");
+        }
+        gtk_widget_destroy(wt);
+        char *mp = memo_default_path();
+        if (mp) { g_unlink(mp); g_free(mp); }
+        g_free(mid);
     }
 
     g_unlink(pos_file());
