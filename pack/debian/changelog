@@ -1,3 +1,12 @@
+luntib (1.12.5-1) unstable; urgency=medium
+
+  * 面板藏文默认字号与清晰度回调：撤销 v1.12.4 为容纳上方元音而对藏文
+    条目额外逐级缩字号的逻辑，藏文与中文保持同一默认字号；藏文 run
+    改为加粗（Jomolhari Bold）以改善小字号发虚；显示框厚度少减 4px
+    留白，配合已有的 ink 顶部对齐，元音完整不裁且字形更大更清晰。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sun, 27 Dec 2026 19:35:00 +0800
+
 luntib (1.12.4-1) unstable; urgency=medium
 
   * 修复面板显示框中藏文字母上方元音（ི ུ ེ ོ 等）错位、分离与顶部裁切：

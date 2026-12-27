@@ -72,6 +72,14 @@ gboolean tibfont_apply(PangoLayout *lay, const char *plain, const char *family) 
         al->end_index = e;
         pango_attr_list_insert(attrs, al);
 
+        /* Jomolhari 等传统乌金体笔画偏细，在面板小字号下发虚；
+         * 仅对藏文区间加粗，保持与原来 Monlam Bold 相当的清晰度和分量，
+         * 中文与用户自定义字体不受影响。 */
+        PangoAttribute *aw = pango_attr_weight_new(PANGO_WEIGHT_BOLD);
+        aw->start_index = s;
+        aw->end_index = e;
+        pango_attr_list_insert(attrs, aw);
+
         has = TRUE;
         p = end;
     }

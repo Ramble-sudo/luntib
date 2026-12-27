@@ -413,7 +413,9 @@ static void apply_cfg(PanelCtx *c) {
     if (!cfg || !c->da || !c->items) return;
 
     gint psize = xfce_panel_plugin_get_size(c->plugin);
-    gint thick = CLAMP(psize - 4, 12, 32);
+    /* 尽量贴合面板实际厚度：此前固定减去 4px 留白，使藏文上方元音与
+     * 下伸笔画更容易被上下裁切；少减一点可完整容纳默认字号藏文。 */
+    gint thick = CLAMP(psize - 1, 12, 34);
     gint rows = CLAMP(cfg->lines, 1, 3);
     gint row_budget = MAX(6, thick / rows);
     gint font_px = cfg->font_size > 0 ? cfg->font_size : CLAMP(psize - 6, 9, 16);
@@ -469,25 +471,10 @@ static void apply_cfg(PanelCtx *c) {
         }
     }
 
-    /* 藏文上方元音伸出逻辑行顶边，ink_span 常比中文同字号高 25% 左右。
-     * 若含藏文条目的完整 ink 超出单行预算，仅对该条目逐级降字号，
-     * 直到元音能在面板行内完整显示，且不影响中文条目的字号与风格。 */
-    if (tib_font) {
-        gint orig_size = pango_font_description_get_size(desc);
-        for (guint i = 0; i < c->items->len; i++) {
-            PanelItem *it = g_ptr_array_index(c->items, i);
-            if (!it->has_tibetan || it->ink_span <= row_budget) continue;
-            gint px = font_px;
-            for (int guard = 0; guard < 10 && px > 7; guard++) {
-                px--;
-                pango_font_description_set_absolute_size(desc, px * PANGO_SCALE);
-                pango_layout_set_font_description(it->layout, desc);
-                panel_item_measure(it);
-                if (it->ink_span <= row_budget) break;
-            }
-        }
-        pango_font_description_set_absolute_size(desc, orig_size);
-    }
+    /* 藏文不再为凑单行预算而额外缩字号：上方元音已由 draw_row_uv 按真实
+     * ink 顶对齐保证完整可见（不会像原来按 logical 居中那样被面板裁掉），
+     * 字号与中文保持一致，避免出现「藏文比中文明显小一圈、发虚」的问题。
+     * 仅多行时由上面的统一收敛循环按 row_budget 缩放，防止行间重叠。 */
     pango_font_description_free(desc);
 
     /* 显示框长度：0=按最长标签自动适配（上限 360px）；>0=固定长度。

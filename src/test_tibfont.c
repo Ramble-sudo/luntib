@@ -12,7 +12,8 @@ static int fails = 0;
 
 /* 遍历 layout 的 run，找第一个含藏文字形的 run 并输出其字体/语言/ink */
 static gboolean find_tibetan_run(PangoLayout *lay, char *out_family, size_t fsz,
-                                 PangoLanguage **out_lang, PangoRectangle *out_ink) {
+                                 PangoLanguage **out_lang, PangoRectangle *out_ink,
+                                 PangoWeight *out_weight) {
     PangoLayoutIter *it = pango_layout_get_iter(lay);
     gboolean found = FALSE;
     do {
@@ -31,6 +32,7 @@ static gboolean find_tibetan_run(PangoLayout *lay, char *out_family, size_t fsz,
         const char *fam = pango_font_description_get_family(d);
         if (out_family) g_snprintf(out_family, fsz, "%s", fam ? fam : "");
         if (out_lang) *out_lang = run->item->analysis.language;
+        if (out_weight) *out_weight = pango_font_description_get_weight(d);
         if (out_ink) pango_layout_iter_get_run_extents(it, out_ink, NULL);
         pango_font_description_free(d);
         found = TRUE;
@@ -55,7 +57,7 @@ int main(int argc, char **argv) {
     pango_layout_set_font_description(before, desc);
     pango_layout_set_text(before, plain, -1);
     char fam_before[128] = { 0 };
-    CHECK(find_tibetan_run(before, fam_before, sizeof(fam_before), NULL, NULL),
+    CHECK(find_tibetan_run(before, fam_before, sizeof(fam_before), NULL, NULL, NULL),
           "含藏文文本能定位到藏文 run");
     printf("    修复前藏文 run 字体：%s\n", fam_before);
 
@@ -66,9 +68,10 @@ int main(int argc, char **argv) {
     CHECK(has, "tibfont_apply 识别到藏文字符");
     char fam_after[128] = { 0 };
     PangoLanguage *lang_after = NULL;
-    CHECK(find_tibetan_run(after, fam_after, sizeof(fam_after), &lang_after, NULL),
+    PangoWeight weight_after = PANGO_WEIGHT_NORMAL;
+    CHECK(find_tibetan_run(after, fam_after, sizeof(fam_after), &lang_after, NULL, &weight_after),
           "修复后藏文 run 仍可定位");
-    printf("    修复后藏文 run 字体：%s\n", fam_after);
+    printf("    修复后藏文 run 字体：%s 字重=%d\n", fam_after, (int)weight_after);
 
     if (tib) {
         CHECK(g_ascii_strcasecmp(fam_after, tib) == 0,
@@ -77,11 +80,13 @@ int main(int argc, char **argv) {
               "修复确实改变了有问题的藏文回退字体");
         CHECK(lang_after && pango_language_matches(lang_after, "bo"),
               "藏文 run 语言标记为 bo（Tibetan shaping）");
+        CHECK(weight_after >= PANGO_WEIGHT_BOLD,
+              "藏文 run 加粗以提升面板小字号下的清晰度");
     } else {
         printf("  (系统无 Jomolhari/Noto Tibetan 等候选字体，跳过字体比对断言)\n");
     }
 
-    /* 中文 run 不应被藏文字体覆盖 */
+    /* 中文 run 不应被藏文字体或粗体覆盖 */
     PangoLayoutIter *it = pango_layout_get_iter(after);
     gboolean cn_ok = TRUE;
     do {
@@ -93,11 +98,12 @@ int main(int argc, char **argv) {
             PangoFontDescription *d = pango_font_describe(run->item->analysis.font);
             const char *fam = pango_font_description_get_family(d);
             if (tib && fam && g_ascii_strcasecmp(fam, tib) == 0) cn_ok = FALSE;
+            if (pango_font_description_get_weight(d) >= PANGO_WEIGHT_BOLD) cn_ok = FALSE;
             pango_font_description_free(d);
         }
     } while (pango_layout_iter_next_run(it));
     pango_layout_iter_free(it);
-    CHECK(cn_ok, "中文 run 保持原字体，不被藏文字体覆盖");
+    CHECK(cn_ok, "中文 run 保持原字体与字重，不被藏文样式覆盖");
 
     /* ink 度量：藏文上方元音会伸出 logical 顶边，ink_span 覆盖该范围 */
     gint top = 0, ih = 0;
