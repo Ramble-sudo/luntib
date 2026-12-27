@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.3
+Version:        1.12.4
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,11 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sun Dec 27 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.4-1
+- 修复面板显示框中藏文字母上方元音（ི ུ ེ ོ 等）错位、分离与顶部裁切：
+  藏文字符区间改用 Jomolhari 等标准藏文字体并标记 bo 语言，
+  按真实 ink 范围垂直对齐且超行高时单独收敛藏文字号，与主界面/浮窗一致。
+
 * Sun Dec 27 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.3-1
 - 备忘录新增按关键字、创建/修改日期与排序方式搜索，导出支持
   Markdown / JSON / 纯文本 / CSV 并继承当前筛选；修复重启后备忘录

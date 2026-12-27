@@ -32,6 +32,7 @@
 #include "panelview.h"
 #include "panelviewdlg.h"
 #include "iconstyle.h"
+#include "tibfont.h"
 #include "version.h"
 
 #include <string.h>
@@ -52,9 +53,18 @@ typedef struct {
     int icon_w, icon_h;        /* 图标尺寸 */
     PangoLayout *layout;       /* 按当前字号/字体构造的布局 */
     int w, h;                  /* 布局像素尺寸 */
+    int ink_top, ink_h;        /* 真实 ink 竖直范围（藏文上方元音可为负 ink_top） */
+    int ink_span;              /* 完整 ink 竖直跨度，用于面板内垂直居中不裁切 */
+    gboolean has_tibetan;      /* 含藏文字符，需要专用字体保证上方元音正确 */
     int nat_w;                 /* 文字自然宽度（未省略） */
     gboolean marquee;          /* 超出显示框长度，需条内从右往左走马灯 */
 } PanelItem;
+
+static void panel_item_measure(PanelItem *it) {
+    if (!it || !it->layout) return;
+    pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
+    it->ink_span = tibfont_ink_span(it->layout, &it->ink_top, &it->ink_h);
+}
 
 typedef struct {
     XfcePanelPlugin *plugin;
@@ -411,6 +421,9 @@ static void apply_cfg(PanelCtx *c) {
         ? CLAMP(MIN(font_px + 2, row_budget - 1), 8, 16) : 0;
 
     PangoContext *pc = gtk_widget_get_pango_context(c->da);
+    /* 藏文走专用字体（Jomolhari 等），与主界面/浮窗回退一致；
+     * 默认 Sans 回退到 Monlam Sans Serif Bold 时上方元音会错位分离。 */
+    const char *tib_font = tibfont_preferred(pc);
     PangoFontDescription *desc =
         pango_font_description_copy(pango_context_get_font_description(pc));
     pango_font_description_set_absolute_size(desc, font_px * PANGO_SCALE);
@@ -423,7 +436,9 @@ static void apply_cfg(PanelCtx *c) {
         it->layout = pango_layout_new(pc);
         pango_layout_set_font_description(it->layout, desc);
         pango_layout_set_markup(it->layout, it->markup, -1);
-        pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
+        it->has_tibetan = tib_font
+            ? tibfont_apply(it->layout, it->plain, tib_font) : FALSE;
+        panel_item_measure(it);
         it->nat_w = it->w;
         panel_item_set_icon(it,
             cfg->show_icon && cfg->item_icon[it->item_id], icon_size);
@@ -435,7 +450,7 @@ static void apply_cfg(PanelCtx *c) {
         gint max_h = 0;
         for (guint i = 0; i < c->items->len; i++) {
             PanelItem *it = g_ptr_array_index(c->items, i);
-            max_h = MAX(max_h, MAX(it->h, it->icon_h));
+            max_h = MAX(max_h, MAX(it->ink_span, it->icon_h));
         }
         if (max_h <= row_budget) break;
         font_px--;
@@ -446,12 +461,32 @@ static void apply_cfg(PanelCtx *c) {
         for (guint i = 0; i < c->items->len; i++) {
             PanelItem *it = g_ptr_array_index(c->items, i);
             pango_layout_set_font_description(it->layout, desc);
-            pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
+            panel_item_measure(it);
             it->nat_w = it->w;
             panel_item_set_icon(it,
                 cfg->show_icon && cfg->item_icon[it->item_id], icon_size);
             max_w = MAX(max_w, it->w + (it->icon_w > 0 ? it->icon_w + 3 : 0));
         }
+    }
+
+    /* 藏文上方元音伸出逻辑行顶边，ink_span 常比中文同字号高 25% 左右。
+     * 若含藏文条目的完整 ink 超出单行预算，仅对该条目逐级降字号，
+     * 直到元音能在面板行内完整显示，且不影响中文条目的字号与风格。 */
+    if (tib_font) {
+        gint orig_size = pango_font_description_get_size(desc);
+        for (guint i = 0; i < c->items->len; i++) {
+            PanelItem *it = g_ptr_array_index(c->items, i);
+            if (!it->has_tibetan || it->ink_span <= row_budget) continue;
+            gint px = font_px;
+            for (int guard = 0; guard < 10 && px > 7; guard++) {
+                px--;
+                pango_font_description_set_absolute_size(desc, px * PANGO_SCALE);
+                pango_layout_set_font_description(it->layout, desc);
+                panel_item_measure(it);
+                if (it->ink_span <= row_budget) break;
+            }
+        }
+        pango_font_description_set_absolute_size(desc, orig_size);
     }
     pango_font_description_free(desc);
 
@@ -492,7 +527,7 @@ static void apply_cfg(PanelCtx *c) {
             } else {
                 pango_layout_set_width(it->layout, cap * PANGO_SCALE);
                 pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_END);
-                pango_layout_get_pixel_size(it->layout, &it->w, &it->h);
+                panel_item_measure(it);
             }
         }
     }
@@ -539,7 +574,9 @@ static WeatherGeom weather_geom(PanelCtx *c, GtkWidget *da, const PanelViewCfg *
 static void draw_row_uv(cairo_t *cr, PanelItem *it, gint top, gint row_h,
                         gint along, gdouble marquee) {
     if (!it || !it->layout) return;
-    gint center = top + MAX(0, (row_h - it->h) / 2);
+    /* 按真实 ink 居中：藏文上方元音会伸出 logical 顶边（ink_top < 0），
+     * 若沿用 logical 高度居中会把元音切掉；下移 -ink_top 使其完整可见。 */
+    gint center = top + MAX(0, (row_h - it->ink_span) / 2) - it->ink_top;
     gint text_x = WEATHER_PAD + it->icon_w;
     gint cycle = it->nat_w + MARQUEE_GAP;
     /* 用浮点取模，慢速 0.1px/帧时也能逐帧亚像素推进而不是每 10 帧跳 1px */

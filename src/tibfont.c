@@ -1,0 +1,95 @@
+/* tibfont.c —— 藏文上方元音正确显示所需的字体与 ink 度量 */
+#include "tibfont.h"
+#include <string.h>
+
+static gboolean is_tibetan_char(gunichar c) {
+    return c >= 0x0F00 && c <= 0x0FFF;
+}
+
+const char *tibfont_preferred(PangoContext *pc) {
+    /* Jomolhari 为传统 Uchen 字形，HarfBuzz Tibetan shaper 对上方元音定位
+     * 准确，且与主界面/浮窗 CSS 回退的字体一致；其余为常见发行版备选。 */
+    static const char *cands[] = {
+        "Jomolhari",
+        "Noto Serif Tibetan",
+        "Noto Sans Tibetan",
+        "Tibetan Machine Uni",
+        NULL
+    };
+    if (!pc) return NULL;
+    PangoFontMap *fm = pango_context_get_font_map(pc);
+    if (!fm) return NULL;
+    PangoFontDescription *d = pango_font_description_new();
+    const char *chosen = NULL;
+    for (int i = 0; cands[i]; i++) {
+        pango_font_description_set_family(d, cands[i]);
+        PangoFont *f = pango_font_map_load_font(fm, pc, d);
+        if (!f) continue;
+        PangoFontDescription *got = pango_font_describe(f);
+        const char *gf = pango_font_description_get_family(got);
+        /* pango_font_map_load_font 找不到时会回退到别的字体；必须核对实际
+         * 加载到的 family，避免误判为可用。 */
+        gboolean match = gf && g_ascii_strcasecmp(gf, cands[i]) == 0;
+        pango_font_description_free(got);
+        g_object_unref(f);
+        if (match) { chosen = cands[i]; break; }
+    }
+    pango_font_description_free(d);
+    return chosen;
+}
+
+gboolean tibfont_apply(PangoLayout *lay, const char *plain, const char *family) {
+    if (!lay || !plain || !family || !family[0]) return FALSE;
+    PangoAttrList *attrs = pango_layout_get_attributes(lay);
+    if (!attrs) {
+        attrs = pango_attr_list_new();
+        pango_layout_set_attributes(lay, attrs);
+        pango_attr_list_unref(attrs);
+        attrs = pango_layout_get_attributes(lay);
+    }
+    if (!attrs) return FALSE;
+
+    gboolean has = FALSE;
+    const char *p = plain;
+    PangoLanguage *bo = pango_language_from_string("bo");
+    while (*p) {
+        if (!is_tibetan_char(g_utf8_get_char(p))) {
+            p = g_utf8_next_char(p);
+            continue;
+        }
+        const char *start = p, *end = p;
+        while (*end && is_tibetan_char(g_utf8_get_char(end)))
+            end = g_utf8_next_char(end);
+        guint s = (guint)(start - plain), e = (guint)(end - plain);
+
+        PangoAttribute *af = pango_attr_family_new(family);
+        af->start_index = s;
+        af->end_index = e;
+        pango_attr_list_insert(attrs, af);
+
+        PangoAttribute *al = pango_attr_language_new(bo);
+        al->start_index = s;
+        al->end_index = e;
+        pango_attr_list_insert(attrs, al);
+
+        has = TRUE;
+        p = end;
+    }
+    return has;
+}
+
+gint tibfont_ink_span(PangoLayout *lay, gint *ink_top_out, gint *ink_h_out) {
+    gint pw = 0, ph = 0;
+    pango_layout_get_pixel_size(lay, &pw, &ph);
+    PangoRectangle ink = { 0 };
+    pango_layout_get_pixel_extents(lay, &ink, NULL);
+    /* ink.y 可能为负（藏文上方元音伸出 logical 顶边）。只用真实 ink 像素
+     * 范围，不把 logical 行距空白算进来，避免面板为藏文过度缩小字号。 */
+    (void)pw;
+    (void)ph;
+    gint top = MIN(0, ink.y);
+    gint bot = MAX(0, ink.y + ink.height);
+    if (ink_top_out) *ink_top_out = top;
+    if (ink_h_out) *ink_h_out = ink.height;
+    return MAX(1, bot - top);
+}

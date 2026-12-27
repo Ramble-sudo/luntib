@@ -52,7 +52,7 @@ SRCS_MAIN="$SRCS_CORE $SRCS_UI src/tray.c"
 # XFCE Panel 插件：与常驻程序共享历法引擎、提示语、待办与样式模型
 SRCS_PANEL="src/panel-plugin.c src/engine.c src/cache.c src/json.c src/quotes.c src/todo.c \
 src/feststyle.c src/theme.c src/jieqi.c src/todoview.c src/panelview.c src/panelviewdlg.c \
-src/iconstyle.c"
+src/iconstyle.c src/tibfont.c"
 PANEL_PKG="libxfce4panel-2.0"
 
 pkg_flags() { pkg-config --cflags --libs "$@" 2>/dev/null || return 1; }
@@ -229,6 +229,11 @@ test)
     echo "===== 8. 备忘录对话框 ====="
     build_test test_memodlg src/test_memodlg.c $SRCS_CORE $SRCS_UI
     run_gui_test test_memodlg
+
+    echo ""
+    echo "===== 4f. 面板藏文上方元音字体与 ink 对齐 ====="
+    build_test test_tibfont src/test_tibfont.c src/tibfont.c
+    run_gui_test test_tibfont
 
     if pkg-config --exists "$PANEL_PKG" 2>/dev/null; then
         echo ""
