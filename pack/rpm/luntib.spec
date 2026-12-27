@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.2
+Version:        1.12.3
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,14 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sun Dec 27 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.3-1
+- 备忘录新增按关键字、创建/修改日期与排序方式搜索，导出支持
+  Markdown / JSON / 纯文本 / CSV 并继承当前筛选；修复重启后备忘录
+  正文因 JSON 零拷贝解析缺失而变空的问题。
+- 桌面浮窗「⇄」交换图标独立置于标题行行首，点击切换待办与备忘录。
+- 修复浮窗提示语下方空白与末行裁切：自动贴合高度计入容器子项 padding，
+  按真实布局校准并同步提示语折行宽度，预览提示语时即时贴合。
+
 * Sun Dec 27 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.2-1
 - 新增备忘录与待办事项风格一致的顶栏图标；调整顶栏顺序：备忘录在桌面浮窗
   左边、待办管理在备忘录右边、日期跳转在日视图右边。

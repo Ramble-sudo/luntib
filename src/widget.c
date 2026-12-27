@@ -46,6 +46,10 @@ struct WidgetCtx {
     char order_sig[64];       /* 上次应用的模块次序签名 */
     GtkWidget *inner_box;     /* 内容容器，用于计算贴合内容的自然高度 */
     gboolean auto_height;     /* 内容变化时自动贴合高度，避免下方空白累积 */
+    guint fit_idle;           /* 布局后按实际 allocation 二次校准高度的 idle */
+    int fit_pass;             /* 连续校准轮次上限，防止抖动 */
+    gboolean fit_save;        /* 校准收敛后是否把尺寸写入 widget.pos */
+    int quote_width;          /* 提示语标签当前最小宽度（随浮窗宽度同步） */
     Quotes *quotes;           /* 提示语系统 */
     void *quote_dlg;          /* 提示语管理对话框 QuoteDlg*（懒创建） */
     GtkCssProvider *quote_css;/* 动态提示语样式（字体/字号/斜体） */
@@ -108,7 +112,8 @@ struct WidgetCtx {
 
     /* ---- 浮窗「待办事项 / 备忘录」互斥切换卡片 ---- */
     MemoStore *memos;         /* 备忘录数据（共用 memos.json） */
-    GtkWidget *card_title;    /* 卡片标题按钮：点击在待办/备忘录间切换 */
+    GtkWidget *card_swap;     /* 行首圆形「⇄」交换图标按钮：点击在待办/备忘录间切换 */
+    GtkWidget *card_title;    /* 卡片标题按钮：点击同样切换 */
     GtkWidget *card_add;      /* ＋添加 / ＋记一条 */
     GtkWidget *memo_section;  /* 备忘录组件容器 */
     GtkWidget *memo_box;      /* 备忘录条目列表 */
@@ -340,10 +345,15 @@ static gint measure_height_for_width(GtkWidget *w, gint width) {
         for (GList *l = ch; l; l = l->next) {
             GtkWidget *c = GTK_WIDGET(l->data);
             if (!gtk_widget_get_visible(c)) continue;
-            gint h = measure_height_for_width(c, avail);
+            /* gtk_box_pack_start/end 的 padding 会加在子控件上下两侧各一次，
+             * 漏算它会导致自动贴合高度每次少 4px/处，提示语下方留白或末行被裁。 */
+            guint cp = 0;
+            gtk_box_query_child_packing(GTK_BOX(w), c, NULL, NULL, &cp, NULL);
+            gint cw = MAX(1, avail - (gint)cp * 2);
+            gint h = measure_height_for_width(c, cw);
             if (vert) {
                 if (n++) sum += sp;
-                sum += h;
+                sum += (gint)cp * 2 + h;
             } else {
                 if (h > maxc) maxc = h;
                 n++;
@@ -354,8 +364,30 @@ static gint measure_height_for_width(GtkWidget *w, gint width) {
     }
 
     gint mn = 0, na = 0;
-    gtk_widget_get_preferred_height_for_width(w, width, &mn, &na);
+    gint cw = width;
+    if (GTK_IS_LABEL(w)) {
+        /* GtkLabel 设了 width_chars，容器比它更窄时 GTK 仍按自身最小宽度
+         * 折行/分配；测量宽度低于该下界会虚算行数，提示语下方留白。 */
+        gint mw = 0, nw = 0;
+        gtk_widget_get_preferred_width(w, &mw, &nw);
+        if (mw > cw) cw = mw;
+    }
+    gtk_widget_get_preferred_height_for_width(w, cw, &mn, &na);
     return MAX(mn, na) + mt + mb;
+}
+
+/* 把提示语标签的最小宽度同步到浮窗当前可用宽度（边框+藏红条 6px，
+ * #inner 左右内边距 10+13=23px）。GtkLabel 的 height-for-width 折行宽度
+ * 由此与真实分配宽度一致，不再按最窄宽度虚撑最小高度（留白）或漏算行数（裁切）。 */
+static void sync_quote_width(struct WidgetCtx *ctx, gint win_w) {
+    if (!ctx || !ctx->lab_quote || win_w < 1) return;
+    gint avail = win_w - 29;
+    if (avail < 40) avail = 40;
+    if (ctx->quote_width == avail) return;
+    ctx->quote_width = avail;
+    gtk_widget_set_size_request(ctx->lab_quote, avail, -1);
+    if (ctx->lab_quote_meta)
+        gtk_widget_set_size_request(ctx->lab_quote_meta, avail, -1);
 }
 
 /* 按当前内容求浮窗自然高度：宽度沿用当前窗口宽度，外加边框与阴影余量。
@@ -367,12 +399,74 @@ static gint natural_height(GtkWidget *win) {
     if (w <= 1) w = 208;
     gint content_w = w - 6;   /* 左右边框 2px + 左侧藏红条 3px + 1px 余量 */
     if (content_w < 100) content_w = 100;
-    gint target = 6;          /* 上下边框 2px + 阴影/余量 4px */
+    gint target = 2;          /* 上下边框共 2px（多留余量会在提示语下方撑出空白） */
     if (ctx && ctx->inner_box)
         target += measure_height_for_width(ctx->inner_box, content_w);
     if (target < WIDGET_MIN_H) target = WIDGET_MIN_H;
     if (target > WIDGET_MAX_H) target = WIDGET_MAX_H;
     return target;
+}
+
+/* 布局完成后按「最后可见子块的实际 allocation 底部」校准窗口高度。
+ * GTK3 的 GtkLabel 在 height-for-width 下按最小/自然宽度折行，与真实分配
+ * 宽度常不一致（藏文、多行诗词尤其明显），纯靠尺寸估算仍可能在提示语下方
+ * 留十几像素空白或裁掉末行。这里以实际布局结果为准收敛，最多 4 轮防抖。 */
+static gboolean fit_idle_cb(gpointer data);
+
+static void schedule_fit_idle(struct WidgetCtx *ctx, gboolean save) {
+    if (!ctx || !ctx->window) return;
+    if (save) ctx->fit_save = TRUE;
+    if (!ctx->fit_idle)
+        ctx->fit_idle = g_idle_add(fit_idle_cb, ctx->window);
+}
+
+static gboolean fit_idle_cb(gpointer data) {
+    GtkWidget *win = GTK_WIDGET(data);
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    if (!ctx) return G_SOURCE_REMOVE;
+    ctx->fit_idle = 0;
+    if (!ctx->auto_height || !ctx->inner_box ||
+        !gtk_widget_get_visible(win) || !gtk_widget_get_realized(win)) {
+        ctx->fit_pass = 0; ctx->fit_save = FALSE;
+        return G_SOURCE_REMOVE;
+    }
+    GtkAllocation ia, wa;
+    gtk_widget_get_allocation(ctx->inner_box, &ia);
+    gtk_widget_get_allocation(win, &wa);
+    if (wa.height <= 1) return G_SOURCE_REMOVE;
+    GtkStyleContext *sc = gtk_widget_get_style_context(ctx->inner_box);
+    GtkBorder pad = {0};
+    if (sc) gtk_style_context_get_padding(sc, gtk_style_context_get_state(sc), &pad);
+    gint bottom = ia.y;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(ctx->inner_box));
+    for (GList *l = ch; l; l = l->next) {
+        GtkWidget *c = GTK_WIDGET(l->data);
+        if (!gtk_widget_get_visible(c)) continue;
+        GtkAllocation a;
+        gtk_widget_get_allocation(c, &a);
+        if (a.y + a.height > bottom) bottom = a.y + a.height;
+    }
+    g_list_free(ch);
+    gint extra = wa.height - (ia.y + ia.height);
+    if (extra < 0) extra = 2;
+    gint target = (bottom - ia.y) + pad.bottom + extra;
+    if (target < WIDGET_MIN_H) target = WIDGET_MIN_H;
+    if (target > WIDGET_MAX_H) target = WIDGET_MAX_H;
+    if (ABS(target - wa.height) > 1 && ctx->fit_pass < 4) {
+        int pass = ++ctx->fit_pass;
+        gtk_window_resize(GTK_WINDOW(win), wa.width, target);
+        schedule_fit_idle(ctx, FALSE);
+        ctx->fit_pass = pass;
+        return G_SOURCE_REMOVE;
+    }
+    ctx->fit_pass = 0;
+    if (ctx->fit_save) {
+        gint x = 0, y = 0;
+        gtk_window_get_position(GTK_WINDOW(win), &x, &y);
+        save_state(x, y, wa.width, wa.height, ctx->auto_height, ctx->sticky);
+    }
+    ctx->fit_save = FALSE;
+    return G_SOURCE_REMOVE;
 }
 
 static void fit_window_height(GtkWidget *win, gboolean save) {
@@ -381,9 +475,15 @@ static void fit_window_height(GtkWidget *win, gboolean save) {
     gint w = 0, h = 0, x = 0, y = 0;
     gtk_window_get_size(GTK_WINDOW(win), &w, &h);
     gtk_window_get_position(GTK_WINDOW(win), &x, &y);
+    sync_quote_width(ctx, w);
     gint target = natural_height(win);
     if (target != h) gtk_window_resize(GTK_WINDOW(win), w, target);
-    if (save) save_state(x, y, w, target, ctx->auto_height, ctx->sticky);
+    if (ctx->auto_height && gtk_widget_get_realized(win)) {
+        if (!ctx->fit_idle) ctx->fit_pass = 0;
+        schedule_fit_idle(ctx, save);
+    } else if (save) {
+        save_state(x, y, w, h, ctx->auto_height, ctx->sticky);
+    }
 }
 
 void widget_place(GtkWidget *win) {
@@ -585,9 +685,9 @@ static gboolean on_widget_map(GtkWidget *w, GdkEvent *e, gpointer data) {
 
 /* 窗口被外部改尺寸（WM 或 gtk_window_resize）时刷新边缘光标提示 */
 static gboolean on_configure(GtkWidget *w, GdkEventConfigure *e, gpointer data) {
-    (void)e;
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     if (!ctx || !w) return FALSE;
+    sync_quote_width(ctx, e ? e->width : 210);
     if (!ctx->resizing) update_resize_cursor(w, 0);
     return FALSE;
 }
@@ -665,6 +765,8 @@ static void place_near_panel(GtkWidget *win, const NearPanelReq *r) {
      * 否则切回「桌面浮窗」时会错误地恢复到面板旁或最初默认位置。 */
 }
 
+static void sync_todo_visibility(struct WidgetCtx *ctx, const TodoViewCfg *tvc);
+
 void widget_show(GtkWidget *win) {
     if (!win) return;
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
@@ -673,6 +775,14 @@ void widget_show(GtkWidget *win) {
         ctx->desktop_hidden = FALSE;
     }
     gtk_widget_show_all(win);
+    /* show_all 会把互斥隐藏的备忘录/待办组件一并显示出来，立即按当前模式纠正 */
+    if (ctx) {
+        const TodoViewCfg *tvc = todoview_get(ctx->tv);
+        sync_todo_visibility(ctx, tvc);
+        if (ctx->todo_count)
+            gtk_widget_set_visible(ctx->todo_count,
+                tvc ? tvc->show[TODOVIEW_SHOW_TODO_COUNT] : 1);
+    }
     apply_saved_size(win);
     if (ctx && ctx->auto_height) fit_window_height(win, FALSE);
     if (g_near_req.active) {
@@ -802,6 +912,9 @@ static void preview_quote_impl(GtkWidget *win, const char *text,
     }
     apply_quote_style(ctx);
     show_quote_text(ctx, ctx->preview_text ? ctx->preview_text : "", ctx->preview_meta);
+    /* 预览不同长度的提示语时即时贴合高度，避免预览多行藏文留下空白 */
+    if (ctx->auto_height && gtk_widget_get_realized(win))
+        fit_window_height(win, FALSE);
 }
 
 void widget_preview_quote(GtkWidget *win, const char *text) {
@@ -1318,7 +1431,6 @@ static gboolean quote_tick(gpointer data) {
 static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc);
 static void render_memos(struct WidgetCtx *ctx);
 static void update_card_header(struct WidgetCtx *ctx);
-static void sync_todo_visibility(struct WidgetCtx *ctx, const TodoViewCfg *tvc);
 static void maybe_notify_overdue(struct WidgetCtx *ctx);
 
 /* ---------- 刷新 ---------- */
@@ -2023,8 +2135,10 @@ static void on_w_memo_open(GtkButton *b, gpointer data) {
 static void update_card_header(struct WidgetCtx *ctx) {
     if (!ctx || !ctx->card_title) return;
     if (ctx->card_mode == 1) {
-        gtk_button_set_label(GTK_BUTTON(ctx->card_title), "备忘录 ⇄");
+        gtk_button_set_label(GTK_BUTTON(ctx->card_title), "备忘录");
         gtk_widget_set_tooltip_text(ctx->card_title, "点击切换回待办事项组件");
+        if (ctx->card_swap)
+            gtk_widget_set_tooltip_text(ctx->card_swap, "切换到待办事项组件");
         if (ctx->card_add) {
             gtk_button_set_label(GTK_BUTTON(ctx->card_add), "＋记一条");
             gtk_widget_set_tooltip_text(ctx->card_add, "打开备忘录，新建一条随手记");
@@ -2032,8 +2146,10 @@ static void update_card_header(struct WidgetCtx *ctx) {
         if (ctx->todo_count)
             gtk_label_set_text(GTK_LABEL(ctx->todo_count), ctx->memo_cnt[0] ? ctx->memo_cnt : "0 条");
     } else {
-        gtk_button_set_label(GTK_BUTTON(ctx->card_title), "今日待办 ⇄");
+        gtk_button_set_label(GTK_BUTTON(ctx->card_title), "今日待办");
         gtk_widget_set_tooltip_text(ctx->card_title, "点击切换到备忘录组件");
+        if (ctx->card_swap)
+            gtk_widget_set_tooltip_text(ctx->card_swap, "切换到备忘录组件");
         if (ctx->card_add) {
             gtk_button_set_label(GTK_BUTTON(ctx->card_add), "＋添加");
             gtk_widget_set_tooltip_text(ctx->card_add, "打开待办事项管理，新建一条待办");
@@ -2556,6 +2672,7 @@ static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer data) {
         ctx->resize_new_h = nh;
         if (nx != ctx->resize_win_x || ny != ctx->resize_win_y)
             gtk_window_move(GTK_WINDOW(w), nx, ny);
+        sync_quote_width(ctx, nw);
         gtk_window_resize(GTK_WINDOW(w), nw, nh);
         return TRUE;
     }
@@ -2617,6 +2734,7 @@ static void on_widget_destroy(GtkWidget *w, gpointer data) {
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     if (!ctx) return;
     if (ctx->above_timer) { g_source_remove(ctx->above_timer); ctx->above_timer = 0; }
+    if (ctx->fit_idle) { g_source_remove(ctx->fit_idle); ctx->fit_idle = 0; }
     if (ctx->quote_timer) { g_source_remove(ctx->quote_timer); ctx->quote_timer = 0; }
     if (ctx->quote_dlg) {
         quotedlg_destroy((QuoteDlg *)ctx->quote_dlg);
@@ -2815,7 +2933,14 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_box_pack_start(GTK_BOX(todo_block), ctx->todo_sep, FALSE, FALSE, 2);
 
     GtkWidget *thead = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    ctx->card_title = gtk_button_new_with_label("今日待办 ⇄");
+    /* 行首独立圆形「⇄」交换图标，风格与圆形小图标一致；点击切换组件 */
+    ctx->card_swap = gtk_button_new_with_label("⇄");
+    gtk_widget_set_name(ctx->card_swap, "wcardswapbtn");
+    gtk_widget_set_tooltip_text(ctx->card_swap, "在待办事项与备忘录之间切换");
+    gtk_button_set_relief(GTK_BUTTON(ctx->card_swap), GTK_RELIEF_NONE);
+    g_signal_connect(ctx->card_swap, "clicked", G_CALLBACK(on_card_switch), ctx);
+    gtk_box_pack_start(GTK_BOX(thead), ctx->card_swap, FALSE, FALSE, 0);
+    ctx->card_title = gtk_button_new_with_label("今日待办");
     gtk_widget_set_name(ctx->card_title, "wtodohdrbtn");
     gtk_widget_set_tooltip_text(ctx->card_title, "点击切换到备忘录组件");
     gtk_button_set_relief(GTK_BUTTON(ctx->card_title), GTK_RELIEF_NONE);
@@ -2862,11 +2987,10 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_xalign(GTK_LABEL(ctx->lab_quote), 0.5);
     gtk_label_set_justify(GTK_LABEL(ctx->lab_quote), GTK_JUSTIFY_CENTER);
     gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_quote), TRUE);
-    /* 用固定宽度请求代替 max_width_chars：后者会让 GtkLabel 成为
-     * height-for-width 控件，GTK 计算顶层窗口最小高度时按最窄宽度折行，
-     * 把一行藏文/诗词虚撑成多行，导致「自动贴合内容高度」留下一大块空白。
-     * width_chars 给出合理的最小宽度，长文本仍按容器实际宽度换行。 */
-    gtk_label_set_width_chars(GTK_LABEL(ctx->lab_quote), 22);
+    /* 提示语标签的最小宽度由 sync_quote_width 按浮窗实际可用宽度同步，
+     * 使 GtkLabel 的 height-for-width 折行宽度与真实分配宽度一致，
+     * 不再按最窄宽度虚撑窗口最小高度。width_chars 只给一个很小的下限。 */
+    gtk_label_set_width_chars(GTK_LABEL(ctx->lab_quote), 1);
     gtk_box_pack_start(GTK_BOX(ctx->quote_box), ctx->lab_quote, FALSE, FALSE, 0);
 
     ctx->lab_quote_meta = gtk_label_new("");
@@ -2874,7 +2998,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_xalign(GTK_LABEL(ctx->lab_quote_meta), 0.5);
     gtk_label_set_justify(GTK_LABEL(ctx->lab_quote_meta), GTK_JUSTIFY_CENTER);
     gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_quote_meta), TRUE);
-    gtk_label_set_width_chars(GTK_LABEL(ctx->lab_quote_meta), 22);
+    gtk_label_set_width_chars(GTK_LABEL(ctx->lab_quote_meta), 1);
     gtk_box_pack_start(GTK_BOX(ctx->quote_box), ctx->lab_quote_meta, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(quote_block), ctx->quote_box, FALSE, FALSE, 0);
     ctx->block[WIDGET_BLOCK_QUOTE] = quote_block;
@@ -2899,6 +3023,7 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     /* 置顶守护：每 500ms 检查一次是否被其他窗口压住，必要时重新抬升 */
     ctx->above_timer = g_timeout_add(500, above_guard_tick, ctx);
 
+    sync_quote_width(ctx, 210);
     widget_refresh(win);
     g_live_widgets = g_slist_append(g_live_widgets, win);
     return win;

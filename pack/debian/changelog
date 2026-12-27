@@ -1,3 +1,15 @@
+luntib (1.12.3-1) unstable; urgency=medium
+
+  * 备忘录新增按关键字、创建/修改日期区间与排序方式搜索，导出支持
+    Markdown / JSON / 纯文本 / CSV 并继承当前筛选；修复重启后备忘录
+    正文因 JSON 零拷贝解析缺失而变空的问题。
+  * 桌面浮窗「⇄」交换图标独立置于标题行行首，点击在待办事项与备忘录
+    之间切换。
+  * 修复浮窗提示语下方空白与末行裁切：自动贴合高度计入容器子项 padding，
+    按真实布局校准并同步提示语折行宽度，预览提示语时即时贴合。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sun, 27 Dec 2026 15:31:20 +0800
+
 luntib (1.12.2-1) unstable; urgency=medium
 
   * 新增风格一致的备忘录（便签+朱红铅笔）与待办事项（清单+对勾）48×48 图标；

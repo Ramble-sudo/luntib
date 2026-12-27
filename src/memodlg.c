@@ -20,6 +20,9 @@ struct MemoDlg {
     char theme[24];
 
     GtkWidget *e_search;
+    GtkWidget *e_from;        /* 创建起始日期 */
+    GtkWidget *e_to;          /* 创建截止日期 */
+    GtkWidget *c_sort;        /* 排序方式 */
     GtkWidget *list;
     GtkWidget *e_title;
     GtkWidget *e_body;
@@ -178,35 +181,41 @@ static gboolean on_search_changed(GtkEntry *e, gpointer data) {
     return FALSE;
 }
 
+static void on_sort_changed(GtkComboBox *c, gpointer data) {
+    (void)c;
+    rebuild_list((MemoDlg *)data);
+}
+
+static void on_clear_filter(GtkButton *b, gpointer data) {
+    (void)b;
+    MemoDlg *d = (MemoDlg *)data;
+    gtk_entry_set_text(GTK_ENTRY(d->e_search), "");
+    gtk_entry_set_text(GTK_ENTRY(d->e_from), "");
+    gtk_entry_set_text(GTK_ENTRY(d->e_to), "");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->c_sort), MEMO_SORT_UPDATED);
+    rebuild_list(d);
+}
+
+static void collect_filter(MemoDlg *d, MemoFilter *f) {
+    memset(f, 0, sizeof(*f));
+    f->keyword = gtk_entry_get_text(GTK_ENTRY(d->e_search));
+    f->created_from = gtk_entry_get_text(GTK_ENTRY(d->e_from));
+    f->created_to = gtk_entry_get_text(GTK_ENTRY(d->e_to));
+    f->sort = gtk_combo_box_get_active(GTK_COMBO_BOX(d->c_sort));
+    if (f->sort < 0) f->sort = MEMO_SORT_UPDATED;
+}
+
 static void rebuild_list(MemoDlg *d) {
     clear_box(d->list);
-    memo_reload_if_changed(d->ms);
-    const char *kw = gtk_entry_get_text(GTK_ENTRY(d->e_search));
-    char *kwf = kw && kw[0] ? g_utf8_casefold(kw, -1) : NULL;
-
-    /* 按 updated 降序（ISO 时间戳可直接字典序比较） */
-    int n = memo_count(d->ms);
-    int *idx = g_new0(int, n > 0 ? n : 1);
-    for (int i = 0; i < n; i++) idx[i] = i;
-    for (int i = 0; i < n; i++)
-        for (int j = i + 1; j < n; j++) {
-            const MemoItem *a = memo_get(d->ms, idx[i]);
-            const MemoItem *b = memo_get(d->ms, idx[j]);
-            if (strcmp(b->updated, a->updated) > 0) {
-                int t = idx[i]; idx[i] = idx[j]; idx[j] = t;
-            }
-        }
+    MemoFilter f;
+    collect_filter(d, &f);
+    int n = 0;
+    int *idx = memo_sorted_indices(d->ms, &f, &n);
+    const char *kw = f.keyword;
 
     int shown = 0;
     for (int k = 0; k < n; k++) {
         const MemoItem *it = memo_get(d->ms, idx[k]);
-        if (kwf) {
-            char *t = g_utf8_casefold(it->title, -1);
-            char *c = g_utf8_casefold(it->content ? it->content : "", -1);
-            gboolean hit = (t && strstr(t, kwf)) || (c && strstr(c, kwf));
-            g_free(t); g_free(c);
-            if (!hit) continue;
-        }
         shown++;
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         gtk_widget_set_name(row, "tdrow");
@@ -220,14 +229,14 @@ static void rebuild_list(MemoDlg *d) {
         g_object_set_data_full(G_OBJECT(b), "mid", g_strdup(it->id), g_free);
         g_signal_connect(b, "clicked", G_CALLBACK(on_row_click), d);
         gtk_box_pack_start(GTK_BOX(row), b, FALSE, FALSE, 0);
-        GtkWidget *tm = gtk_label_new(it->updated[0] ? it->updated : it->created);
+        const char *show_time = (f.sort == MEMO_SORT_CREATED) ? it->created : it->updated;
+        GtkWidget *tm = gtk_label_new(show_time[0] ? show_time : it->created);
         gtk_widget_set_name(tm, "tdhint");
         gtk_label_set_xalign(GTK_LABEL(tm), 0.0);
         gtk_box_pack_start(GTK_BOX(row), tm, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(d->list), row, FALSE, FALSE, 2);
         g_free(label);
     }
-    g_free(kwf);
     g_free(idx);
     if (shown == 0) {
         GtkWidget *empty = gtk_label_new(
@@ -298,10 +307,36 @@ static gboolean on_body_focus_out(GtkWidget *w, GdkEvent *e, gpointer data) {
 
 /* ---------- 导出 ---------- */
 
+static GtkWidget *export_row(GtkWidget *box, const char *label, GtkWidget *field) {
+    GtkWidget *r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *l = gtk_label_new(label);
+    gtk_widget_set_size_request(l, 68, -1);
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0);
+    gtk_box_pack_start(GTK_BOX(r), l, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(r), field, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), r, FALSE, FALSE, 0);
+    return r;
+}
+
+static GtkWidget *export_date_pair(GtkWidget **e_from, GtkWidget **e_to,
+                                   const char *ph_from, const char *ph_to) {
+    GtkWidget *r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    *e_from = gtk_entry_new();
+    *e_to = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(*e_from), ph_from);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(*e_to), ph_to);
+    gtk_box_pack_start(GTK_BOX(r), *e_from, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(r), *e_to, TRUE, TRUE, 0);
+    return r;
+}
+
 static void on_export(GtkButton *b, gpointer data) {
     (void)b;
     MemoDlg *d = (MemoDlg *)data;
     flush_save(d);
+    MemoFilter base;
+    collect_filter(d, &base);
+
     GtkWidget *dlg = gtk_dialog_new_with_buttons("导出备忘录",
         GTK_WINDOW(d->win), GTK_DIALOG_MODAL,
         "取消", GTK_RESPONSE_CANCEL, "导出…", GTK_RESPONSE_OK, NULL);
@@ -309,38 +344,70 @@ static void on_export(GtkButton *b, gpointer data) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_container_set_border_width(GTK_CONTAINER(box), 14);
     gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), box);
+
     GtkWidget *fmt = gtk_combo_box_text_new();
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt), "Markdown (.md)");
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt), "JSON (.json)");
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt), "纯文本 (.txt)");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(fmt), "CSV (.csv)");
     gtk_combo_box_set_active(GTK_COMBO_BOX(fmt), 0);
-    GtkWidget *r1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_pack_start(GTK_BOX(r1), gtk_label_new("文件格式"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(r1), fmt, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(box), r1, FALSE, FALSE, 0);
+    export_row(box, "文件格式", fmt);
+
     GtkWidget *ekw = gtk_entry_new();
-    gtk_entry_set_text(GTK_ENTRY(ekw), gtk_entry_get_text(GTK_ENTRY(d->e_search)));
-    gtk_entry_set_placeholder_text(GTK_ENTRY(ekw), "关键词留空 = 导出全部");
-    GtkWidget *r2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_pack_start(GTK_BOX(r2), gtk_label_new("关键词过滤"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(r2), ekw, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(box), r2, FALSE, FALSE, 0);
+    gtk_entry_set_text(GTK_ENTRY(ekw), base.keyword ? base.keyword : "");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(ekw), "留空 = 不限关键词");
+    export_row(box, "关键词", ekw);
+
+    GtkWidget *cf, *ct, *uf, *ut;
+    export_row(box, "创建日期", export_date_pair(&cf, &ct,
+        "起始 YYYY-MM-DD", "截止 YYYY-MM-DD"));
+    gtk_entry_set_text(GTK_ENTRY(cf), base.created_from ? base.created_from : "");
+    gtk_entry_set_text(GTK_ENTRY(ct), base.created_to ? base.created_to : "");
+    export_row(box, "修改日期", export_date_pair(&uf, &ut,
+        "起始 YYYY-MM-DD", "截止 YYYY-MM-DD"));
+
+    GtkWidget *sort = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sort), "按修改时间倒序");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sort), "按创建时间倒序");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sort), "按标题升序");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(sort), CLAMP(base.sort, 0, 2));
+    export_row(box, "排序", sort);
+
+    GtkWidget *hint = gtk_label_new("默认继承左栏搜索条件，可在此调整；留空表示不限");
+    gtk_widget_set_name(hint, "tdhint");
+    gtk_label_set_xalign(GTK_LABEL(hint), 0.0);
+    gtk_box_pack_start(GTK_BOX(box), hint, FALSE, FALSE, 0);
+
     gtk_widget_show_all(dlg);
     int resp = gtk_dialog_run(GTK_DIALOG(dlg));
-    int fmt_i = gtk_combo_box_get_active(GTK_COMBO_BOX(fmt));
     char *kw = g_strdup(gtk_entry_get_text(GTK_ENTRY(ekw)));
+    char *cfs = g_strdup(gtk_entry_get_text(GTK_ENTRY(cf)));
+    char *cts = g_strdup(gtk_entry_get_text(GTK_ENTRY(ct)));
+    char *ufs = g_strdup(gtk_entry_get_text(GTK_ENTRY(uf)));
+    char *uts = g_strdup(gtk_entry_get_text(GTK_ENTRY(ut)));
+    MemoFilter f = {0};
+    f.keyword = kw;
+    f.created_from = cfs;
+    f.created_to = cts;
+    f.updated_from = ufs;
+    f.updated_to = uts;
+    f.sort = gtk_combo_box_get_active(GTK_COMBO_BOX(sort));
+    int fmt_i = gtk_combo_box_get_active(GTK_COMBO_BOX(fmt));
     gtk_widget_destroy(dlg);
-    if (resp != GTK_RESPONSE_OK) { g_free(kw); return; }
+    if (resp != GTK_RESPONSE_OK) {
+        g_free(kw); g_free(cfs); g_free(cts); g_free(ufs); g_free(uts);
+        return;
+    }
 
-    static const char *exts[] = {"md", "json", "txt"};
+    static const char *exts[] = {"md", "json", "txt", "csv"};
     char *stamp = export_date_stamp();
     char *def = g_strdup_printf("luntib-memos-%s.%s",
-                                stamp ? stamp : "export", exts[CLAMP(fmt_i, 0, 2)]);
+                                stamp ? stamp : "export", exts[CLAMP(fmt_i, 0, 3)]);
     char *path = export_choose_path(GTK_WINDOW(d->win), "保存导出的备忘录", def);
     g_free(def); g_free(stamp);
     if (path) {
-        char *content = memo_export(d->ms, kw && kw[0] ? kw : NULL,
-                                    (MemoExportFormat)CLAMP(fmt_i, 0, 2));
+        char *content = memo_export_filtered(d->ms, &f,
+                                             (MemoExportFormat)CLAMP(fmt_i, 0, 3));
         if (export_write_file(path, content, d->win)) {
             char msg[256];
             snprintf(msg, sizeof(msg), "已导出备忘录到：%s", path);
@@ -349,7 +416,7 @@ static void on_export(GtkButton *b, gpointer data) {
         g_free(content);
         g_free(path);
     }
-    g_free(kw);
+    g_free(kw); g_free(cfs); g_free(cts); g_free(ufs); g_free(uts);
 }
 
 static gboolean on_win_delete(GtkWidget *w, GdkEvent *e, gpointer data) {
@@ -393,7 +460,7 @@ MemoDlg *memodlg_create(MemoStore *ms) {
 
     GtkWidget *be = gtk_button_new_with_label("导出…");
     gtk_widget_set_name(be, "mini");
-    gtk_widget_set_tooltip_text(be, "按关键词与格式导出备忘录");
+    gtk_widget_set_tooltip_text(be, "按关键词、创建/修改日期与排序筛选后导出备忘录");
     g_signal_connect(be, "clicked", G_CALLBACK(on_export), d);
     gtk_box_pack_end(GTK_BOX(top), be, FALSE, FALSE, 0);
 
@@ -423,6 +490,36 @@ MemoDlg *memodlg_create(MemoStore *ms) {
     gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_search), "搜索标题 / 正文…");
     g_signal_connect(d->e_search, "changed", G_CALLBACK(on_search_changed), d);
     gtk_box_pack_start(GTK_BOX(left), d->e_search, FALSE, FALSE, 0);
+
+    /* 创建时间范围筛选（YYYY-MM-DD，含当天），与导出共用 MemoFilter */
+    GtkWidget *dates = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    d->e_from = gtk_entry_new();
+    d->e_to = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_from), "创建起 YYYY-MM-DD");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_to), "创建止 YYYY-MM-DD");
+    gtk_entry_set_width_chars(GTK_ENTRY(d->e_from), 10);
+    gtk_entry_set_width_chars(GTK_ENTRY(d->e_to), 10);
+    g_signal_connect(d->e_from, "changed", G_CALLBACK(on_search_changed), d);
+    g_signal_connect(d->e_to, "changed", G_CALLBACK(on_search_changed), d);
+    gtk_box_pack_start(GTK_BOX(dates), d->e_from, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(dates), d->e_to, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(left), dates, FALSE, FALSE, 0);
+
+    GtkWidget *sortrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    d->c_sort = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->c_sort), "修改时间倒序");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->c_sort), "创建时间倒序");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->c_sort), "标题升序");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->c_sort), MEMO_SORT_UPDATED);
+    g_signal_connect(d->c_sort, "changed", G_CALLBACK(on_sort_changed), d);
+    GtkWidget *b_clear = gtk_button_new_with_label("清除");
+    gtk_widget_set_name(b_clear, "mini");
+    gtk_widget_set_tooltip_text(b_clear, "清除关键字、日期筛选并恢复默认排序");
+    g_signal_connect(b_clear, "clicked", G_CALLBACK(on_clear_filter), d);
+    gtk_box_pack_start(GTK_BOX(sortrow), d->c_sort, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(sortrow), b_clear, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(left), sortrow, FALSE, FALSE, 0);
+
     GtkWidget *lsw = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(lsw),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

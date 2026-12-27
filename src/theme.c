@@ -565,5 +565,12 @@ char *theme_make_widget_css_alpha(const Theme *t, gboolean composited, double op
         t->ink, C_RED, t->ink3,
         C_BLUE, C_PURPLE,
         C_RED, t->ink3);
+    /* 行首圆形「⇄」交换图标：与圆形小图标风格一致 */
+    g_string_append_printf(s,
+        "button#wcardswapbtn { background: %s; border: 1px solid %s;"
+        "  border-radius: 50%%; box-shadow: none; padding: 0;"
+        "  min-width: 16px; min-height: 16px; font-size: 11px; color: %s; }\n"
+        "button#wcardswapbtn:hover { background: %s; color: %s; }\n",
+        t->card, t->line, C_RED, t->card2, C_RED);
     return g_string_free(s, FALSE);
 }

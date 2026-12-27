@@ -51,6 +51,54 @@ static GtkWidget *find_by_name(GtkWidget *w, const char *name) {
     return NULL;
 }
 
+static GtkWidget *find_entry_by_placeholder(GtkWidget *w, const char *ph) {
+    if (!w) return NULL;
+    if (GTK_IS_ENTRY(w)) {
+        const char *p = gtk_entry_get_placeholder_text(GTK_ENTRY(w));
+        if (p && strstr(p, ph)) return w;
+    }
+    if (GTK_IS_CONTAINER(w)) {
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList *l = ch; l; l = l->next) {
+            GtkWidget *r = find_entry_by_placeholder(GTK_WIDGET(l->data), ph);
+            if (r) { g_list_free(ch); return r; }
+        }
+        g_list_free(ch);
+    }
+    return NULL;
+}
+
+static GtkWidget *find_text_label(GtkWidget *w, const char *txt) {
+    if (!w) return NULL;
+    if (GTK_IS_LABEL(w)) {
+        const char *t = gtk_label_get_text(GTK_LABEL(w));
+        if (t && strstr(t, txt)) return w;
+    }
+    if (GTK_IS_CONTAINER(w)) {
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList *l = ch; l; l = l->next) {
+            GtkWidget *r = find_text_label(GTK_WIDGET(l->data), txt);
+            if (r) { g_list_free(ch); return r; }
+        }
+        g_list_free(ch);
+    }
+    return NULL;
+}
+
+static GtkWidget *find_combo(GtkWidget *w) {
+    if (!w) return NULL;
+    if (GTK_IS_COMBO_BOX(w)) return w;
+    if (GTK_IS_CONTAINER(w)) {
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList *l = ch; l; l = l->next) {
+            GtkWidget *r = find_combo(GTK_WIDGET(l->data));
+            if (r) { g_list_free(ch); return r; }
+        }
+        g_list_free(ch);
+    }
+    return NULL;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (!gtk_init_check(&argc, &argv)) {
@@ -70,6 +118,10 @@ int main(int argc, char **argv) {
     CHECK(find_by_label(win, "＋ 新建") && find_by_label(win, "导出…") &&
           find_by_label(win, "删除"), "新建 / 导出 / 删除按钮齐全");
     CHECK(find_by_name(win, "sdroot"), "根容器使用统一主题样式名 sdroot");
+    CHECK(find_entry_by_placeholder(win, "创建起") &&
+          find_entry_by_placeholder(win, "创建止") &&
+          find_combo(win) && find_by_label(win, "清除"),
+          "左栏含创建日期范围、排序与清除筛选控件（v1.12.3）");
 
     /* 点「新建」→ 输入标题与 Markdown 正文 → 触发保存 */
     GtkWidget *bn = find_by_label(win, "＋ 新建");
@@ -97,6 +149,16 @@ int main(int argc, char **argv) {
     GtkWidget *pv = find_by_name(win, "tddetailbody");
     CHECK(pv && strstr(gtk_label_get_label(GTK_LABEL(pv)), "<b>加粗</b>"),
           "Markdown 预览渲染粗体");
+    /* 搜索与清除筛选 */
+    GtkWidget *es = find_entry_by_placeholder(win, "搜索标题");
+    CHECK(es != NULL, "关键词搜索框存在");
+    gtk_entry_set_text(GTK_ENTRY(es), "不存在的关键词");
+    pump(3);
+    CHECK(find_text_label(win, "没有匹配的备忘录"), "关键字搜索即时过滤列表");
+    GtkWidget *bclear = find_by_label(win, "清除");
+    gtk_button_clicked(GTK_BUTTON(bclear));
+    pump(3);
+    CHECK(find_by_label(win, "测试灵感"), "点击「清除」恢复完整列表");
     memodlg_refresh_theme(d, "cyan");
     CHECK(TRUE, "切换主题不崩溃");
     memodlg_destroy(d);

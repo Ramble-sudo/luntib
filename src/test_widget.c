@@ -97,6 +97,29 @@ static GtkWidget *find_by_name(GtkWidget *w, const char *name) {
     return NULL;
 }
 
+/* 计算浮窗最后一个可见内容块底部到窗口底边的空白像素（扣除内边距与边框） */
+static gint widget_blank_tail(GtkWidget *win) {
+    GtkWidget *inner = find_by_name(win, "inner");
+    if (!inner) return -1;
+    GtkAllocation ia, wa;
+    gtk_widget_get_allocation(inner, &ia);
+    gtk_widget_get_allocation(win, &wa);
+    GtkStyleContext *sc = gtk_widget_get_style_context(inner);
+    GtkBorder pad = {0};
+    if (sc) gtk_style_context_get_padding(sc, gtk_style_context_get_state(sc), &pad);
+    gint bottom = ia.y;
+    GList *ch = gtk_container_get_children(GTK_CONTAINER(inner));
+    for (GList *l = ch; l; l = l->next) {
+        GtkWidget *c = GTK_WIDGET(l->data);
+        if (!gtk_widget_get_visible(c)) continue;
+        GtkAllocation a;
+        gtk_widget_get_allocation(c, &a);
+        if (a.y + a.height > bottom) bottom = a.y + a.height;
+    }
+    g_list_free(ch);
+    return wa.height - bottom - pad.bottom - 2;
+}
+
 /* 离屏绘制浮窗并读取底部背景像素 alpha，用于验证透明度即时生效 */
 static double widget_bg_alpha(GtkWidget *win) {
     GtkAllocation a;
@@ -1036,6 +1059,22 @@ int main(int argc, char **argv) {
         pump();
         gtk_window_get_size(GTK_WINDOW(wa), &ww, &hh);
         CHECK(ABS(hh - hh0) <= 2, "自动贴合下连续刷新高度稳定");
+        /* v1.12.3 回归：measure_height_for_width 必须计入 box child padding，
+         * 使自动贴合高度与 GTK 真实内容高度一致，提示语下方不再留空白。 */
+        gint tail = widget_blank_tail(wa);
+        printf("     内容末端空白: %dpx（窗口 %d）\n", tail, hh);
+        CHECK(ABS(tail) <= 6, "自动贴合后提示语下方无多余空白");
+        /* 多行藏文提示语预览时同样精确贴合，不裁切末行也不留白 */
+        widget_preview_quote(wa,
+            "གཞན་ལ་ཕན་པ་སྒྲུབ་སྐབས་རང་ལའང་བདེ་སྐྱིད་འོང་།\n"
+            "ཕན་སེམས་ཀྱིས་བྱ་བ་གང་བསྒྲུབས་ཀྱང་དོན་སྙིང་ལྡན་པར་འགྱུར།\n"
+            "ཤིང་ཐག་པ་གཅིག་ལ་རྟེན་ནས་ཚམས་མི་ཐུབ་ལ།\n"
+            "ཤིང་ཕུང་མཉམ་དུ་བསྒྲིགས་ན་ཆུ་ལེན་ཐུབ།");
+        pump();
+        gtk_window_get_size(GTK_WINDOW(wa), &ww, &hh);
+        tail = widget_blank_tail(wa);
+        printf("     多行藏文预览: 末端空白 %dpx / 窗口 %d\n", tail, hh);
+        CHECK(ABS(tail) <= 6, "多行藏文提示语下仍精确贴合，无下方空白或末行裁切");
         gtk_widget_destroy(wa);
     }
 
@@ -1551,22 +1590,33 @@ int main(int argc, char **argv) {
         widget_refresh(wt);   /* show_all 会重新显示隐藏组件，刷新纠正一次 */
         pump();
         GtkWidget *hdr = find_by_name(wt, "wtodohdrbtn");
+        GtkWidget *swp = find_by_name(wt, "wcardswapbtn");
         GtkWidget *ts = find_by_name(wt, "wtodos");
         GtkWidget *mbs = find_by_name(wt, "wmemos");
-        CHECK(hdr && ts && mbs, "切换标题按钮、待办组件与备忘录组件齐全");
-        if (hdr && ts && mbs) {
+        CHECK(hdr && swp && ts && mbs, "行首交换图标、标题按钮、待办与备忘录组件齐全");
+        if (hdr && swp && ts && mbs) {
+            GtkAllocation sa, ha;
+            gtk_widget_get_allocation(swp, &sa);
+            gtk_widget_get_allocation(hdr, &ha);
+            CHECK(sa.x < ha.x, "「⇄」交换图标位于标题行行首（标题文字左侧）");
+            CHECK(strcmp(gtk_button_get_label(GTK_BUTTON(hdr)), "今日待办") == 0,
+                  "标题文字不再重复带 ⇄ 符号");
             CHECK(gtk_widget_get_visible(ts) && !gtk_widget_get_visible(mbs),
                   "初始显示待办事项组件、隐藏备忘录组件");
-            gtk_button_clicked(GTK_BUTTON(hdr));
+            gtk_button_clicked(GTK_BUTTON(swp));
             pump();
             CHECK(!gtk_widget_get_visible(ts) && gtk_widget_get_visible(mbs),
-                  "点一下标题切换到备忘录组件");
+                  "点一下行首交换图标切换到备忘录组件");
             GtkWidget *entry = find_by_name(mbs, "wtodotitle");
             CHECK(entry != NULL, "备忘录组件渲染出条目按钮");
-            gtk_button_clicked(GTK_BUTTON(hdr));
+            gtk_button_clicked(GTK_BUTTON(swp));
             pump();
             CHECK(gtk_widget_get_visible(ts) && !gtk_widget_get_visible(mbs),
                   "再点一下切回待办事项组件");
+            gtk_button_clicked(GTK_BUTTON(hdr));
+            pump();
+            CHECK(!gtk_widget_get_visible(ts) && gtk_widget_get_visible(mbs),
+                  "点击标题文字同样可切换");
         }
         gtk_widget_destroy(wt);
         char *mp = memo_default_path();

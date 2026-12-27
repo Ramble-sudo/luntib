@@ -130,6 +130,84 @@ int main(void) {
     CHECK(memo_remove(ms, mid1) && memo_count(ms) == 1, "删除条目");
     memo_free(ms);
 
+    printf("\n[4] 备忘录按关键字/创建时间/修改时间搜索与筛选导出（v1.12.3）\n");
+    {
+        char *fpath = test_tmp_path("luntib-test-memo-filter.json");
+        const char *data =
+            "{\"next\":4,\"items\":["
+            "{\"id\":\"1\",\"title\":\"甲 灵感\",\"created\":\"2026-12-20T10:00:00\","
+            "\"updated\":\"2026-12-25T10:00:00\",\"content\":\"# 正文A\\n**重要** 的想法\"},"
+            "{\"id\":\"2\",\"title\":\"乙 计划\",\"created\":\"2026-12-24T09:00:00\","
+            "\"updated\":\"2026-12-24T09:00:00\",\"content\":\"计划, 含逗号\\n\\\"引号\\\"\"},"
+            "{\"id\":\"3\",\"title\":\"丙 灵感\",\"created\":\"2026-12-27T08:00:00\","
+            "\"updated\":\"2026-12-27T09:00:00\",\"content\":\"关键字在正文\"}"
+            "]}";
+        g_file_set_contents(fpath, data, -1, NULL);
+        MemoStore *fs = memo_new(fpath);
+        CHECK(memo_count(fs) == 3, "载入 3 条带不同创建/修改时间的备忘录");
+        CHECK(memo_get(fs, 0)->content && strstr(memo_get(fs, 0)->content, "**重要**") &&
+              memo_get(fs, 2)->content && strstr(memo_get(fs, 2)->content, "关键字在正文"),
+              "重启后 Markdown 正文完整保留（json_parse_ref + json_unescape）");
+
+        MemoFilter f = {0};
+        f.sort = MEMO_SORT_UPDATED;
+        f.keyword = "灵感";
+        int n = 0;
+        int *idx = memo_sorted_indices(fs, &f, &n);
+        CHECK(n == 2 && strcmp(memo_get(fs, idx[0])->id, "3") == 0 &&
+              strcmp(memo_get(fs, idx[1])->id, "1") == 0,
+              "关键字搜索命中 2 条并按修改时间倒序");
+        g_free(idx);
+
+        memset(&f, 0, sizeof(f));
+        f.sort = MEMO_SORT_CREATED;
+        f.created_from = "2026-12-24";
+        f.created_to = "2026-12-26";
+        idx = memo_sorted_indices(fs, &f, &n);
+        CHECK(n == 1 && strcmp(memo_get(fs, idx[0])->id, "2") == 0,
+              "创建日期区间（含首尾）只命中 12-24 的条目");
+        g_free(idx);
+
+        memset(&f, 0, sizeof(f));
+        f.sort = MEMO_SORT_CREATED;
+        f.keyword = "关键字";
+        f.created_from = "2026-12-26";
+        idx = memo_sorted_indices(fs, &f, &n);
+        CHECK(n == 1 && strcmp(memo_get(fs, idx[0])->id, "3") == 0,
+              "关键字 + 创建起始日期组合筛选生效");
+
+        char *md = memo_export_filtered(fs, &f, MEMO_EXPORT_MD);
+        CHECK(md && strstr(md, "共 1 条") && strstr(md, "丙 灵感") &&
+              !strstr(md, "甲 灵感"), "筛选结果与 Markdown 导出一致");
+        g_free(md);
+
+        memset(&f, 0, sizeof(f));
+        f.sort = MEMO_SORT_TITLE;
+        f.updated_from = "2026-12-25";
+        idx = memo_sorted_indices(fs, &f, &n);
+        CHECK(n == 2 && strcmp(memo_get(fs, idx[0])->id, "3") == 0,
+              "修改时间区间筛选 + 标题升序可用");
+        g_free(idx);
+
+        memset(&f, 0, sizeof(f));
+        f.sort = MEMO_SORT_UPDATED;
+        char *csv = memo_export_filtered(fs, &f, MEMO_EXPORT_CSV);
+        CHECK(csv && g_str_has_prefix(csv, "\xEF\xBB\xBF") &&
+              strstr(csv, "ID,标题,创建时间,修改时间,正文(Markdown)") &&
+              strstr(csv, "\"计划, 含逗号\n\"\"引号\"\"\""),
+              "CSV 导出带 UTF-8 BOM 且正确转义逗号/换行/引号");
+        g_free(csv);
+
+        char *js = memo_export_filtered(fs, &f, MEMO_EXPORT_JSON);
+        Json *jp = js ? json_parse(js, NULL, 0) : NULL;
+        CHECK(jp && json_len(json_get(jp, "items")) == 3, "JSON 全量导出合法");
+        json_free(jp); g_free(js);
+
+        memo_free(fs);
+        g_unlink(fpath);
+        g_free(fpath);
+    }
+
     g_unlink(qpath); g_unlink(tpath); g_unlink(mpath);
     g_free(qpath); g_free(tpath); g_free(mpath);
     printf("\n%s：%d 项失败\n", g_fail ? "失败" : "全部通过", g_fail);
