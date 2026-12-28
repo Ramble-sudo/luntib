@@ -93,6 +93,24 @@ static void click(GtkWidget *b) {
     g_signal_emit_by_name(b, "clicked");
 }
 
+/* 判断控件是否完整落在窗口内容区内（用于验证保存按钮没有被裁切） */
+static gboolean inside_content(GtkWidget *w, GtkWidget *content) {
+    if (!w || !content || !gtk_widget_get_mapped(w) || !gtk_widget_get_mapped(content))
+        return FALSE;
+    GdkWindow *ww = gtk_widget_get_window(w);
+    GdkWindow *cw = gtk_widget_get_window(content);
+    if (!ww || !cw) return FALSE;
+    int wx, wy, cx, cy;
+    gdk_window_get_origin(ww, &wx, &wy);
+    gdk_window_get_origin(cw, &cx, &cy);
+    GtkAllocation a, ca;
+    gtk_widget_get_allocation(w, &a);
+    gtk_widget_get_allocation(content, &ca);
+    return wx >= cx - 2 && wy >= cy - 2 &&
+           wx + a.width <= cx + ca.width + 2 &&
+           wy + a.height <= cy + ca.height + 2;
+}
+
 /* 从统计标签「共 N 项 · 完成 X 项 · 未完成 Y 项」里取总数 */
 static int parse_total(const char *s) {
     if (!s) return -1;
@@ -153,16 +171,9 @@ int main(int argc, char **argv) {
     GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
     gtk_text_buffer_set_text(tb,
         "# 周报\n\n- 完成 A\n- 进行中 B\n\n> 引用一句\n\n`代码` 与 **粗体**", -1);
-    /* 按按钮文本「保存」定位保存按钮 */
-    GtkWidget *btn_save = NULL;
-    GList *btns = NULL;
-    collect_name(win, "mini", &btns);
-    for (GList *i = btns; i; i = i->next) {
-        const char *lab = gtk_button_get_label(GTK_BUTTON(i->data));
-        if (lab && strcmp(lab, "保存") == 0) { btn_save = GTK_WIDGET(i->data); break; }
-    }
-    g_list_free(btns);
-    CHECK(btn_save != NULL, "找到「保存」按钮");
+    /* 保存按钮固定可见、命名 tdsave */
+    GtkWidget *btn_save = find_named(win, "tdsave");
+    CHECK(btn_save != NULL, "找到固定可见的「保存」按钮（tdsave）");
     if (btn_save) { click(btn_save); pump(4); }
 
     char *jp = g_build_filename(cfg, "luntib", "todos.json", NULL);
@@ -610,6 +621,49 @@ int main(int argc, char **argv) {
             gtk_widget_hide(wd);
             pump(3);
         }
+    }
+
+    printf("\n[10] 保存按钮始终可见 + 左侧快速添加\n");
+    {
+        GtkWidget *save = find_named(win, "tdsave");
+        GtkWidget *form_sw = find_named(win, "tdformsw");
+        GtkWidget *q = find_named(win, "tdquick");
+        GtkWidget *qadd = find_named(win, "tdquickadd");
+        CHECK(save && form_sw && q && qadd,
+              "右侧表单滚动区、固定保存按钮与快速添加栏齐全");
+        GtkWidget *content = gtk_bin_get_child(GTK_BIN(win));
+        /* 把窗口压到较矮尺寸，验证保存按钮仍不被裁掉 */
+        gtk_window_resize(GTK_WINDOW(win), 780, 460);
+        pump(10);
+        CHECK(inside_content(save, content),
+              "窗口缩至 460px 高时「保存」按钮仍完整可见");
+        gtk_window_resize(GTK_WINDOW(win), 860, 620);
+        pump(6);
+
+        /* 快速添加：回车即建一条当日待办 */
+        /* 当前对话框查看日为 2026-12-18，快速添加应落在该日 */
+        const char *view_date = "2026-12-18";
+        gtk_entry_set_text(GTK_ENTRY(q), "快速记一件事");
+        g_signal_emit_by_name(q, "activate");
+        pump(6);
+        TodoStore *ts = todo_new(todo_default_path());
+        int found = 0;
+        char qid[24] = "";
+        for (int i = 0; i < todo_count(ts); i++) {
+            const TodoItem *it = todo_get(ts, i);
+            if (it && strcmp(it->title, "快速记一件事") == 0) {
+                found++;
+                snprintf(qid, sizeof(qid), "%s", it->id);
+                CHECK(strcmp(it->date, view_date) == 0 && it->type == TODO_DAILY,
+                      "快速添加创建当前查看日期的当日待办");
+            }
+        }
+        CHECK(found == 1, "快速添加写入一条待办");
+        CHECK(strcmp(gtk_entry_get_text(GTK_ENTRY(q)), "") == 0,
+              "快速添加后输入框自动清空");
+        if (qid[0]) todo_remove(ts, qid);
+        todo_free(ts);
+        pump(4);
     }
 
     g_free(jp);

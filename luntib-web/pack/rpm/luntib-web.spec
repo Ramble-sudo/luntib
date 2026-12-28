@@ -1,5 +1,8 @@
+* Mon Dec 28 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.7-1
+- 跟随桌面版同步版本号，网页版功能无改动。
+
 Name:           luntib-web
-Version:        1.12.6
+Version:        1.12.7
 Release:        1%{?dist}
 Summary:        Browser-based offline lunar & Tibetan calendar
 BuildArch:      noarch

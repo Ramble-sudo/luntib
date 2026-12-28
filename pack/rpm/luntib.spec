@@ -1,5 +1,9 @@
+* Mon Dec 28 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.7-1
+- 待办事项新增/便捷界面改进：表单可滚动、保存按钮固定可见并突出显示，
+  左侧新增「快速添加」栏（回车即建当日待办），支持 Ctrl+Enter 保存。
+
 Name:           luntib
-Version:        1.12.6
+Version:        1.12.7
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 

@@ -1,3 +1,12 @@
+luntib (1.12.7-1) unstable; urgency=medium
+
+  * 待办事项新增/便捷界面改进：右侧表单改为可滚动、底部固定醒目的「保存」
+    操作条（此前窗口较矮时「保存」按钮被裁切到可视区外）；左侧新增「快速
+    添加」栏，输入标题回车即建当前日期的当日待办；标题栏回车与详述区
+    Ctrl+Enter 亦可保存。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Mon, 28 Dec 2026 16:25:03 +0800
+
 luntib (1.12.6-1) unstable; urgency=medium
 
   * 浮窗备忘录改为只显示最近改动的备忘录名称（不再拼接正文摘要，避免长内容

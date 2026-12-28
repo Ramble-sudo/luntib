@@ -481,6 +481,23 @@ char *theme_make_dialog_css_scale(const Theme *t, double check_scale) {
         "#catpreview { font-size: 12px; color: %s; }\n"
         "#catdlgpreview { font-size: 14px; font-weight: bold; }\n",
         t->card, t->line, t->ink2);
+    /* 待办便捷新增栏与主「保存」按钮：保存键固定可见且视觉突出 */
+    g_string_append_printf(s,
+        "#tdquickbar { background: %s; border: 1px solid %s;"
+        "  border-radius: 6px; padding: 3px 5px; }\n"
+        "entry#tdquick { min-height: 24px; font-size: 12px; }\n"
+        "scrolledwindow#tdformsw { background: transparent; border: none; }\n"
+        "box#tdformactions { border-top: 1px solid %s; padding-top: 4px; }\n"
+        "button#tdsave { background: %s; border: 1px solid %s;"
+        "  border-radius: 6px; box-shadow: none; padding: 4px 16px;"
+        "  font-size: 12.5px; font-weight: bold; color: #ffffff; min-height: 28px; }\n"
+        "button#tdsave:hover { background: %s; border-color: %s; }\n"
+        "button#tdquickadd { background: %s; border: 1px solid %s;"
+        "  border-radius: 6px; box-shadow: none; padding: 2px 9px;"
+        "  font-size: 11.5px; color: %s; min-height: 18px; }\n"
+        "button#tdquickadd:hover { background: %s; border-color: %s; }\n",
+        t->card, t->line, t->line, C_RED, C_RED, "#8f2b1f", "#8f2b1f",
+        t->card2, t->line, t->ink, t->paper2, C_GOLD);
     return g_string_free(s, FALSE);
 }
 

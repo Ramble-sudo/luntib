@@ -4,15 +4,16 @@
  *   ┌──────────────────────────────────────────────────────────────┐
  *   │ [‹ 前一天]  2026-12-18 周五  [后一天 ›]  [今天]   共 3 项 完成 1 │
  *   ├───────────────────────────────┬──────────────────────────────┤
- *   │ [ ] 写周报          [编辑][删] │ 新建待办                      │
- *   │      给本周工作收个尾          │ 标题 [__________________]     │
+ *   │ [快速添加: 标题…][＋ 添加]     │ 新建待办（表单区可滚动）      │
+ *   │ [ ] 写周报          [编辑][删] │ 标题 [__________________]     │
  *   │      给本周工作收个尾          │ 概要 [__________________]     │
  *   │ [✓] 买菜            [编辑][删] │ 日期 [2026-12-18] [今天][明天]│
  *   │      …                        │ 详述（支持 Markdown）         │
  *   │                               │ ┌──────────────────────────┐  │
  *   │                               │ │ # 小标题                 │  │
  *   │                               │ └──────────────────────────┘  │
- *   │                               │              [保存] [取消]   │
+ *   │                               ├──────────────────────────────┤
+ *   │                               │ [取消编辑]         [ 保 存 ]  │
  *   ├───────────────────────────────┴──────────────────────────────┤
  *   │ 状态文字                                    配置文件：…      │
  *   └──────────────────────────────────────────────────────────────┘
@@ -68,7 +69,9 @@ struct TodoDlg {
 
     GtkWidget *date_label;
     GtkWidget *count_label;
+    GtkWidget *e_quick, *btn_quick_add;  /* 左侧「快速添加」便捷栏 */
     GtkWidget *list;         /* 待办清单容器 */
+    GtkWidget *form_sw;      /* 右侧表单滚动区，保证底部保存条始终可见 */
     GtkWidget *form_title;
     GtkWidget *e_title, *e_summary, *e_detail, *e_date;
     GtkWidget *cb_type;        /* 任务类型下拉 */
@@ -947,7 +950,7 @@ static void rebuild_list(TodoDlg *d) {
     if (arr->len == 0) {
         const char *msg = (d->keyword[0] || d->filter_type >= 0 || d->filter_done >= 0)
             ? "当前范围内没有符合条件的待办。可调整搜索关键字或过滤条件。"
-            : "当前范围内还没有待办。在右侧填标题和概要，点「保存」即可添加。";
+            : "当前范围内还没有待办。可在上方快速添加，或在右侧填表单后点「保存」。";
         GtkWidget *em = gtk_label_new(msg);
         gtk_widget_set_name(em, "tdempty");
         gtk_label_set_xalign(GTK_LABEL(em), 0.0);
@@ -1131,7 +1134,8 @@ static void clear_form(TodoDlg *d) {
     gtk_text_buffer_set_text(tb, "", -1);
     gtk_button_set_label(GTK_BUTTON(d->btn_save), "保存");
     gtk_widget_set_visible(d->btn_cancel, FALSE);
-    gtk_label_set_text(GTK_LABEL(d->status), "所有修改即时保存");
+    gtk_label_set_text(GTK_LABEL(d->status),
+        "填好标题后点「保存」；标题栏回车或 Ctrl+Enter 也可保存");
     sync_form_type(d);
 }
 
@@ -1529,6 +1533,59 @@ static void on_cancel_edit(GtkButton *b, gpointer data) {
     gtk_label_set_text(GTK_LABEL(d->status), "已取消编辑");
 }
 
+/* 左侧「快速添加」：输入标题 + 回车（或点＋添加）即刻建一条当日任务，
+ * 不需要填写类型/日期/详述；需要更多字段时仍可用右侧完整表单。 */
+static void quick_add(TodoDlg *d) {
+    if (!d || !d->e_quick) return;
+    const char *raw = gtk_entry_get_text(GTK_ENTRY(d->e_quick));
+    char t[256];
+    todo_oneline(raw, t, sizeof(t));
+    if (!t[0]) {
+        gtk_label_set_text(GTK_LABEL(d->status), "请输入待办标题");
+        gtk_widget_grab_focus(d->e_quick);
+        return;
+    }
+    TodoExtra x;
+    todo_extra_default(&x);
+    x.type = TODO_DAILY;
+    snprintf(x.date, sizeof(x.date), "%s", d->date);
+    char *id = todo_add_full(d->store, t, "", "", &x);
+    if (!id) {
+        gtk_label_set_text(GTK_LABEL(d->status), "快速添加失败");
+        return;
+    }
+    g_free(id);
+    char msg[420];
+    snprintf(msg, sizeof(msg), "已快速添加「%s」到 %s，可在右侧表单补充概要与详述",
+             t, d->date);
+    gtk_label_set_text(GTK_LABEL(d->status), msg);
+    gtk_entry_set_text(GTK_ENTRY(d->e_quick), "");
+    rebuild_list(d);
+    update_header(d);
+    if (d->changed_cb) d->changed_cb(d->cb_data);
+    gtk_widget_grab_focus(d->e_quick);
+}
+
+static void on_quick_add(GtkButton *b, gpointer data) {
+    (void)b;
+    quick_add((TodoDlg *)data);
+}
+
+static void on_quick_activate(GtkEntry *e, gpointer data) {
+    (void)e;
+    quick_add((TodoDlg *)data);
+}
+
+/* 详述区 Ctrl+Enter 保存（Enter 仍用于换行） */
+static gboolean on_detail_key(GtkWidget *w, GdkEventKey *ev, gpointer data) {
+    if (ev->state & GDK_CONTROL_MASK && (ev->keyval == GDK_KEY_Return ||
+                                         ev->keyval == GDK_KEY_KP_Enter)) {
+        on_save(NULL, data);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer data) {
     (void)e; (void)data;
     gtk_widget_hide(w);
@@ -1678,7 +1735,7 @@ TodoDlg *tododlg_create(TodoStore *store,
     d->win = win;
     apply_css(d, theme_by_id(theme_saved_id()));
     gtk_window_set_title(GTK_WINDOW(win), "待办事项");
-    gtk_window_set_default_size(GTK_WINDOW(win), 780, 560);
+    gtk_window_set_default_size(GTK_WINDOW(win), 860, 620);
     gtk_window_set_resizable(GTK_WINDOW(win), TRUE);
     gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
     gtk_window_set_icon_name(GTK_WINDOW(win), "luntib");
@@ -1829,6 +1886,23 @@ TodoDlg *tododlg_create(TodoStore *store,
     gtk_widget_set_name(left, "tdpanel");
     gtk_box_pack_start(GTK_BOX(body), left, TRUE, TRUE, 0);
 
+    /* 左侧顶部：快速添加（回车即建当日待办，右侧表单留给精细编辑） */
+    GtkWidget *qrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_name(qrow, "tdquickbar");
+    d->e_quick = gtk_entry_new();
+    gtk_widget_set_name(d->e_quick, "tdquick");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_quick),
+                                   "快速添加：输入标题，回车即建当日待办…");
+    gtk_entry_set_max_length(GTK_ENTRY(d->e_quick), 64);
+    g_signal_connect(d->e_quick, "activate", G_CALLBACK(on_quick_activate), d);
+    gtk_box_pack_start(GTK_BOX(qrow), d->e_quick, TRUE, TRUE, 0);
+    d->btn_quick_add = gtk_button_new_with_label("＋ 添加");
+    gtk_widget_set_name(d->btn_quick_add, "tdquickadd");
+    gtk_widget_set_tooltip_text(d->btn_quick_add, "按当前查看日期立即新建一条当日待办");
+    g_signal_connect(d->btn_quick_add, "clicked", G_CALLBACK(on_quick_add), d);
+    gtk_box_pack_start(GTK_BOX(qrow), d->btn_quick_add, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(left), qrow, FALSE, FALSE, 0);
+
     GtkWidget *lsw = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(lsw),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
@@ -1839,40 +1913,55 @@ TodoDlg *tododlg_create(TodoStore *store,
 
     GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_set_name(right, "tdpanel");
-    gtk_widget_set_size_request(right, 300, -1);
+    gtk_widget_set_size_request(right, 320, -1);
     gtk_box_pack_start(GTK_BOX(body), right, FALSE, FALSE, 0);
+
+    /* 表单内容可滚动；[取消编辑][保存] 固定在滚动区外、始终可见。
+     * 此前表单整列直接塞进 560px 高的窗口，末端的「保存」被裁到可视区外，
+     * 让人误以为「新建待办没有保存按钮」。 */
+    d->form_sw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_widget_set_name(d->form_sw, "tdformsw");
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(d->form_sw),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(d->form_sw), GTK_SHADOW_NONE);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(d->form_sw), 140);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(d->form_sw), FALSE);
+    GtkWidget *form = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_set_name(form, "tdform");
+    gtk_container_add(GTK_CONTAINER(d->form_sw), form);
+    gtk_box_pack_start(GTK_BOX(right), d->form_sw, TRUE, TRUE, 0);
 
     d->form_title = gtk_label_new("新建待办");
     gtk_widget_set_name(d->form_title, "tdformtitle");
     gtk_label_set_xalign(GTK_LABEL(d->form_title), 0.0);
-    gtk_box_pack_start(GTK_BOX(right), d->form_title, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), d->form_title, FALSE, FALSE, 0);
 
     GtkWidget *l1 = gtk_label_new("标题（浮窗列表只显示这一行）");
     gtk_widget_set_name(l1, "tdhint");
     gtk_label_set_xalign(GTK_LABEL(l1), 0.0);
-    gtk_box_pack_start(GTK_BOX(right), l1, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), l1, FALSE, FALSE, 0);
     d->e_title = gtk_entry_new();
     gtk_widget_set_name(d->e_title, "tdform_title");
     gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_title), "例如：写周报");
     gtk_entry_set_max_length(GTK_ENTRY(d->e_title), 64);
     g_signal_connect(d->e_title, "activate", G_CALLBACK(on_save), d);
-    gtk_box_pack_start(GTK_BOX(right), d->e_title, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), d->e_title, FALSE, FALSE, 0);
 
     GtkWidget *l2 = gtk_label_new("概要（悬停浮窗时以提示显示）");
     gtk_widget_set_name(l2, "tdhint");
     gtk_label_set_xalign(GTK_LABEL(l2), 0.0);
-    gtk_box_pack_start(GTK_BOX(right), l2, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), l2, FALSE, FALSE, 0);
     d->e_summary = gtk_entry_new();
     gtk_widget_set_name(d->e_summary, "tdform_summary");
     gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_summary), "一句话说明要做什么");
     gtk_entry_set_max_length(GTK_ENTRY(d->e_summary), 120);
-    gtk_box_pack_start(GTK_BOX(right), d->e_summary, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), d->e_summary, FALSE, FALSE, 0);
 
     /* 任务类型 */
     GtkWidget *lt = gtk_label_new("任务类型");
     gtk_widget_set_name(lt, "tdhint");
     gtk_label_set_xalign(GTK_LABEL(lt), 0.0);
-    gtk_box_pack_start(GTK_BOX(right), lt, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), lt, FALSE, FALSE, 0);
     d->cb_type = gtk_combo_box_text_new();
     gtk_widget_set_name(d->cb_type, "tdtype");
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_type), "daily", "当日任务（当天截止）");
@@ -1880,12 +1969,12 @@ TodoDlg *tododlg_create(TodoStore *store,
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->cb_type), "recurring", "循环任务（每年重复）");
     gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_type), 0);
     g_signal_connect(d->cb_type, "changed", G_CALLBACK(on_type_changed), d);
-    gtk_box_pack_start(GTK_BOX(right), d->cb_type, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), d->cb_type, FALSE, FALSE, 0);
 
     GtkWidget *l3 = gtk_label_new("日期（起始日）；循环任务不用填");
     gtk_widget_set_name(l3, "tdhint");
     gtk_label_set_xalign(GTK_LABEL(l3), 0.0);
-    gtk_box_pack_start(GTK_BOX(right), l3, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), l3, FALSE, FALSE, 0);
     GtkWidget *drow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     d->e_date = gtk_entry_new();
     gtk_widget_set_name(d->e_date, "tdform_date");
@@ -1901,7 +1990,7 @@ TodoDlg *tododlg_create(TodoStore *store,
     gtk_widget_set_name(bm, "mini");
     g_signal_connect(bm, "clicked", G_CALLBACK(on_fill_tomorrow), d);
     gtk_box_pack_start(GTK_BOX(drow), bm, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(right), drow, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), drow, FALSE, FALSE, 0);
 
     /* 当日/长期：截止时刻 */
     d->box_due = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -1915,7 +2004,7 @@ TodoDlg *tododlg_create(TodoStore *store,
     gtk_entry_set_max_length(GTK_ENTRY(d->e_due), 5);
     gtk_entry_set_text(GTK_ENTRY(d->e_due), "17:30");
     gtk_box_pack_start(GTK_BOX(d->box_due), d->e_due, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(right), d->box_due, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), d->box_due, FALSE, FALSE, 0);
 
     /* 长期：终止日 */
     d->box_long = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
@@ -1929,7 +2018,7 @@ TodoDlg *tododlg_create(TodoStore *store,
     gtk_entry_set_max_length(GTK_ENTRY(d->e_end), 10);
     gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_end), "YYYY-MM-DD");
     gtk_box_pack_start(GTK_BOX(d->box_long), d->e_end, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(right), d->box_long, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), d->box_long, FALSE, FALSE, 0);
 
     /* 循环：历法 + 起止月日 */
     d->box_recur = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
@@ -1961,13 +2050,13 @@ TodoDlg *tododlg_create(TodoStore *store,
     gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_to), "止 MM-DD");
     gtk_box_pack_start(GTK_BOX(mrow), d->e_to, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(d->box_recur), mrow, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(right), d->box_recur, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), d->box_recur, FALSE, FALSE, 0);
 
     /* 完成时间：勾选复选框时自动填此刻；这里可手动补录/更正，留空=未完成 */
     GtkWidget *ldone = gtk_label_new("完成时间（可补录/更正；留空表示未完成）");
     gtk_widget_set_name(ldone, "tdhint");
     gtk_label_set_xalign(GTK_LABEL(ldone), 0.0);
-    gtk_box_pack_start(GTK_BOX(right), ldone, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), ldone, FALSE, FALSE, 0);
     GtkWidget *done_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     d->e_done_at = gtk_entry_new();
     gtk_widget_set_name(d->e_done_at, "tdform_date");
@@ -1985,40 +2074,47 @@ TodoDlg *tododlg_create(TodoStore *store,
     gtk_widget_set_tooltip_text(bclr, "清空完成时间（保存后标记为未完成）");
     g_signal_connect(bclr, "clicked", G_CALLBACK(on_clear_done_at), d);
     gtk_box_pack_start(GTK_BOX(done_row), bclr, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(right), done_row, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), done_row, FALSE, FALSE, 0);
 
     GtkWidget *l4 = gtk_label_new("详述（支持 Markdown）");
     gtk_widget_set_name(l4, "tdhint");
     gtk_label_set_xalign(GTK_LABEL(l4), 0.0);
-    gtk_box_pack_start(GTK_BOX(right), l4, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), l4, FALSE, FALSE, 0);
     GtkWidget *dsw = gtk_scrolled_window_new(NULL, NULL);
     gtk_widget_set_name(dsw, "tdtextsw");
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(dsw),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_size_request(dsw, -1, 110);
     d->e_detail = gtk_text_view_new();
     gtk_widget_set_name(d->e_detail, "tdtext");
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(d->e_detail), GTK_WRAP_WORD_CHAR);
     gtk_text_view_set_left_margin(GTK_TEXT_VIEW(d->e_detail), 6);
     gtk_text_view_set_right_margin(GTK_TEXT_VIEW(d->e_detail), 6);
     gtk_text_view_set_top_margin(GTK_TEXT_VIEW(d->e_detail), 6);
+    g_signal_connect(d->e_detail, "key-press-event", G_CALLBACK(on_detail_key), d);
     gtk_container_add(GTK_CONTAINER(dsw), d->e_detail);
-    gtk_box_pack_start(GTK_BOX(right),
+    gtk_box_pack_start(GTK_BOX(form),
                        mdi_toolbar_new(GTK_TEXT_VIEW(d->e_detail)), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(right), dsw, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(form), dsw, FALSE, FALSE, 0);
 
     GtkWidget *mh = gtk_label_new("支持：# 标题  **粗体**  *斜体*  `代码`\n- 列表  > 引用  ``` 代码块");
     gtk_widget_set_name(mh, "tdhint");
     gtk_label_set_xalign(GTK_LABEL(mh), 0.0);
     gtk_label_set_line_wrap(GTK_LABEL(mh), TRUE);
-    gtk_box_pack_start(GTK_BOX(right), mh, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(form), mh, FALSE, FALSE, 0);
 
-    GtkWidget *brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    /* 固定操作条：无论表单怎么滚动，「保存」都在右下角一眼可见 */
+    GtkWidget *brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_name(brow, "tdformactions");
+    gtk_widget_set_margin_top(brow, 2);
     d->btn_cancel = gtk_button_new_with_label("取消编辑");
     gtk_widget_set_name(d->btn_cancel, "mini");
     g_signal_connect(d->btn_cancel, "clicked", G_CALLBACK(on_cancel_edit), d);
     gtk_box_pack_start(GTK_BOX(brow), d->btn_cancel, FALSE, FALSE, 0);
     d->btn_save = gtk_button_new_with_label("保存");
-    gtk_widget_set_name(d->btn_save, "mini");
+    gtk_widget_set_name(d->btn_save, "tdsave");
+    gtk_widget_set_size_request(d->btn_save, 128, 32);
+    gtk_widget_set_tooltip_text(d->btn_save, "保存当前待办（标题栏回车 / Ctrl+Enter 亦可）");
     g_signal_connect(d->btn_save, "clicked", G_CALLBACK(on_save), d);
     gtk_box_pack_end(GTK_BOX(brow), d->btn_save, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(right), brow, FALSE, FALSE, 0);
