@@ -55,6 +55,7 @@ struct WidgetCfgDlg {
     GtkWidget *cb_precision;
     GtkWidget *title_wrap_spin;
     GtkWidget *check_scale_spin;
+    GtkWidget *memo_count_spin;
 
     /* 主界面待办 / 提示语的字体与颜色（feststyle 剩余 4 类） */
     GtkWidget *e_font[4];
@@ -225,6 +226,8 @@ static void commit_todo(WidgetCfgDlg *d) {
         ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->title_wrap_spin)) : 12;
     cfg.check_scale = d->check_scale_spin
         ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(d->check_scale_spin)) : 1.0;
+    cfg.memo_show_count = d->memo_count_spin
+        ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->memo_count_spin)) : 5;
     todoview_set(d->tv, &cfg);
     notify_changed(d);
 }
@@ -315,6 +318,9 @@ static void sync_controls(WidgetCfgDlg *d) {
         if (d->check_scale_spin)
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->check_scale_spin),
                                       tc->check_scale);
+        if (d->memo_count_spin)
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->memo_count_spin),
+                                      tc->memo_show_count);
     }
     if (d->opacity_scale) {
         double op = widgetstyle_opacity(d->wstyle);
@@ -711,6 +717,25 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
     gtk_widget_set_name(cul, "qlabel");
     gtk_box_pack_start(GTK_BOX(cr), cul, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), cr, FALSE, FALSE, 0);
+
+    /* 浮窗备忘录只列最近改动的名称，条数可配置，避免长正文撑坏浮窗布局 */
+    section(box, "浮窗备忘录显示");
+    GtkWidget *mcr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *mcl = gtk_label_new("浮窗显示最近改动的备忘录名称");
+    gtk_widget_set_name(mcl, "qlabel");
+    gtk_box_pack_start(GTK_BOX(mcr), mcl, FALSE, FALSE, 0);
+    d->memo_count_spin = gtk_spin_button_new_with_range(0, 20, 1);
+    gtk_widget_set_name(d->memo_count_spin, "memocountspin");
+    gtk_entry_set_width_chars(GTK_ENTRY(d->memo_count_spin), 3);
+    gtk_widget_set_tooltip_text(d->memo_count_spin,
+        "按最近改动排序，只显示备忘录名称；0 = 浮窗不显示备忘录条目，默认 5 条，最多 20 条");
+    g_signal_connect(d->memo_count_spin, "value-changed",
+                     G_CALLBACK(on_todo_changed), d);
+    gtk_box_pack_start(GTK_BOX(mcr), d->memo_count_spin, FALSE, FALSE, 0);
+    GtkWidget *mcul = gtk_label_new("条（0 = 不显示）");
+    gtk_widget_set_name(mcul, "qlabel");
+    gtk_box_pack_start(GTK_BOX(mcr), mcul, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), mcr, FALSE, FALSE, 0);
 
     /* ===== 主界面待办 / 提示语字体与颜色 ===== */
     section(box, "待办与提示语字体 / 颜色（主界面，浮窗各组件可单独覆盖）");

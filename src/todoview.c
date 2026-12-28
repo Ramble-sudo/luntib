@@ -42,6 +42,8 @@ gboolean todoview_valid_color(const char *color) {
 
 #define TODOVIEW_DEFAULT_TITLE_WRAP 12
 #define TODOVIEW_DEFAULT_CHECK_SCALE 1.0
+#define TODOVIEW_DEFAULT_MEMO_SHOW_COUNT 5
+#define TODOVIEW_MAX_MEMO_SHOW_COUNT 20
 
 static void cfg_defaults(TodoViewCfg *c) {
     memset(c, 0, sizeof(*c));
@@ -49,6 +51,7 @@ static void cfg_defaults(TodoViewCfg *c) {
     c->precision = 0;
     c->title_wrap = TODOVIEW_DEFAULT_TITLE_WRAP;
     c->check_scale = TODOVIEW_DEFAULT_CHECK_SCALE;
+    c->memo_show_count = TODOVIEW_DEFAULT_MEMO_SHOW_COUNT;
     for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++) c->show[i] = 1;
 }
 
@@ -91,6 +94,11 @@ static void cfg_load(TodoViewModel *tv) {
             double v = json_num_value(cs);
             if (v >= 0.6 && v <= 1.6) tv->cfg.check_scale = v;
         }
+        if (json_get(root, "memo_show_count")) {
+            int mc = json_get_int(root, "memo_show_count");
+            if (mc >= 0 && mc <= TODOVIEW_MAX_MEMO_SHOW_COUNT)
+                tv->cfg.memo_show_count = mc;
+        }
         const Json *show = json_get(root, "show");
         if (show) {
             for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
@@ -110,10 +118,11 @@ static void cfg_save(TodoViewModel *tv) {
         "    \"daily\": \"%s\",\n    \"longterm\": \"%s\",\n"
         "    \"recurring\": \"%s\"\n  },\n"
         "  \"deadline_mode\": %d,\n  \"precision\": %d,\n"
-        "  \"title_wrap\": %d,\n  \"check_scale\": %.2f,\n  \"show\": {\n",
+        "  \"title_wrap\": %d,\n  \"check_scale\": %.2f,\n"
+        "  \"memo_show_count\": %d,\n  \"show\": {\n",
         tv->cfg.color_daily, tv->cfg.color_longterm, tv->cfg.color_recurring,
         tv->cfg.deadline_mode, tv->cfg.precision, tv->cfg.title_wrap,
-        tv->cfg.check_scale);
+        tv->cfg.check_scale, tv->cfg.memo_show_count);
     for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
         g_string_append_printf(b, "    \"%s\": %d%s\n", show_keys[i],
                                tv->cfg.show[i] ? 1 : 0,
@@ -175,6 +184,9 @@ void todoview_set(TodoViewModel *tv, const TodoViewCfg *cfg) {
         tv->cfg.title_wrap = TODOVIEW_DEFAULT_TITLE_WRAP;
     if (tv->cfg.check_scale < 0.6 || tv->cfg.check_scale > 1.6)
         tv->cfg.check_scale = TODOVIEW_DEFAULT_CHECK_SCALE;
+    if (tv->cfg.memo_show_count < 0 ||
+        tv->cfg.memo_show_count > TODOVIEW_MAX_MEMO_SHOW_COUNT)
+        tv->cfg.memo_show_count = TODOVIEW_DEFAULT_MEMO_SHOW_COUNT;
     for (int i = 0; i < TODOVIEW_SHOW_COUNT; i++)
         tv->cfg.show[i] = tv->cfg.show[i] ? 1 : 0;
     cfg_save(tv);

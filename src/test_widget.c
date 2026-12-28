@@ -97,6 +97,18 @@ static GtkWidget *find_by_name(GtkWidget *w, const char *name) {
     return NULL;
 }
 
+static void collect_by_name(GtkWidget *w, const char *name, GPtrArray *out) {
+    if (!w) return;
+    const char *n = gtk_widget_get_name(w);
+    if (n && strcmp(n, name) == 0) { g_ptr_array_add(out, w); return; }
+    if (GTK_IS_CONTAINER(w)) {
+        GList *ch = gtk_container_get_children(GTK_CONTAINER(w));
+        for (GList *it = ch; it; it = it->next)
+            collect_by_name((GtkWidget *)it->data, name, out);
+        g_list_free(ch);
+    }
+}
+
 /* 计算浮窗最后一个可见内容块底部到窗口底边的空白像素（扣除内边距与边框） */
 static gint widget_blank_tail(GtkWidget *win) {
     GtkWidget *inner = find_by_name(win, "inner");
@@ -1473,13 +1485,19 @@ int main(int argc, char **argv) {
         const TodoViewCfg *c = todoview_get(tv);
         CHECK(c && c->title_wrap == 12, "待办标题默认 12 字（默认与限期同行）");
         CHECK(c && c->check_scale == 1.0, "待办复选框默认缩放 1.0（约 15px）");
+        CHECK(c && c->memo_show_count == 5, "浮窗备忘录默认显示 5 条名称");
         TodoViewCfg mod = *c;
         mod.title_wrap = 8;
         mod.check_scale = 1.25;
+        mod.memo_show_count = 3;
         todoview_set(tv, &mod);
         TodoViewModel *tv2 = todoview_new(NULL);
         CHECK(todoview_get(tv2)->title_wrap == 8, "换行字数阈值落盘后读回一致");
         CHECK(todoview_get(tv2)->check_scale == 1.25, "复选框缩放系数落盘后读回一致");
+        CHECK(todoview_get(tv2)->memo_show_count == 3, "浮窗备忘录显示条数落盘后读回一致");
+        mod.memo_show_count = 99;
+        todoview_set(tv, &mod);
+        CHECK(todoview_get(tv2)->memo_show_count == 5, "超范围备忘录条数被恢复为默认 5");
         {
             const Theme *th = theme_default();
             char *css = theme_make_dialog_css_scale(th, 1.25);
@@ -1493,6 +1511,7 @@ int main(int argc, char **argv) {
         }
         mod.title_wrap = 12;
         mod.check_scale = 1.0;
+        mod.memo_show_count = 5;
         todoview_set(tv, &mod);
         todoview_free(tv); todoview_free(tv2);
     }
@@ -1579,11 +1598,25 @@ int main(int argc, char **argv) {
         g_free(qp);
     }
 
-    printf("\n[N] 浮窗待办 / 备忘录互斥切换\n");
+    printf("\n[N] 浮窗待办 / 备忘录互斥切换与备忘录条数配置\n");
     {
-        MemoStore *ms = memo_new(NULL);
-        char *mid = memo_add(ms, "灵感测试", "# 标题\n收到了一条灵感");
-        memo_free(ms);
+        char *mp = memo_default_path();
+        const char *data =
+            "{\"next\":4,\"items\":["
+            "{\"id\":\"1\",\"title\":\"旧灵感\",\"created\":\"2026-12-20T10:00:00\","
+            "\"updated\":\"2026-12-20T10:00:00\",\"content\":\"旧正文OLD_BODY很长很长\"},"
+            "{\"id\":\"2\",\"title\":\"最新灵感\",\"created\":\"2026-12-27T10:00:00\","
+            "\"updated\":\"2026-12-27T12:00:00\",\"content\":\"新正文NEW_BODY\\n第二段很长很长\"},"
+            "{\"id\":\"3\",\"title\":\"次新灵感\",\"created\":\"2026-12-27T09:00:00\","
+            "\"updated\":\"2026-12-27T11:00:00\",\"content\":\"次新正文KEY3\"}"
+            "]}";
+        if (mp) g_file_set_contents(mp, data, -1, NULL);
+
+        TodoViewModel *tv = todoview_new(NULL);
+        TodoViewCfg cfg = *todoview_get(tv);
+        cfg.memo_show_count = 5;
+        todoview_set(tv, &cfg);
+        todoview_free(tv);
 
         GtkWidget *wt = widget_create(e, NULL, NULL);
         gtk_widget_show_all(wt);
@@ -1607,8 +1640,55 @@ int main(int argc, char **argv) {
             pump();
             CHECK(!gtk_widget_get_visible(ts) && gtk_widget_get_visible(mbs),
                   "点一下行首交换图标切换到备忘录组件");
-            GtkWidget *entry = find_by_name(mbs, "wtodotitle");
-            CHECK(entry != NULL, "备忘录组件渲染出条目按钮");
+
+            GPtrArray *items = g_ptr_array_new();
+            collect_by_name(mbs, "wtodotitle", items);
+            CHECK(items->len == 3, "默认显示最近改动的 3 条备忘录（均在配置上限 5 内）");
+            if (items->len == 3) {
+                const char *t0 = gtk_button_get_label(GTK_BUTTON(items->pdata[0]));
+                const char *t1 = gtk_button_get_label(GTK_BUTTON(items->pdata[1]));
+                const char *t2 = gtk_button_get_label(GTK_BUTTON(items->pdata[2]));
+                CHECK(strcmp(t0, "最新灵感") == 0 && strcmp(t1, "次新灵感") == 0 &&
+                      strcmp(t2, "旧灵感") == 0, "按最近改动倒序排列");
+                CHECK(!strstr(t0, "正文") && !strstr(t0, "·"),
+                      "浮窗只显示备忘录名称，不再拼接正文摘要");
+            }
+            g_ptr_array_free(items, TRUE);
+
+            /* 配置显示条数即时生效 */
+            tv = todoview_new(NULL);
+            cfg = *todoview_get(tv);
+            cfg.memo_show_count = 2;
+            todoview_set(tv, &cfg);
+            todoview_free(tv);
+            widget_refresh(wt);
+            pump();
+            items = g_ptr_array_new();
+            collect_by_name(mbs, "wtodotitle", items);
+            CHECK(items->len == 2, "配置改为 2 条后浮窗只渲染 2 条备忘录");
+            if (items->len == 2)
+                CHECK(strcmp(gtk_button_get_label(GTK_BUTTON(items->pdata[0])),
+                             "最新灵感") == 0, "仍按最近改动取前 2 条");
+            g_ptr_array_free(items, TRUE);
+
+            tv = todoview_new(NULL);
+            cfg = *todoview_get(tv);
+            cfg.memo_show_count = 0;
+            todoview_set(tv, &cfg);
+            todoview_free(tv);
+            widget_refresh(wt);
+            pump();
+            items = g_ptr_array_new();
+            collect_by_name(mbs, "wtodotitle", items);
+            CHECK(items->len == 0, "配置 0 条时浮窗不显示备忘录条目");
+            g_ptr_array_free(items, TRUE);
+
+            tv = todoview_new(NULL);
+            cfg = *todoview_get(tv);
+            cfg.memo_show_count = 5;
+            todoview_set(tv, &cfg);
+            todoview_free(tv);
+
             gtk_button_clicked(GTK_BUTTON(swp));
             pump();
             CHECK(gtk_widget_get_visible(ts) && !gtk_widget_get_visible(mbs),
@@ -1619,9 +1699,7 @@ int main(int argc, char **argv) {
                   "点击标题文字同样可切换");
         }
         gtk_widget_destroy(wt);
-        char *mp = memo_default_path();
         if (mp) { g_unlink(mp); g_free(mp); }
-        g_free(mid);
     }
 
     g_unlink(pos_file());

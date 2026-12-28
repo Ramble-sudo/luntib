@@ -2014,74 +2014,33 @@ static void render_todos(struct WidgetCtx *ctx, const TodoViewCfg *tvc) {
  * 两个组件共用同一块位置（标题行 + 分隔线），点标题按钮即在二者间切换：
  * 点一下显示待办事项组件，再点一下显示备忘录组件。 */
 
-static void trunc_utf8(const char *s, int max_chars, char *out, size_t outsz) {
-    if (!s || !out || outsz < 2) return;
-    const char *p = s;
-    size_t used = 0;
-    int n = 0;
-    while (*p && n < max_chars) {
-        int clen = g_utf8_next_char(p) - p;
-        if (used + (size_t)clen + 4 > outsz) break;
-        memcpy(out + used, p, (size_t)clen);
-        used += (size_t)clen;
-        p += clen;
-        n++;
-    }
-    if (*p && n >= max_chars) {
-        memcpy(out + used, "…", 3);
-        used += 3;
-    }
-    out[used] = 0;
-}
-
-/* 从 Markdown 正文提取一行简短摘要（去标题/列表等前导标记） */
-static void memo_snippet(const char *content, char *out, size_t outsz) {
-    out[0] = 0;
-    if (!content || !out || outsz < 2) return;
-    const char *p = content;
-    while (*p) {
-        const char *e = strchr(p, '\n');
-        size_t len = e ? (size_t)(e - p) : strlen(p);
-        const char *s = p, *stop = p + len;
-        while (s < stop && (*s == ' ' || *s == '\t' || *s == '\r')) s++;
-        while (stop > s && (stop[-1] == ' ' || stop[-1] == '\t' || stop[-1] == '\r')) stop--;
-        if (s < stop) {
-            while (s < stop && (*s == '#' || *s == '*' || *s == '-' ||
-                                *s == '>' || *s == '`' || *s == ' ' || *s == '\t')) s++;
-        }
-        if (s < stop) {
-            char line[256];
-            size_t n = (size_t)(stop - s);
-            if (n >= sizeof(line)) n = sizeof(line) - 1;
-            memcpy(line, s, n);
-            line[n] = 0;
-            trunc_utf8(line, 18, out, outsz);
-            return;
-        }
-        if (!e) break;
-        p = e + 1;
-    }
-}
-
 static void on_w_memo_open(GtkButton *b, gpointer data);
 
+/* 浮窗只列出最近改动的备忘录名称（不展示正文，避免长内容撑坏浮窗布局）；
+ * 条数由 todoview.json 的 memo_show_count 控制（默认 5，0=不显示条目）。
+ * 与待办标题一样单行省略，点击条目直达对应备忘录编辑。 */
 static void render_memos(struct WidgetCtx *ctx) {
     if (!ctx || !ctx->memo_box || !ctx->memos) return;
     memo_reload_if_changed(ctx->memos);
+    const TodoViewCfg *tvc = todoview_get(ctx->tv);
+    int limit = tvc ? tvc->memo_show_count : 5;
+    limit = CLAMP(limit, 0, 20);
     int n = memo_count(ctx->memos);
     int *idx = g_new0(int, n > 0 ? n : 1);
     for (int i = 0; i < n; i++) idx[i] = i;
-    /* 按 updated 降序：ISO 时间戳可直接字典序比较 */
+    /* 按最近改动降序（updated 为空时退回 created）；ISO 时间戳可直接字典序比较 */
     for (int i = 0; i < n; i++)
         for (int j = i + 1; j < n; j++) {
             const MemoItem *a = memo_get(ctx->memos, idx[i]);
             const MemoItem *b = memo_get(ctx->memos, idx[j]);
-            if (strcmp(b->updated, a->updated) > 0) {
+            const char *ta = a->updated[0] ? a->updated : a->created;
+            const char *tb = b->updated[0] ? b->updated : b->created;
+            if (strcmp(tb, ta) > 0) {
                 int t = idx[i]; idx[i] = idx[j]; idx[j] = t;
             }
         }
-    int take = n < 5 ? n : 5;
-    guint32 h = (guint32)take;
+    int take = n < limit ? n : limit;
+    guint32 h = (guint32)take * 131u + (guint32)limit;
     char sig[128];
     for (int k = 0; k < take; k++) {
         const MemoItem *it = memo_get(ctx->memos, idx[k]);
@@ -2098,7 +2057,7 @@ static void render_memos(struct WidgetCtx *ctx) {
     for (GList *i = ch; i; i = i->next) gtk_widget_destroy(GTK_WIDGET(i->data));
     g_list_free(ch);
 
-    if (take == 0) {
+    if (take == 0 && n == 0) {
         GtkWidget *none = gtk_label_new("还没有备忘录，点「＋记一条」记录灵感");
         gtk_widget_set_name(none, "wtodoempty");
         gtk_label_set_xalign(GTK_LABEL(none), 0.0);
@@ -2107,16 +2066,19 @@ static void render_memos(struct WidgetCtx *ctx) {
     }
     for (int k = 0; k < take; k++) {
         const MemoItem *it = memo_get(ctx->memos, idx[k]);
-        char title[96], snip[96], label[192];
-        trunc_utf8(it->title, 16, title, sizeof(title));
-        memo_snippet(it->content, snip, sizeof(snip));
-        if (snip[0]) g_snprintf(label, sizeof(label), "%s · %s", title, snip);
-        else g_snprintf(label, sizeof(label), "%s", title);
-        GtkWidget *b = gtk_button_new_with_label(label);
+        GtkWidget *b = gtk_button_new_with_label(it->title[0] ? it->title : "（无标题）");
         gtk_widget_set_name(b, "wtodotitle");
         gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
-        gtk_widget_set_tooltip_text(b, it->updated[0] ? it->updated : it->created);
-        gtk_label_set_xalign(GTK_LABEL(gtk_bin_get_child(GTK_BIN(b))), 0.0);
+        GtkWidget *lab = gtk_bin_get_child(GTK_BIN(b));
+        if (lab && GTK_IS_LABEL(lab)) {
+            gtk_label_set_xalign(GTK_LABEL(lab), 0.0);
+            gtk_label_set_ellipsize(GTK_LABEL(lab), PANGO_ELLIPSIZE_END);
+            gtk_label_set_max_width_chars(GTK_LABEL(lab), 16);
+        }
+        char *tip = g_strdup_printf("%s\n修改：%s", it->title,
+            it->updated[0] ? it->updated : (it->created[0] ? it->created : "—"));
+        gtk_widget_set_tooltip_text(b, tip);
+        g_free(tip);
         g_object_set_data_full(G_OBJECT(b), "mid", g_strdup(it->id), g_free);
         g_signal_connect(b, "clicked", G_CALLBACK(on_w_memo_open), ctx);
         gtk_box_pack_start(GTK_BOX(ctx->memo_box), b, FALSE, FALSE, 0);

@@ -819,6 +819,26 @@ int main(int argc, char **argv) {
                 gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ick), TRUE);
                 pump(2);
             }
+            /* 「浮窗显示备忘录条数」微调控件写入 todoview.json */
+            GtkWidget *msp = find_by_name(wd, "memocountspin");
+            CHECK(msp != NULL, "浮窗配置含备忘录显示条数微调控件");
+            if (msp) {
+                gtk_spin_button_set_value(GTK_SPIN_BUTTON(msp), 7);
+                pump(3);
+                char *tp = g_build_filename(cfg, "luntib", "todoview.json", NULL);
+                char *txt = NULL;
+                if (g_file_get_contents(tp, &txt, NULL, NULL) && txt) {
+                    Json *j = json_parse(txt, NULL, 0);
+                    CHECK(j && json_get(j, "memo_show_count") &&
+                          json_get_int(j, "memo_show_count") == 7,
+                          "设置浮窗备忘录条数为 7 写入 todoview.json");
+                    if (j) json_free(j);
+                    g_free(txt);
+                } else CHECK(0, "todoview.json 未写入");
+                g_free(tp);
+                gtk_spin_button_set_value(GTK_SPIN_BUTTON(msp), 5);
+                pump(2);
+            }
             gtk_widget_hide(wd);
         }
 

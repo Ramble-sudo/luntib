@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.5
+Version:        1.12.6
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,10 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Mon Dec 28 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.6-1
+- 浮窗备忘录改为只显示最近改动的备忘录名称，不再拼接正文摘要，避免长内容撑坏布局；
+  浮窗配置界面新增显示条数设置（0~20 条，默认 5，0 = 不显示），即时生效。
+
 * Sun Dec 27 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.5-1
 - 面板藏文默认字号与清晰度回调：撤销 v1.12.4 对藏文条目额外缩字号的逻辑，
   藏文与中文保持同一默认字号；藏文 run 加粗以改善小字号发虚；显示框厚度
