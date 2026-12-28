@@ -1,7 +1,3 @@
-* Mon Dec 28 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.7-1
-- 待办事项新增/便捷界面改进：表单可滚动、保存按钮固定可见并突出显示，
-  左侧新增「快速添加」栏（回车即建当日待办），支持 Ctrl+Enter 保存。
-
 Name:           luntib
 Version:        1.12.7
 Release:        1%{?dist}
@@ -74,6 +70,10 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Mon Dec 28 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.7-1
+- 待办事项新增/便捷界面改进：表单可滚动、保存按钮固定可见并突出显示，
+  左侧新增「快速添加」栏（回车即建当日待办），支持 Ctrl+Enter 保存。
+
 * Mon Dec 28 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.6-1
 - 浮窗备忘录改为只显示最近改动的备忘录名称，不再拼接正文摘要，避免长内容撑坏布局；
   浮窗配置界面新增显示条数设置（0~20 条，默认 5，0 = 不显示），即时生效。
