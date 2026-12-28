@@ -85,6 +85,23 @@ static GtkWidget *find_text_label(GtkWidget *w, const char *txt) {
     return NULL;
 }
 
+static gboolean inside_content(GtkWidget *w, GtkWidget *content) {
+    if (!w || !content || !gtk_widget_get_mapped(w) || !gtk_widget_get_mapped(content))
+        return FALSE;
+    GdkWindow *ww = gtk_widget_get_window(w);
+    GdkWindow *cw = gtk_widget_get_window(content);
+    if (!ww || !cw) return FALSE;
+    int wx, wy, cx, cy;
+    gdk_window_get_origin(ww, &wx, &wy);
+    gdk_window_get_origin(cw, &cx, &cy);
+    GtkAllocation a, ca;
+    gtk_widget_get_allocation(w, &a);
+    gtk_widget_get_allocation(content, &ca);
+    return wx >= cx - 2 && wy >= cy - 2 &&
+           wx + a.width <= cx + ca.width + 2 &&
+           wy + a.height <= cy + ca.height + 2;
+}
+
 static GtkWidget *find_combo(GtkWidget *w) {
     if (!w) return NULL;
     if (GTK_IS_COMBO_BOX(w)) return w;
@@ -131,6 +148,17 @@ int main(int argc, char **argv) {
     GtkWidget *et = find_by_name(win, "tdform_title");
     GtkWidget *tv = find_by_name(win, "tdtext");
     CHECK(et && tv, "标题输入框与 Markdown 编辑区存在");
+    GtkWidget *bsave = find_by_name(win, "tdsave");
+    CHECK(bsave && find_by_label(win, "保存"), "底部有醒目的「保存」按钮（tdsave）");
+    {
+        GtkWidget *content = gtk_bin_get_child(GTK_BIN(win));
+        gtk_window_resize(GTK_WINDOW(win), 860, 460);
+        pump(10);
+        CHECK(inside_content(bsave, content),
+              "窗口缩至 460px 高时「保存」按钮仍完整可见");
+        gtk_window_resize(GTK_WINDOW(win), 860, 600);
+        pump(6);
+    }
     GtkWidget *mdbar = find_by_name(win, "mditoolbar");
     CHECK(mdbar != NULL, "备忘录编辑区含 Markdown 格式工具栏");
     if (mdbar) {
@@ -149,6 +177,20 @@ int main(int argc, char **argv) {
     GtkWidget *pv = find_by_name(win, "tddetailbody");
     CHECK(pv && strstr(gtk_label_get_label(GTK_LABEL(pv)), "<b>加粗</b>"),
           "Markdown 预览渲染粗体");
+    /* 不等防抖：改内容后立即点「保存」，应即刻落盘并回显 */
+    gtk_entry_set_text(GTK_ENTRY(et), "立即保存的灵感");
+    gtk_text_buffer_set_text(tb, "## 手动保存\n\n内容已写入", -1);
+    gtk_button_clicked(GTK_BUTTON(bsave));
+    pump(2);
+    {
+        char *txt = NULL;
+        gboolean ok = g_file_get_contents(path, &txt, NULL, NULL);
+        CHECK(ok && txt && strstr(txt, "立即保存的灵感") && strstr(txt, "## 手动保存"),
+              "点击「保存」不等防抖即刻落盘");
+        g_free(txt);
+    }
+    CHECK(find_text_label(win, "已保存「立即保存的灵感」"),
+          "点击「保存」后状态栏回显已保存");
     /* 搜索与清除筛选 */
     GtkWidget *es = find_entry_by_placeholder(win, "搜索标题");
     CHECK(es != NULL, "关键词搜索框存在");
@@ -158,7 +200,7 @@ int main(int argc, char **argv) {
     GtkWidget *bclear = find_by_label(win, "清除");
     gtk_button_clicked(GTK_BUTTON(bclear));
     pump(3);
-    CHECK(find_by_label(win, "测试灵感"), "点击「清除」恢复完整列表");
+    CHECK(find_by_label(win, "立即保存的灵感"), "点击「清除」恢复完整列表");
     memodlg_refresh_theme(d, "cyan");
     CHECK(TRUE, "切换主题不崩溃");
     memodlg_destroy(d);

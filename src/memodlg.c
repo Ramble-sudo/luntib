@@ -2,7 +2,8 @@
  *
  * 左栏：搜索 + 新建 + 按修改时间倒序的备忘录列表；
  * 右栏：标题 + Markdown 编辑区 + 实时预览（编辑 / 分栏 / 预览），
- *       改动自动防抖保存，支持按关键词与格式导出。
+ *       底部固定「保存」按钮（与待办一致），改动亦自动防抖保存，
+ *       支持按关键词与格式导出。
  * 无提醒、无结束时间、无完成状态 —— 随时记录灵感。
  */
 #include "memodlg.h"
@@ -32,6 +33,7 @@ struct MemoDlg {
     GtkWidget *sw_edit, *sw_preview;
     GtkWidget *rb_edit, *rb_split, *rb_preview;
     GtkWidget *btn_del;
+    GtkWidget *btn_save;
     GtkWidget *status;
 
     char editing_id[24];
@@ -117,7 +119,7 @@ static gboolean save_timeout(gpointer data) {
     MemoDlg *d = (MemoDlg *)data;
     d->save_tid = 0;
     flush_save(d);
-    if (d->status) gtk_label_set_text(GTK_LABEL(d->status), "已自动保存");
+    if (d->status) gtk_label_set_text(GTK_LABEL(d->status), "已自动保存（也可点「保存」立即写入）");
     return G_SOURCE_REMOVE;
 }
 
@@ -149,7 +151,7 @@ static void load_memo(MemoDlg *d, const MemoItem *it) {
         gtk_entry_set_text(GTK_ENTRY(d->e_title), "");
         textview_set_text(d->e_body, "");
         gtk_widget_set_sensitive(d->btn_del, FALSE);
-        gtk_label_set_text(GTK_LABEL(d->status), "点「新建」开始记录灵感");
+        gtk_label_set_text(GTK_LABEL(d->status), "点「＋ 新建」开始记录灵感，完成后点「保存」");
     } else {
         snprintf(d->editing_id, sizeof(d->editing_id), "%s", it->id);
         gtk_entry_set_text(GTK_ENTRY(d->e_title), it->title);
@@ -279,6 +281,52 @@ static void on_delete(GtkButton *b, gpointer data) {
     memo_remove(d->ms, d->editing_id);
     load_memo(d, NULL);
     rebuild_list(d);
+}
+
+/* 显式「保存」按钮：立即落盘并回显结果（与待办一致） */
+static void on_save_clicked(GtkButton *b, gpointer data) {
+    (void)b;
+    MemoDlg *d = (MemoDlg *)data;
+    if (!d->editing_id[0]) {
+        gtk_label_set_text(GTK_LABEL(d->status), "请先点「＋ 新建」再保存");
+        return;
+    }
+    flush_save(d);
+    if (!d->editing_id[0]) {
+        /* 空白新条目：flush_save 已回收，同步清空表单 */
+        gtk_entry_set_text(GTK_ENTRY(d->e_title), "");
+        textview_set_text(d->e_body, "");
+        gtk_widget_set_sensitive(d->btn_del, FALSE);
+        update_preview(d);
+        gtk_label_set_text(GTK_LABEL(d->status), "空白内容不保存，已取消新条目");
+        rebuild_list(d);
+        return;
+    }
+    const MemoItem *it = memo_find_ptr(d->ms, d->editing_id);
+    if (it) {
+        char buf[320];
+        snprintf(buf, sizeof(buf), "已保存「%s」 · 修改：%s",
+                 it->title[0] ? it->title : "无标题",
+                 it->updated[0] ? it->updated : "—");
+        gtk_label_set_text(GTK_LABEL(d->status), buf);
+    }
+    rebuild_list(d);
+}
+
+static void on_title_activate(GtkEntry *e, gpointer data) {
+    (void)e;
+    on_save_clicked(NULL, data);
+}
+
+/* 标题栏回车 / 正文 Ctrl+Enter 均可保存（正文 Enter 仍用于换行） */
+static gboolean on_body_key(GtkWidget *w, GdkEventKey *ev, gpointer data) {
+    (void)w;
+    if (ev->state & GDK_CONTROL_MASK &&
+        (ev->keyval == GDK_KEY_Return || ev->keyval == GDK_KEY_KP_Enter)) {
+        on_save_clicked(NULL, data);
+        return TRUE;
+    }
+    return FALSE;
 }
 
 /* ---------- 显示模式（编辑 / 分栏 / 预览） ---------- */
@@ -438,7 +486,7 @@ MemoDlg *memodlg_create(MemoStore *ms) {
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     d->win = win;
     gtk_window_set_title(GTK_WINDOW(win), "备忘录");
-    gtk_window_set_default_size(GTK_WINDOW(win), 860, 560);
+    gtk_window_set_default_size(GTK_WINDOW(win), 860, 600);
     gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
     gtk_window_set_icon_name(GTK_WINDOW(win), "luntib");
     g_signal_connect(win, "delete-event", G_CALLBACK(on_win_delete), d);
@@ -537,6 +585,7 @@ MemoDlg *memodlg_create(MemoStore *ms) {
     gtk_widget_set_name(d->e_title, "tdform_title");
     gtk_entry_set_placeholder_text(GTK_ENTRY(d->e_title), "标题（留空自动取正文首行）");
     g_signal_connect(d->e_title, "changed", G_CALLBACK(on_field_changed), d);
+    g_signal_connect(d->e_title, "activate", G_CALLBACK(on_title_activate), d);
     gtk_box_pack_start(GTK_BOX(rhead), d->e_title, TRUE, TRUE, 0);
     GSList *grp = NULL;
     d->rb_edit = gtk_radio_button_new_with_label(grp, "编辑");
@@ -567,6 +616,7 @@ MemoDlg *memodlg_create(MemoStore *ms) {
     gtk_text_view_set_right_margin(GTK_TEXT_VIEW(d->e_body), 6);
     gtk_text_view_set_top_margin(GTK_TEXT_VIEW(d->e_body), 6);
     g_signal_connect(d->e_body, "focus-out-event", G_CALLBACK(on_body_focus_out), d);
+    g_signal_connect(d->e_body, "key-press-event", G_CALLBACK(on_body_key), d);
     GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(d->e_body));
     g_signal_connect(tb, "changed", G_CALLBACK(on_body_changed), d);
     gtk_container_add(GTK_CONTAINER(d->sw_edit), d->e_body);
@@ -590,10 +640,23 @@ MemoDlg *memodlg_create(MemoStore *ms) {
     gtk_box_pack_start(GTK_BOX(right), d->mdi_bar, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(right), d->paned, TRUE, TRUE, 0);
 
-    d->status = gtk_label_new("点「新建」开始记录灵感");
+    /* 固定操作条：与待办一致，右下角始终是醒目的「保存」按钮 */
+    GtkWidget *actrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_name(actrow, "tdformactions");
+    gtk_widget_set_margin_top(actrow, 2);
+    d->status = gtk_label_new("点「＋ 新建」开始记录灵感，完成后点「保存」");
     gtk_widget_set_name(d->status, "tdstatus");
     gtk_label_set_xalign(GTK_LABEL(d->status), 0.0);
-    gtk_box_pack_start(GTK_BOX(right), d->status, FALSE, FALSE, 0);
+    gtk_label_set_ellipsize(GTK_LABEL(d->status), PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start(GTK_BOX(actrow), d->status, TRUE, TRUE, 0);
+    d->btn_save = gtk_button_new_with_label("保存");
+    gtk_widget_set_name(d->btn_save, "tdsave");
+    gtk_widget_set_size_request(d->btn_save, 128, 32);
+    gtk_widget_set_tooltip_text(d->btn_save,
+        "立即保存当前备忘录（标题栏回车 / 正文 Ctrl+Enter 亦可；改动也会自动保存）");
+    g_signal_connect(d->btn_save, "clicked", G_CALLBACK(on_save_clicked), d);
+    gtk_box_pack_end(GTK_BOX(actrow), d->btn_save, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(right), actrow, FALSE, FALSE, 0);
 
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->rb_split), TRUE);
     load_memo(d, NULL);

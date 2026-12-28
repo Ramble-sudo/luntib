@@ -16,6 +16,8 @@
 #include "detailstyle.h"
 #include "todo.h"
 #include "tododlg.h"
+#include "memo.h"
+#include "memodlg.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <stdio.h>
@@ -604,6 +606,26 @@ int main(int argc, char **argv) {
         mainwin_style_changed(mw);
         pump(6);
         detailstyle_free(ds);
+    }
+
+    /* ---- 16) 备忘录对话框（底部固定「保存」按钮） ---- */
+    {
+        char *mpath = g_build_filename(dir, "memos.json", NULL);
+        MemoStore *ms = memo_new(mpath);
+        char *mid = memo_add(ms, "读书笔记",
+                             "# 读书笔记\n\n**重点**：本地保存，离线可用。\n\n- 一条灵感");
+        (void)mid;
+        MemoDlg *md = memodlg_create(ms);
+        memodlg_present(md, FALSE);
+        GtkWidget *mdw = memodlg_window(md);
+        GtkWidget *row = find_named(mdw, "tdopen");
+        if (row) gtk_button_clicked(GTK_BUTTON(row));
+        pump(6);
+        snprintf(path, sizeof(path), "%s-memodlg.png", prefix);
+        dump_widget(mdw, path, 1);
+        memodlg_destroy(md);
+        memo_free(ms);
+        g_free(mpath);
     }
 
     mainwin_destroy(mw);

@@ -1,3 +1,11 @@
+luntib (1.12.8-1) unstable; urgency=medium
+
+  * 备忘录对话框新增与待办一致的底部固定「保存」按钮（此前仅有 600ms
+    防抖自动保存、无显式保存按钮）；改动仍自动保存，点「保存」或标题栏
+    回车、正文 Ctrl+Enter 即刻落盘并回显结果。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Mon, 28 Dec 2026 20:44:44 +0800
+
 luntib (1.12.7-1) unstable; urgency=medium
 
   * 待办事项新增/便捷界面改进：右侧表单改为可滚动、底部固定醒目的「保存」

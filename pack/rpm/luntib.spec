@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.7
+Version:        1.12.8
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,10 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Mon Dec 28 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.8-1
+- 备忘录对话框新增与待办一致的底部固定「保存」按钮；保留自动防抖保存，
+  点「保存」或标题栏回车、正文 Ctrl+Enter 即刻落盘并回显结果。
+
 * Mon Dec 28 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.7-1
 - 待办事项新增/便捷界面改进：表单可滚动、保存按钮固定可见并突出显示，
   左侧新增「快速添加」栏（回车即建当日待办），支持 Ctrl+Enter 保存。

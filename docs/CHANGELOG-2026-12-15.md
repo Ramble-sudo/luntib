@@ -140,18 +140,18 @@ if (data.app && okApp.indexOf(data.app) < 0)
 但 bash 的整数除法 `$((size / 1024 / 1024))` 算成 27，导致假阳性。
 改用 `python3 -c "print(round(...))"`，同时显示一位小数方便判断。
 
-**问题二：本机 SSH 配置损坏。** `/etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf`
+**问题二：本机 SSH 配置损坏。** `<system-ssh-config>`
 是个符号链接，属主 `nobody:nobody`，ssh 直接拒绝运行：
 
 ```
-Bad owner or permissions on /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf
+Bad owner or permissions on <system-ssh-config>
 ```
 
 这会让 `git fetch` 失败，进而误报「本地与远程不一致」。脚本检测到这种情况时，
 自动用临时最小配置绕开：
 
 ```bash
-printf 'Host github.com\n  User git\n  IdentityFile ~/.ssh/id_ed25519_luntib\n  ...' > "$_cfg"
+printf 'Host github.com\n  User git\n  IdentityFile ~/.ssh/<deploy-key>\n  ...' > "$_cfg"
 GIT_SSH_COMMAND="ssh -F $_cfg" git fetch --quiet origin
 ```
 
@@ -184,7 +184,7 @@ Release  luntib 1.0.0，两个附件：
 改用 **SSH 密钥**推送：
 
 ```bash
-ssh-keygen -t ed25519 -C "luntib-deploy" -f ~/.ssh/id_ed25519_luntib -N ""
+ssh-keygen -t ed25519 -C "luntib-deploy" -f ~/.ssh/<deploy-key> -N ""
 # 公钥贴到 https://github.com/settings/ssh/new
 ```
 
@@ -238,19 +238,19 @@ Topics 同样需要 token：`calendar` `lunar-calendar` `tibetan-calendar` `gtk3
 
 ### 2. 本机 SSH 配置损坏
 
-`/etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf` 属主是 `nobody:nobody`，
+`<system-ssh-config>` 属主是 `nobody:nobody`，
 导致所有 `git push/fetch` 都需要 `GIT_SSH_COMMAND` 绕开。
 
-修复需要 root。注意 `/etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf` 只是个
+修复需要 root。注意 `<system-ssh-config>` 只是个
 符号链接，属主问题出在它指向的目标文件上：
 
 ```bash
 # 确认现状
-ls -l /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf
-# lrwxrwxrwx 1 nobody nobody ... -> ../../../usr/lib/systemd/ssh_config.d/20-systemd-ssh-proxy.conf
+ls -l <system-ssh-config>
+# lrwxrwxrwx 1 nobody nobody ... -> ../../..<system-ssh-config>
 
 # 改的是目标文件（目前是 nobody:nobody）
-sudo chown root:root /usr/lib/systemd/ssh_config.d/20-systemd-ssh-proxy.conf
+sudo chown root:root <system-ssh-config>
 ```
 
 
@@ -285,5 +285,5 @@ sudo chown root:root /usr/lib/systemd/ssh_config.d/20-systemd-ssh-proxy.conf
 ./check-release.sh v1.0.0
 
 # 推送（本机需绕开损坏的 ssh 配置）
-GIT_SSH_COMMAND="ssh -F /tmp/ssh_luntib" git push origin main
+GIT_SSH_COMMAND="ssh -F /tmp/<ssh-config>" git push origin main
 ```

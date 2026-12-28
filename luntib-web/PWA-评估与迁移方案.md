@@ -1,7 +1,7 @@
 # luntib Web 版与安装版差异分析 · PWA 拆分评估与功能迁移方案
 
 > 评估日期：2026-12-28
-> 对照对象：`luntib`（C + GTK3 + Duktape，v1.12.7）与 `luntib-web`（纯静态 HTML/JS，离线 `file://` 运行，打包跟随 1.12.7）
+> 对照对象：`luntib`（C + GTK3 + Duktape，v1.12.8）与 `luntib-web`（纯静态 HTML/JS，离线 `file://` 运行，打包跟随 1.12.8）
 > 结论先行：**建议把 Web 版拆成独立 PWA，但历法内核继续作为两版唯一真源共享；不要把桌面版整体 Web 化。**
 
 ---
@@ -24,7 +24,7 @@
 | 存储 | `~/.config/luntib/*.json`（store/view/quotes/todos/todoview/memos/feststyle/jieqi） | `localStorage` 键：`ltc.festivals.v1`、`ltc.disabledBuiltin.v1`、`ltc.builtinRemind.v1`、`ltc.bgmode.v1`、`ltc.bgpick.v1`、`ltc.bgon.v1`、`ltc.palette.v1` + JSON 导入导出 |
 | 安装分发 | 原生包 / AppImage / `.run` / 源码构建 | 原生包（arch/deb/rpm） + `.desktop` 启动器；**无 `manifest.webmanifest`、无 Service Worker、非 PWA** |
 
-> 另注：Web 版 `更新说明.md` 正文仍停留在 1.6.1 的更新记录，而打包配方已随主项目升到 1.12.7，文档版本口径需同步。
+> 另注：Web 版 `更新说明.md` 正文仍停留在 1.6.1 的更新记录，而打包配方已随主项目升到 1.12.8，文档版本口径需同步。
 
 ---
 
@@ -109,4 +109,4 @@
 - **离线源限制**：`file://` 下 PWA 特性不可用，必须在 UI 上区分「双击打开」与「已安装 PWA」，避免用户误以为提醒会后台弹出。
 - **数据不一致**：浏览器 `localStorage` 与桌面 `~/.config/luntib/*.json` 是两套独立存储，须明确「手动导入导出」，不宣称自动同步。
 - **存储配额与清理**：`localStorage` 通常 5MB 上限，大量 Markdown 备忘录需配合导出备份；PWA 的 Cache Storage 可另存静态资源，不挤占业务数据配额。
-- **文档与版本同步**：`luntib-web/更新说明.md` 的更新正文仍为 1.6.1，与 1.12.7 打包版本脱节，拆分时应一并理顺版本口径。
+- **文档与版本同步**：`luntib-web/更新说明.md` 的更新正文仍为 1.6.1，与 1.12.8 打包版本脱节，拆分时应一并理顺版本口径。

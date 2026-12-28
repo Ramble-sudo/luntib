@@ -44,13 +44,18 @@ fi
 
 echo
 echo "===== 2. 分支与标签 ====="
-# 有些环境下 /etc/ssh/ssh_config.d/ 里的文件属主异常（如 nobody:nobody），
+# 有些环境下系统 ssh_config.d 里的文件属主异常（如 nobody:nobody），
 # ssh 直接拒绝运行，报 "Bad owner or permissions"。这不是仓库的问题，
 # 但会让 fetch 失败、把「本地与远程不一致」误报出来。用一份最小配置绕开。
+# 密钥路径不写死，优先取 LUNTIB_SSH_KEY，否则自动探测 ~/.ssh 下的常用私钥。
 SSH_ALT=""
 if ! ssh -o ConnectTimeout=5 -T git@github.com >/dev/null 2>&1; then
     _cfg=$(mktemp)
-    printf 'Host github.com\n  User git\n  IdentityFile ~/.ssh/id_ed25519_luntib\n  IdentitiesOnly yes\n  StrictHostKeyChecking no\n' > "$_cfg"
+    _key="${LUNTIB_SSH_KEY:-$(ls ~/.ssh/id_ed25519* ~/.ssh/id_rsa 2>/dev/null | head -n1)}"
+    {
+        printf 'Host github.com\n  User git\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n'
+        [ -n "$_key" ] && printf '  IdentityFile %s\n' "$_key"
+    } > "$_cfg"
     chmod 600 "$_cfg"
     SSH_ALT="-i $_cfg"
 fi
