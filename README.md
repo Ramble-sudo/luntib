@@ -630,6 +630,22 @@ luntib/
 
 ---
 
+## 文档与维护
+
+面向维护者与接手团队的文档索引：
+
+| 文档 | 用途 |
+| --- | --- |
+| [docs/HANDOVER.md](docs/HANDOVER.md) | **项目交接与维护**：架构、模块地图、配置与数据格式、构建/测试/发布、排障 |
+| [docs/FEATURE_SPEC.md](docs/FEATURE_SPEC.md) | **功能需求规格**（FR 编号、优先级），需求真源 |
+| [docs/PANEL_DISPLAY_SPEC.md](docs/PANEL_DISPLAY_SPEC.md) | **面板显示框专项规范**（单份绘制、显示全后才计时切换等硬规则） |
+| [docs/CHANGELOG_SUMMARY.md](docs/CHANGELOG_SUMMARY.md) | **功能增/删/改总表**、删除清单与演进主线 |
+| [CODEBUDDY.md](CODEBUDDY.md) | 开发协作约定与发布检查要点 |
+| [pack/README.md](pack/README.md) | 原生包打包与 CI 发布细则 |
+| `docs/CHANGELOG-v*.md` | 各版本详细变更说明 |
+
+---
+
 ## 许可
 
 MIT，详见 [LICENSE](LICENSE)。

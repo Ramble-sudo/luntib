@@ -10,6 +10,14 @@
 
 历史上 v1.12.9 / v1.12.10 / v1.12.11 多次在此反复出错，务必按规格文档回归验证后再提交发布。
 
+## 文档真源（改动功能时同步维护）
+
+- `docs/FEATURE_SPEC.md`：功能需求真源（FR 编号 + 优先级）。
+- `docs/PANEL_DISPLAY_SPEC.md`：面板显示框硬规则，改 `src/panel-plugin.c` 前必读。
+- `docs/CHANGELOG_SUMMARY.md`：功能增/删/改总表；每版发布后追加该版「＋新增 / －删除 / ～修改」要点。
+- `docs/HANDOVER.md`：项目交接与维护（架构、模块、配置、构建测试发布、排障）。
+- `docs/CHANGELOG-vX.Y.Z.md`：当版详细变更；README.md 末尾有完整文档索引。
+
 ## 版本与发布
 
 - 版本单一真源 `src/version.h`；同步 README.md、pack.sh、pack/arch/PKGBUILD、pack/luntib-panel.desktop、pack/README.md、pack/debian/changelog、pack/rpm/luntib.spec、luntib-web/pack/*、docs/CHANGELOG-v1.12.*.md。
