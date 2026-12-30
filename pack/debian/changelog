@@ -1,3 +1,13 @@
+luntib (1.12.9-1) unstable; urgency=medium
+
+  * 修复 XFCE Panel 显示框里节日/待办/提示语重复显示两次的问题：改用稳定的
+    box_len 判定超宽，并把走马灯周期改为「文字宽度 + 一屏可见宽度」，保证框内
+    任意时刻最多只出现一份文字。
+  * 面板显示框新增「备忘录」显示项（默认不勾选）：显示最近改动的一条备忘录名称，
+    配专属便签圆形徽记，文字色沿用提示语类别色。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Wed, 30 Dec 2026 11:00:00 +0800
+
 luntib (1.12.8-1) unstable; urgency=medium
 
   * 备忘录对话框新增与待办一致的底部固定「保存」按钮（此前仅有 600ms

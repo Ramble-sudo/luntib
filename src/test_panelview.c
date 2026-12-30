@@ -42,7 +42,7 @@ int main(void) {
         int ok = 1;
         for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
             if (c->order[i] != i || !c->item_icon[i]) ok = 0;
-        CHECK(ok, "默认 order 为 0..14 完整排列，默认逐项小图标全开");
+        CHECK(ok, "默认 order 为 0..15 完整排列，默认逐项小图标全开");
     }
 
     printf("\n[2] 组件元数据\n");
@@ -58,8 +58,8 @@ int main(void) {
         int g = panelview_item_group(i);
         if (g >= 0 && g < 3) groups[g]++;
     }
-    CHECK(groups[0] == 3 && groups[1] == 8 && groups[2] == 4,
-          "分组 3 日期 + 8 节日 + 4 其他");
+    CHECK(groups[0] == 3 && groups[1] == 8 && groups[2] == 5,
+          "分组 3 日期 + 8 节日 + 5 其他");
     CHECK(panelview_item_from_id("not-exist") == -1, "未知 id 返回 -1");
 
     printf("\n[2b] 待办三项各有专属圆形徽记与用途说明\n");
@@ -84,6 +84,20 @@ int main(void) {
           strcmp(panelview_item_name(PANELVIEW_TODO_DUE), "待办期限") == 0 &&
           strcmp(panelview_item_id(PANELVIEW_TODO_DUE), "todo_due") == 0,
           "命名统一为「今日待办事项 / 待办期限」，配置 id 保持兼容");
+
+    printf("\n[2c] 备忘录显示项（v1.12.9）\n");
+    CHECK(strcmp(panelview_item_id(PANELVIEW_MEMO), "memo") == 0 &&
+          strcmp(panelview_item_name(PANELVIEW_MEMO), "备忘录") == 0 &&
+          panelview_item_group(PANELVIEW_MEMO) == 2 &&
+          panelview_item_from_id("memo") == PANELVIEW_MEMO,
+          "备忘录 id/名称/分组自洽，且可从 id 反查");
+    CHECK(panelview_item_iconkind(PANELVIEW_MEMO) == ICONK_MEMO &&
+          panelview_item_festkind(PANELVIEW_MEMO) == FESTK_QUOTE,
+          "备忘录用便签徽记，文字色沿用提示语类别色（不新增字体色类别）");
+    CHECK(!c->show[PANELVIEW_MEMO] &&
+          panelview_item_tip(PANELVIEW_MEMO) &&
+          strstr(panelview_item_tip(PANELVIEW_MEMO), "最近改动"),
+          "备忘录默认不勾选避免老配置突变，并带用途说明");
 
     printf("\n[3] 设置 / 落盘 / 外部修改\n");
     PanelViewCfg want = *c;
@@ -190,7 +204,7 @@ int main(void) {
     printf("\n[5] 独立标签顺序边界与非法值防护\n");
     PanelViewCfg mv = *c;
     gboolean r1 = panelview_cfg_move(&mv, PANELVIEW_SOLAR, -1);
-    gboolean r2 = panelview_cfg_move(&mv, PANELVIEW_TODO_DUE, +1);
+    gboolean r2 = panelview_cfg_move(&mv, PANELVIEW_MEMO, +1);
     CHECK(!r1 && !r2, "首项上移 / 末项下移均被拒绝");
     gboolean r3 = panelview_cfg_move(&mv, -1, 1);
     gboolean r4 = panelview_cfg_move(&mv, PANELVIEW_ITEM_COUNT, -1);
@@ -208,7 +222,7 @@ int main(void) {
     panelview_set(pv, &mv);
     c = panelview_get(pv);
     CHECK(c->lines == 1 && c->box_width == 0 &&
-          c->order[0] == 0 && c->order[14] == 14,
+          c->order[0] == 0 && c->order[15] == 15,
           "越界行数/显示框长度与重复 order 回退默认");
 
     g_file_set_contents(path,
@@ -218,6 +232,7 @@ int main(void) {
     c = panelview_get(pv);
     CHECK(c->lines == 1 && c->order[0] == 0 && c->order[14] == 14,
           "外部文件里非法 lines / 短 order 被安全忽略");
+    CHECK(c->order[15] == 15, "旧版 15 项 order 文件被忽略后仍为完整 16 项排列");
 
     panelview_free(pv);
     g_unlink(path);

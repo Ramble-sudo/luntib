@@ -421,6 +421,17 @@ int main(int argc, char **argv) {
         CHECK(pb_t[0] && pb_t[1] && pb_t[2] &&
               pb_t[0] != pb_t[1] && pb_t[0] != pb_t[2] && pb_t[1] != pb_t[2],
               "属性页三项待办显示三种不同的圆形徽记（非复用/非凭空）");
+        GtkWidget *ic_memo = find_by_tip(dlg, "为「备忘录」显示类别小图标");
+        GtkWidget *im_memo = ic_memo ? gtk_bin_get_child(GTK_BIN(ic_memo)) : NULL;
+        GdkPixbuf *pb_memo = (im_memo && GTK_IS_IMAGE(im_memo))
+            ? gtk_image_get_pixbuf(GTK_IMAGE(im_memo)) : NULL;
+        GtkWidget *im_quote = ic_quote ? gtk_bin_get_child(GTK_BIN(ic_quote)) : NULL;
+        GdkPixbuf *pb_quote = (im_quote && GTK_IS_IMAGE(im_quote))
+            ? gtk_image_get_pixbuf(GTK_IMAGE(im_quote)) : NULL;
+        CHECK(ic_memo && pb_memo && pb_quote && pb_memo != pb_quote &&
+              gtk_widget_get_tooltip_text(ic_memo) &&
+              strstr(gtk_widget_get_tooltip_text(ic_memo), "最近改动") != NULL,
+              "属性页「备忘录」有专属便签徽记与用途说明");
         CHECK(ic_t1 && gtk_widget_get_tooltip_text(ic_t1) &&
               strstr(gtk_widget_get_tooltip_text(ic_t1), "标题") != NULL,
               "「今日待办事项」有用途说明 tooltip");
@@ -512,6 +523,33 @@ int main(int argc, char **argv) {
     CHECK(da != NULL, "亚像素慢速 + 刷新挂起路径绘制无 GTK/cairo 告警");
     g_free(tip_a);
     g_free(tip_b);
+
+    printf("\n[3g] 备忘录显示项（v1.12.9）\n");
+    gchar *mdir = g_build_filename(g_get_user_config_dir(), "luntib", NULL);
+    gchar *mpath = g_build_filename(mdir, "memos.json", NULL);
+    g_file_set_contents(mpath,
+        "{\"next\":3,\"items\":["
+        "{\"id\":\"1\",\"title\":\"旧备忘\",\"created\":\"2026-12-20T10:00:00\","
+        "\"updated\":\"2026-12-20T10:00:00\",\"content\":\"旧\"},"
+        "{\"id\":\"2\",\"title\":\"最近备忘标题\",\"created\":\"2026-12-29T10:00:00\","
+        "\"updated\":\"2026-12-29T12:00:00\",\"content\":\"正文\"}"
+        "]}\n", -1, NULL);
+    cfg = *panelview_get(pv);
+    cfg.box_width = 0;
+    cfg.marquee_speed = 4;
+    cfg.refresh_sec = 60;
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+        cfg.show[i] = (i == PANELVIEW_MEMO) ? 1 : 0;
+    panelview_set(pv, &cfg);
+    pump(1500);
+    tip = ebox ? gtk_widget_get_tooltip_text(ebox) : NULL;
+    printf("     仅备忘录: %s\n", tip ? tip : "(空)");
+    CHECK(tip && strstr(tip, "最近备忘标题") && !strstr(tip, "旧备忘"),
+          "面板只显示最近改动的备忘录名称，且尊重勾选组合");
+    g_free(tip);
+    g_unlink(mpath);
+    g_free(mpath);
+    g_free(mdir);
 
     panelview_reset(pv);
     pump(600);

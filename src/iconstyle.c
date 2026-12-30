@@ -208,6 +208,28 @@ static void draw_glyph(cairo_t *cr, int k, double c, double r,
         cairo_line_to(cr, c + q * 0.46, c + q * 0.10);
         cairo_stroke(cr);
         break;
+    case ICONK_MEMO:            /* 便签纸页（右上折角 + 两条横线，对应 assets/memo.png） */
+        cairo_new_path(cr);
+        cairo_move_to(cr, c - q * 0.72, c - q * 0.92);
+        cairo_line_to(cr, c + q * 0.28, c - q * 0.92);
+        cairo_line_to(cr, c + q * 0.72, c - q * 0.48);
+        cairo_line_to(cr, c + q * 0.72, c + q * 0.92);
+        cairo_line_to(cr, c - q * 0.72, c + q * 0.92);
+        cairo_close_path(cr);
+        cairo_stroke(cr);
+        cairo_new_path(cr);
+        cairo_move_to(cr, c + q * 0.28, c - q * 0.92);
+        cairo_line_to(cr, c + q * 0.28, c - q * 0.48);
+        cairo_line_to(cr, c + q * 0.72, c - q * 0.48);
+        cairo_stroke(cr);
+        for (int i = 0; i < 2; i++) {
+            double yy = c + q * (0.06 + i * 0.42);
+            cairo_new_path(cr);
+            cairo_move_to(cr, c - q * 0.42, yy);
+            cairo_line_to(cr, c + q * 0.42, yy);
+            cairo_stroke(cr);
+        }
+        break;
     case FESTK_TODO_RECURRING:  /* 环形箭头（循环待办） */
         cairo_new_path(cr);
         cairo_arc(cr, c, c, q * 0.72, 0.25 * M_PI, 1.75 * M_PI);

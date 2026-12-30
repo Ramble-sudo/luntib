@@ -23,7 +23,7 @@
  *   日期：公历、农历、藏历
  *   节日：农历传统节日、藏历传统节日、节气、汉传佛教节日、汉传每月斋日、
  *         藏传佛教殊胜日、生日/纪念日、临近节日
- *   其他：提示语、今日待办事项（标题）、待办数量、待办期限
+ *   其他：提示语、今日待办事项（标题）、待办数量、待办期限、备忘录
  *
  * 留空 / 0 表示沿用主题默认；各组件文字颜色自动取 feststyle.json 里
  * 对应类别的生效色，与浮窗保持一致。
@@ -37,7 +37,7 @@
 
 #include <glib.h>
 
-#define PANELVIEW_ITEM_COUNT 15
+#define PANELVIEW_ITEM_COUNT 16
 
 enum {
     PANELVIEW_SOLAR = 0,          /* 公历（月日 + 星期） */
@@ -54,7 +54,8 @@ enum {
     PANELVIEW_QUOTE,              /* 提示语 */
     PANELVIEW_TODO,               /* 今日待办 */
     PANELVIEW_TODO_COUNT,         /* 待办数量 */
-    PANELVIEW_TODO_DUE            /* 待办限期 */
+    PANELVIEW_TODO_DUE,           /* 待办限期 */
+    PANELVIEW_MEMO                /* 备忘录（最近改动的名称） */
 };
 
 typedef struct {

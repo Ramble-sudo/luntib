@@ -21,7 +21,9 @@
 /* Panel 插件的三个待办显示项各有专属符号，颜色仍取单日待办类别色 */
 #define ICONK_TODO_COUNT  (FESTK_COUNT + 2)
 #define ICONK_TODO_DUE    (FESTK_COUNT + 3)
-#define ICONK_COUNT       (FESTK_COUNT + 4)
+/* Panel 插件的「备忘录」显示项专属便签符号，颜色取浮窗提示语类别色 */
+#define ICONK_MEMO        (FESTK_COUNT + 4)
+#define ICONK_COUNT       (FESTK_COUNT + 5)
 
 /* 取某类别、某颜色、某尺寸（像素）的图标。返回的是缓存对象（借用，勿 unref）。
  * k 可取 FestKind 或 ICONK_BIRTHDAY / ICONK_MEMORIAL / ICONK_TODO_*。 */

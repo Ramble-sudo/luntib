@@ -70,6 +70,12 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Wed Dec 30 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.9-1
+- 修复 XFCE Panel 显示框节日/待办/提示语重复显示两次的问题：改用稳定
+  box_len 判定超宽，走马灯周期改为「文字宽度 + 一屏可见宽度」。
+- 面板显示框新增「备忘录」显示项（默认不勾选）：显示最近改动的一条备忘录
+  名称，配专属便签圆形徽记，文字色沿用提示语类别色。
+
 * Mon Dec 28 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.8-1
 - 备忘录对话框新增与待办一致的底部固定「保存」按钮；保留自动防抖保存，
   点「保存」或标题栏回车、正文 Ctrl+Enter 即刻落盘并回显结果。

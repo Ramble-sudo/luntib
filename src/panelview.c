@@ -23,7 +23,7 @@ static const char *item_ids[PANELVIEW_ITEM_COUNT] = {
     "fest_lunar", "fest_tibetan", "jieqi",
     "fest_han", "fest_hanfast", "fest_tibspecial",
     "custom", "upcoming",
-    "quote", "todo", "todo_count", "todo_due"
+    "quote", "todo", "todo_count", "todo_due", "memo"
 };
 
 static const char *item_names[PANELVIEW_ITEM_COUNT] = {
@@ -41,10 +41,11 @@ static const char *item_names[PANELVIEW_ITEM_COUNT] = {
     "提示语",
     "今日待办事项",
     "待办数量",
-    "待办期限"
+    "待办期限",
+    "备忘录"
 };
 
-/* 「显示内容与顺序」页的说明：把三项待办与浮窗「待办事项」区的分工讲清楚 */
+/* 「显示内容与顺序」页的说明：把三项待办、备忘录与浮窗相应区的分工讲清楚 */
 static const char *todo_tips[3] = {
     "今天该做的待办事项标题，多条用「、」连接（只列未完成项；完整清单在桌面浮窗/主界面）",
     "今日未完成待办事项的条数",
@@ -55,11 +56,12 @@ static const char *todo_tips[3] = {
 static const int item_groups[PANELVIEW_ITEM_COUNT] = {
     0, 0, 0,
     1, 1, 1, 1, 1, 1, 1, 1,
-    2, 2, 2, 2
+    2, 2, 2, 2, 2
 };
 
 /* 对应 feststyle 的类别下标（FESTK_*），用于取该组件的语义色。
- * 与 feststyle.h 的枚举保持一致，避免依赖顺序漂移用显式初始化。 */
+ * 与 feststyle.h 的枚举保持一致，避免依赖顺序漂移用显式初始化。
+ * 备忘录沿用「浮窗提示语」类别色，不新增第 14 类字体颜色设置。 */
 #include "feststyle.h"
 static const int item_festkind[PANELVIEW_ITEM_COUNT] = {
     FESTK_SOLAR, FESTK_LUNAR, FESTK_TIBETAN,
@@ -67,27 +69,30 @@ static const int item_festkind[PANELVIEW_ITEM_COUNT] = {
     FESTK_FEST_HAN, FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL,
     FESTK_FEST_LUNAR, FESTK_FEST_LUNAR,
     FESTK_QUOTE,
-    FESTK_TODO_DAILY, FESTK_TODO_DAILY, FESTK_TODO_DAILY
+    FESTK_TODO_DAILY, FESTK_TODO_DAILY, FESTK_TODO_DAILY,
+    FESTK_QUOTE
 };
 
 /* 图标类别：绝大多数组件与语义类别一致；三个待办显示项各有专属徽记，
- * 否则属性页与 Panel 上会出现三个一模一样的「对勾」，无法区分。
- * 颜色仍统一取 item_festkind（单日待办类别色）。 */
+ * 否则属性页与 Panel 上会出现三个一模一样的「对勾」，无法区分；
+ * 备忘录用便签纸页徽记，颜色沿用 item_festkind（提示语类别色）。 */
 static const int item_iconkind[PANELVIEW_ITEM_COUNT] = {
     FESTK_SOLAR, FESTK_LUNAR, FESTK_TIBETAN,
     FESTK_FEST_LUNAR, FESTK_FEST_TIBETAN, FESTK_JIEQI,
     FESTK_FEST_HAN, FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL,
     FESTK_FEST_LUNAR, FESTK_FEST_LUNAR,
     FESTK_QUOTE,
-    FESTK_TODO_DAILY, ICONK_TODO_COUNT, ICONK_TODO_DUE
+    FESTK_TODO_DAILY, ICONK_TODO_COUNT, ICONK_TODO_DUE,
+    ICONK_MEMO
 };
 
-/* 默认勾选的组件：日期三历 + 主要节日 + 提示语与待办标题 */
+/* 默认勾选的组件：日期三历 + 主要节日 + 提示语与待办标题；
+ * 备忘录默认不勾选，避免老配置升级后面板凭空多出一项。 */
 static const int item_default_show[PANELVIEW_ITEM_COUNT] = {
     1, 1, 1,
     1, 1, 1, 1, 0, 1,
     1, 1,
-    1, 1, 0, 0
+    1, 1, 0, 0, 0
 };
 
 const char *panelview_item_id(int i) {
@@ -111,8 +116,11 @@ int panelview_item_iconkind(int i) {
 }
 
 const char *panelview_item_tip(int i) {
-    return (i >= PANELVIEW_TODO && i <= PANELVIEW_TODO_DUE)
-        ? todo_tips[i - PANELVIEW_TODO] : NULL;
+    if (i >= PANELVIEW_TODO && i <= PANELVIEW_TODO_DUE)
+        return todo_tips[i - PANELVIEW_TODO];
+    if (i == PANELVIEW_MEMO)
+        return "最近改动的备忘录名称（只显示标题，不展示正文；完整清单在桌面浮窗/主界面）";
+    return NULL;
 }
 
 int panelview_item_from_id(const char *id) {

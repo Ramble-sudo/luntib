@@ -9,7 +9,7 @@
  *   · 右键菜单：XFCE 标准「属性」（configure-plugin）、「打开主界面」、
  *     「桌面浮窗」/「面板挂靠」单选切换，以及带版本号的「关于面板插件」。
  *
- * 数据从 engine_panel_json() / quotes / todos 直接读取 ~/.config/luntib/，
+ * 数据从 engine_panel_json() / quotes / todos / memos 直接读取 ~/.config/luntib/，
  * 与常驻主程序共享同一套配置；点击通过 D-Bus org.luntib.Luntib 唤醒主程序
  * 或让浮窗紧贴 Panel 打开（主程序未运行时回退到命令行启动）。
  *
@@ -25,6 +25,7 @@
 #include "json.h"
 #include "quotes.h"
 #include "todo.h"
+#include "memo.h"
 #include "feststyle.h"
 #include "jieqi.h"
 #include "todoview.h"
@@ -58,6 +59,8 @@ typedef struct {
     gboolean has_tibetan;      /* 含藏文字符，需要专用字体保证上方元音正确 */
     int nat_w;                 /* 文字自然宽度（未省略） */
     gboolean marquee;          /* 超出显示框长度，需条内从右往左走马灯 */
+    int marquee_cycle;         /* 走马灯完整周期：文字宽度 + 一屏可见宽度，
+                                * 保证框内任意时刻最多只出现一份文字（不重复） */
 } PanelItem;
 
 static void panel_item_measure(PanelItem *it) {
@@ -77,6 +80,7 @@ typedef struct {
     TodoViewModel *tv;
     Quotes *quotes;
     TodoStore *todos;
+    MemoStore *memos;
     PanelViewModel *pv;
 
     GPtrArray *items;          /* PanelItem*，按 cfg->order 排列的独立标签 */
@@ -330,6 +334,21 @@ static void rebuild_content(PanelCtx *c) {
         g_ptr_array_free(arr, TRUE);
         free(cal);
     }
+
+    /* 6. 最近改动的备忘录名称（与浮窗一致按 updated 倒序，只取标题不展示正文） */
+    if (SHOW(PANELVIEW_MEMO) && c->memos) {
+        memo_reload_if_changed(c->memos);
+        MemoFilter f;
+        memset(&f, 0, sizeof(f));
+        f.sort = MEMO_SORT_UPDATED;
+        int n = 0;
+        int *idx = memo_sorted_indices(c->memos, &f, &n);
+        if (idx && n > 0) {
+            const MemoItem *m = memo_get(c->memos, idx[0]);
+            if (m && m->title[0]) SET_SLOT(PANELVIEW_MEMO, m->title);
+        }
+        g_free(idx);
+    }
 #undef SET_SLOT
 
     /* 按 order 把非空的 slot 依次建成独立条目 */
@@ -493,17 +512,17 @@ static void apply_cfg(PanelCtx *c) {
     }
     gtk_widget_queue_resize(c->ebox);
 
-    /* 依据实际分配宽度决定省略号或条内走马灯；固定长度时以设定长度为上限 */
-    gint along = c->vertical
-        ? gtk_widget_get_allocated_height(c->da)
-        : gtk_widget_get_allocated_width(c->da);
-    if (along <= 0) along = want_len;
-    if (cfg->box_width > 0) along = MIN(along, want_len);
+    /* 显示框沿文字方向的长度用上面已算好的 c->box_len（固定长度即设定值，
+     * 自动长度即最长标签），不读 gtk_widget_get_allocated_width()：插件刚
+     * 构造、尺寸分配尚未稳定时该值偏小，会把正常条目误判为超宽走马灯，
+     * 与 on_draw 中按 c->box_len 裁剪的可见宽度保持一致。 */
+    gint along = c->box_len;
     for (guint i = 0; i < c->items->len; i++) {
         PanelItem *it = g_ptr_array_index(c->items, i);
         gint cap = MAX(1, along - 2 * WEATHER_PAD
                            - (it->icon_w > 0 ? it->icon_w + 3 : 0));
         it->marquee = FALSE;
+        it->marquee_cycle = 0;
         if (it->nat_w > cap) {
             if (cfg->box_width > 0) {
                 /* 固定显示框长度：保留自然宽度，由 draw_row 做从右往左走马灯 */
@@ -511,6 +530,10 @@ static void apply_cfg(PanelCtx *c) {
                 pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_NONE);
                 it->w = it->nat_w;
                 it->marquee = TRUE;
+                /* 一屏可见宽度（图标右侧到裁剪区右缘），作为两份文字之间的
+                 * 最小间隔：rep=0 完全离开后 rep=1 才进入，杜绝重复显示 */
+                gint vis = MAX(1, along - WEATHER_PAD - (WEATHER_PAD + it->icon_w));
+                it->marquee_cycle = it->nat_w + vis;
             } else {
                 pango_layout_set_width(it->layout, cap * PANGO_SCALE);
                 pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_END);
@@ -565,7 +588,10 @@ static void draw_row_uv(cairo_t *cr, PanelItem *it, gint top, gint row_h,
      * 若沿用 logical 高度居中会把元音切掉；下移 -ink_top 使其完整可见。 */
     gint center = top + MAX(0, (row_h - it->ink_span) / 2) - it->ink_top;
     gint text_x = WEATHER_PAD + it->icon_w;
-    gint cycle = it->nat_w + MARQUEE_GAP;
+    /* 周期 = 文字宽度 + 一整屏可见宽度：第一份完全移出框后，第二份才从右侧
+     * 进入，任意时刻框内最多一份文字，不会首尾两截并排显示成「两次」。
+     * 见 apply_cfg 中 marquee_cycle 的计算。 */
+    gint cycle = it->marquee_cycle;
     /* 用浮点取模，慢速 0.1px/帧时也能逐帧亚像素推进而不是每 10 帧跳 1px */
     gdouble shift = it->marquee && cycle > 0 ? fmod(marquee, (gdouble)cycle) : 0.0;
 
@@ -659,7 +685,7 @@ static gboolean on_tick(gpointer data) {
         for (gint r = 0; r < g.rows; r++) {
             PanelItem *it = g_ptr_array_index(c->items, (c->active + r) % n);
             if (it->marquee)
-                vis_cycle = MAX(vis_cycle, it->nat_w + MARQUEE_GAP);
+                vis_cycle = MAX(vis_cycle, it->marquee_cycle);
         }
     }
     gboolean wait_marquee = vis_cycle > 0;
@@ -673,7 +699,7 @@ static gboolean on_tick(gpointer data) {
         PanelItem *it = g_ptr_array_index(c->items, i);
         if (it->marquee) {
             any_marquee = TRUE;
-            max_cycle = MAX(max_cycle, it->nat_w + MARQUEE_GAP);
+            max_cycle = MAX(max_cycle, it->marquee_cycle);
         }
     }
     if (any_marquee && !(cfg->pause_hover && c->hovered) && c->phase == 0 &&
@@ -987,6 +1013,7 @@ static void on_free_data(XfcePanelPlugin *plugin, gpointer data) {
     g_free(c->tip);
     if (c->quotes) quotes_free(c->quotes);
     if (c->todos) todo_free(c->todos);
+    if (c->memos) memo_free(c->memos);
     if (c->pv) panelview_free(c->pv);
     if (c->tv) todoview_free(c->tv);
     if (c->jieqi) jieqi_free(c->jieqi);
@@ -1009,6 +1036,7 @@ static void panel_plugin_construct(XfcePanelPlugin *plugin) {
     c->tv = todoview_new(NULL);
     c->quotes = quotes_new(NULL);
     c->todos = todo_new(NULL);
+    c->memos = memo_new(NULL);
     c->pv = panelview_new(NULL);
     if (!c->engine) {
         g_warning("藏汉双历 Panel 插件：历法引擎初始化失败");

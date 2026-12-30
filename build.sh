@@ -49,9 +49,9 @@ LIBS="-lduktape -lm"
 SRCS_CORE="src/engine.c src/cache.c src/json.c"
 SRCS_UI="src/mainwin.c src/festdlg.c src/widget.c src/bg.c src/theme.c src/quotes.c src/quotedlg.c src/feststyle.c src/detailstyle.c src/widgetstyle.c src/iconstyle.c src/jieqi.c src/settingsdlg.c src/widgetdlg.c src/todo.c src/tododlg.c src/todoview.c src/panelview.c src/panelviewdlg.c src/export.c src/memo.c src/memodlg.c src/mditoolbar.c"
 SRCS_MAIN="$SRCS_CORE $SRCS_UI src/tray.c"
-# XFCE Panel 插件：与常驻程序共享历法引擎、提示语、待办与样式模型
+# XFCE Panel 插件：与常驻程序共享历法引擎、提示语、待办、备忘录与样式模型
 SRCS_PANEL="src/panel-plugin.c src/engine.c src/cache.c src/json.c src/quotes.c src/todo.c \
-src/feststyle.c src/theme.c src/jieqi.c src/todoview.c src/panelview.c src/panelviewdlg.c \
+src/memo.c src/feststyle.c src/theme.c src/jieqi.c src/todoview.c src/panelview.c src/panelviewdlg.c \
 src/iconstyle.c src/tibfont.c"
 PANEL_PKG="libxfce4panel-2.0"
 
