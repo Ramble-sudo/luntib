@@ -1,5 +1,5 @@
 Name:           luntib-web
-Version:        1.12.8
+Version:        1.12.9
 Release:        1%{?dist}
 Summary:        Browser-based offline lunar & Tibetan calendar
 BuildArch:      noarch

@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.8
+Version:        1.12.9
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
