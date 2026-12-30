@@ -59,8 +59,6 @@ typedef struct {
     gboolean has_tibetan;      /* 含藏文字符，需要专用字体保证上方元音正确 */
     int nat_w;                 /* 文字自然宽度（未省略） */
     gboolean marquee;          /* 超出显示框长度，需条内从右往左走马灯 */
-    int marquee_cycle;         /* 走马灯完整周期：文字宽度 + 一屏可见宽度，
-                                * 保证框内任意时刻最多只出现一份文字（不重复） */
 } PanelItem;
 
 static void panel_item_measure(PanelItem *it) {
@@ -91,7 +89,8 @@ typedef struct {
     gint frac;                 /* 当前替换进度千分比 0..1000 */
     gint64 phase_since;        /* 当前阶段起始单调时间(us) */
     gdouble marquee;           /* 单条超宽时的条内走马灯水平偏移(px，支持亚像素慢速) */
-    gboolean refresh_pending;  /* 到点的内容刷新挂起，等走马灯跑完一轮再执行 */
+    gint64 marquee_full_since; /* 走马灯滚到「内容已显示全」的时刻(us)，据此计停留 */
+    gboolean refresh_pending;  /* 到点的内容刷新挂起，等走马灯显示全再执行 */
     gboolean hovered;
     gboolean vertical;
     guint tick_id;
@@ -167,6 +166,7 @@ static void rebuild_content(PanelCtx *c) {
     gint old_active = c->active;
     gint old_phase = c->phase, old_frac = c->frac;
     gint64 old_since = c->phase_since;
+    gint64 old_full_since = c->marquee_full_since;
     gdouble old_marquee = c->marquee;
     if (c->items) g_ptr_array_free(c->items, TRUE);
     c->items = NULL;
@@ -392,9 +392,10 @@ static void rebuild_content(PanelCtx *c) {
         c->frac = old_frac;
         c->phase_since = old_since;
         c->marquee = old_marquee;
+        c->marquee_full_since = old_full_since;
     } else {
         c->active = 0; c->phase = 0; c->frac = 0;
-        c->marquee = 0;
+        c->marquee = 0; c->marquee_full_since = 0;
         c->phase_since = g_get_monotonic_time();
     }
     if (root) json_free(root);
@@ -407,18 +408,15 @@ static void rebuild_content(PanelCtx *c) {
 /* 与 xfce4-weather-plugin weather-scrollbox.c 一致的参数 */
 #define WEATHER_PAD        3      /* LABEL_PADDING */
 #define WEATHER_SPEED_MS   25     /* LABEL_SPEED，动画帧间隔 */
-#define MARQUEE_GAP        24     /* 走马灯首尾衔接的间隔(px) */
 
-/* 走马灯完整周期：文字自然宽度 + 当前一屏可见宽度 + 安全余量。
- * 必须按「实际绘制时的 along」动态算，而不能用构造期固定的 c->box_len：
- * XFCE 在长度调整/面板空间不足时可能分给插件比 box_width 更窄的宽度，
- * 裁剪区随之变窄；若周期仍按 box_len 算，第二份文字会提前进入裁剪区，
- * 与尚未完全离开的第一份首尾并排，看起来就是「提示语显示两次」。
- * +4px 余量保证第一份完全移出后才出现第二份，任何时刻框内最多一份。 */
-static gint marquee_cycle_of(const PanelItem *it, gint along) {
+/* 走马灯「滚完」所需位移：只滚动一份文字，从开头滚到末尾刚好进入显示框，
+ * 即整条内容都在框里露过一遍，不需要滚到文字完全离开框（不走到头）。
+ * travel = 文字自然宽度 - 一屏可见宽度；用实际绘制宽度 along 动态算，
+ * 与 on_draw 的裁剪区严格一致。到头后停留设定时长，再切换下一条内容。 */
+static gint marquee_travel_of(const PanelItem *it, gint along) {
     gint text_x = WEATHER_PAD + it->icon_w;
     gint clip_w = MAX(1, along - WEATHER_PAD - text_x);
-    return it->nat_w + clip_w + 4;
+    return MAX(0, it->nat_w - clip_w);
 }
 
 /* 为单条设置类别小图标（与文字颜色同源） */
@@ -534,7 +532,6 @@ static void apply_cfg(PanelCtx *c) {
         gint cap = MAX(1, along - 2 * WEATHER_PAD
                            - (it->icon_w > 0 ? it->icon_w + 3 : 0));
         it->marquee = FALSE;
-        it->marquee_cycle = 0;
         if (it->nat_w > cap) {
             if (cfg->box_width > 0) {
                 /* 固定显示框长度：保留自然宽度，由 draw_row 做从右往左走马灯 */
@@ -542,9 +539,6 @@ static void apply_cfg(PanelCtx *c) {
                 pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_NONE);
                 it->w = it->nat_w;
                 it->marquee = TRUE;
-                /* 周期按配置的显示框长度预估；真正绘制/on_tick 时会按实际
-                 * 分配宽度用 marquee_cycle_of 重算，避免面板分配变窄时重复 */
-                it->marquee_cycle = marquee_cycle_of(it, along);
             } else {
                 pango_layout_set_width(it->layout, cap * PANGO_SCALE);
                 pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_END);
@@ -599,12 +593,14 @@ static void draw_row_uv(cairo_t *cr, PanelItem *it, gint top, gint row_h,
      * 若沿用 logical 高度居中会把元音切掉；下移 -ink_top 使其完整可见。 */
     gint center = top + MAX(0, (row_h - it->ink_span) / 2) - it->ink_top;
     gint text_x = WEATHER_PAD + it->icon_w;
-    /* 周期 = 文字宽度 + 当前一屏可见宽度 + 余量：第一份完全移出框后，
-     * 第二份才从右侧进入，任意时刻框内最多一份文字，不会首尾两截并排
-     * 显示成「两次」。用实际 along 计算，见 marquee_cycle_of。 */
-    gint cycle = marquee_cycle_of(it, along);
-    /* 用浮点取模，慢速 0.1px/帧时也能逐帧亚像素推进而不是每 10 帧跳 1px */
-    gdouble shift = it->marquee && cycle > 0 ? fmod(marquee, (gdouble)cycle) : 0.0;
+    /* 只绘制一份文字：滚到「内容显示全」即停（shift 钳制在 travel），
+     * 绝不画第二份，因此框内不可能出现同一段文字两次。
+     * 保留浮点偏移，慢速 0.1px/帧时也能逐帧亚像素推进。 */
+    gdouble shift = 0.0;
+    if (it->marquee) {
+        gint travel = marquee_travel_of(it, along);
+        shift = CLAMP(marquee, 0.0, (gdouble)travel);
+    }
 
     cairo_save(cr);
     if (it->marquee) {
@@ -618,10 +614,8 @@ static void draw_row_uv(cairo_t *cr, PanelItem *it, gint top, gint row_h,
         gdk_cairo_set_source_pixbuf(cr, it->icon, WEATHER_PAD, iy);
         cairo_paint(cr);
     }
-    for (int rep = 0; rep < (it->marquee ? 2 : 1); rep++) {
-        cairo_move_to(cr, text_x - shift + rep * cycle, center);
-        pango_cairo_show_layout(cr, it->layout);
-    }
+    cairo_move_to(cr, text_x - shift, center);
+    pango_cairo_show_layout(cr, it->layout);
     cairo_restore(cr);
 }
 
@@ -685,49 +679,42 @@ static gboolean on_tick(gpointer data) {
 
     gint n = (gint)c->items->len;
     WeatherGeom g = weather_geom(c, c->da, cfg);
-    /* 与 on_draw 完全一致地限制可见长度，保证周期判定与绘制裁剪区同步 */
+    /* 与 on_draw 完全一致地限制可见长度，保证位移判定与绘制裁剪区同步 */
     if (cfg->box_width > 0 && c->box_len > 0)
         g.along = MIN(g.along, c->box_len);
     /* 全部条目已经同屏可见时不轮换，除非勾选了「内容较短时也轮换」 */
     gboolean need_swap = n > 1 && (n > g.rows || cfg->always_scroll);
     gboolean swapping = cfg->scroll && need_swap;
+    gboolean paused = cfg->pause_hover && c->hovered;
 
-    /* 当前可见行里若有超宽走马灯条目，取跑完一整轮所需的最大位移。
-     * 这类条目的停留时间不受「显示时长」限制：必须完整滚完一轮再切换下一项。 */
-    gint vis_cycle = 0;
-    if (swapping) {
-        for (gint r = 0; r < g.rows; r++) {
+    /* 当前可见行里若有超宽走马灯条目，取「滚到内容显示全」所需的最大位移。
+     * 只滚一份文字，滚到末尾进入框内即停，再按设定时长停留后切换下一条。 */
+    gint vis_travel = 0;
+    if (c->phase == 0) {
+        for (gint r = 0; r < g.rows && r < n; r++) {
             PanelItem *it = g_ptr_array_index(c->items, (c->active + r) % n);
             if (it->marquee)
-                vis_cycle = MAX(vis_cycle, marquee_cycle_of(it, g.along));
+                vis_travel = MAX(vis_travel, marquee_travel_of(it, g.along));
         }
     }
-    gboolean wait_marquee = vis_cycle > 0;
+    gboolean wait_marquee = vis_travel > 0;
 
-    /* 超宽条目的条内走马灯：按速度自右向左推进，悬停暂停；速度支持
-     * 0.1px/帧的亚像素慢速。轮换组内存在走马灯条目时不取模归零，
-     * 由下方在跑满一轮后触发切换；不轮换时循环滚动即可。 */
-    gboolean any_marquee = FALSE;
-    gint max_cycle = 0;
-    for (guint i = 0; i < c->items->len; i++) {
-        PanelItem *it = g_ptr_array_index(c->items, i);
-        if (it->marquee) {
-            any_marquee = TRUE;
-            max_cycle = MAX(max_cycle, marquee_cycle_of(it, g.along));
-        }
-    }
-    if (any_marquee && !(cfg->pause_hover && c->hovered) && c->phase == 0 &&
-        (!wait_marquee || c->marquee < (gdouble)vis_cycle)) {
-        c->marquee += MAX(0.1, cfg->marquee_speed);
-        if (!wait_marquee && max_cycle > 0)
-            while (c->marquee >= max_cycle) c->marquee -= max_cycle;
+    /* 走马灯推进：按速度自右向左滚动一份文字，悬停暂停，速度支持 0.1px/帧
+     * 亚像素慢速。滚到 travel 即停（不取模、不循环第二份），并记录到达时刻
+     * 用于计算「显示全之后的停留时长」。 */
+    if (wait_marquee && !paused && c->phase == 0 &&
+        c->marquee < (gdouble)vis_travel) {
+        c->marquee = MIN((gdouble)vis_travel,
+                         c->marquee + MAX(0.1, cfg->marquee_speed));
+        if (c->marquee >= (gdouble)vis_travel)
+            c->marquee_full_since = now;
     }
     gtk_widget_queue_draw(c->da);
 
-    /* 挂起的刷新：当前可见组含走马灯条目时必须等它跑满一轮；不含则立即刷新。
+    /* 挂起的刷新：当前可见组含走马灯条目时等它显示全再刷新；不含则立即刷新。
      * rebuild_content 已改为「内容未变则保留轮换/滚动进度」，双重保险。 */
     if (c->refresh_pending &&
-        (!wait_marquee || c->marquee >= (gdouble)vis_cycle)) {
+        (!wait_marquee || c->marquee >= (gdouble)vis_travel)) {
         c->refresh_pending = FALSE;
         rebuild_content(c);
         return TRUE;   /* rebuild_content 已重启定时器，终止本次旧源 */
@@ -738,9 +725,10 @@ static gboolean on_tick(gpointer data) {
         c->phase_since = now;
         return TRUE;
     }
-    if (cfg->pause_hover && c->hovered) {
+    if (paused) {
         /* 悬停暂停：冻结阶段计时，恢复后从头停留，避免突然跳行 */
         c->phase_since = now;
+        if (c->marquee_full_since) c->marquee_full_since = now;
         return TRUE;
     }
 
@@ -748,16 +736,22 @@ static gboolean on_tick(gpointer data) {
      * 关闭动画时按天气插件 LABEL_SLEEP_LONG 翻倍。 */
     gint64 hold = (gint64)CLAMP(cfg->interval_ms, 30, 500) * 50 * 1000;
     if (!cfg->animate) hold *= 2;
-    /* 整体替换过渡时长 450ms，步长越大越快（1~6 -> 550..150ms） */
+    /* 整体替换过渡时长，步长越大越快（1~6 -> 550..150ms） */
     gint fade_ms = CLAMP(600 - cfg->step_px * 75, 150, 550);
     if (c->phase == 0) {
-        /* 可见行有走马灯条目：跑完一轮即切换，忽略停留时长；
+        /* 有走马灯条目：先把一份内容滚到显示全，再停留「显示时长」后切换；
          * 其余条目仍按「显示时长」轮换。 */
-        gboolean ready = wait_marquee
-            ? (c->marquee >= (gdouble)vis_cycle)
-            : (now - c->phase_since >= hold);
+        gboolean ready;
+        if (wait_marquee) {
+            if (!c->marquee_full_since) c->marquee_full_since = now;
+            ready = (now - c->marquee_full_since >= hold);
+        } else {
+            ready = (now - c->phase_since >= hold);
+            c->marquee_full_since = 0;
+        }
         if (ready) {
             c->marquee = 0;
+            c->marquee_full_since = 0;
             if (cfg->animate) {
                 c->phase = 1;
                 c->phase_since = now;
@@ -777,7 +771,8 @@ static gboolean on_tick(gpointer data) {
             c->frac = 0;
             c->phase = 0;
             c->phase_since = now;
-            c->marquee = 0;   /* 新一组从起点开始滚动 */
+            c->marquee = 0;              /* 新一组从起点开始滚动 */
+            c->marquee_full_since = 0;
         }
     }
     return TRUE;

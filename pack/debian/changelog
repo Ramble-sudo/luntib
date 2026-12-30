@@ -1,8 +1,14 @@
+luntib (1.12.11-1) unstable; urgency=medium
+
+  * 走马灯改为只绘制一份文字：滚到「内容显示全」即停，停留设定的显示时长后
+    切换到下一条，不再绘制第二份副本，彻底消除节日/待办/提示语重复显示两次。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Wed, 30 Dec 2026 14:00:00 +0800
+
 luntib (1.12.10-1) unstable; urgency=medium
 
-  * 彻底修复 XFCE Panel 显示框走马灯重复显示：周期改为按实际绘制宽度动态
-    计算（marquee_cycle_of）并留 4px 安全余量，面板分配空间小于 box_width
-    时第二份文字不再提前进入裁剪区与尚未离开的第一份首尾并排。
+  * 走马灯周期改为按实际绘制宽度动态计算（marquee_cycle_of）并留 4px 安全余量，
+    面板分配空间小于 box_width 时第二份文字不再提前进入裁剪区首尾并排。
 
  -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Wed, 30 Dec 2026 12:50:00 +0800
 
