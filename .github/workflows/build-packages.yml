@@ -56,6 +56,9 @@ jobs:
       - name: 检出源码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
         with:
+          # 固定到触发事件的精确提交，避免强制更新 tag 后 runner 镜像里
+          # 残留的旧 tag 引用导致检出旧版本源码（RPM 作业曾因此错用 1.12.8）
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - name: 推导版本
@@ -103,6 +106,9 @@ jobs:
       - name: 检出源码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
         with:
+          # 固定到触发事件的精确提交，避免强制更新 tag 后 runner 镜像里
+          # 残留的旧 tag 引用导致检出旧版本源码（RPM 作业曾因此错用 1.12.8）
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - name: 推导版本
@@ -147,6 +153,9 @@ jobs:
       - name: 检出源码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
         with:
+          # 固定到触发事件的精确提交，避免强制更新 tag 后 runner 镜像里
+          # 残留的旧 tag 引用导致检出旧版本源码（RPM 作业曾因此错用 1.12.8）
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - name: 推导版本
@@ -193,6 +202,9 @@ jobs:
       - name: 检出源码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
         with:
+          # 固定到触发事件的精确提交，避免强制更新 tag 后 runner 镜像里
+          # 残留的旧 tag 引用导致检出旧版本源码（RPM 作业曾因此错用 1.12.8）
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - name: 校验网页版源码已随 tag 发布
@@ -239,6 +251,9 @@ jobs:
       - name: 检出源码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
         with:
+          # 固定到触发事件的精确提交，避免强制更新 tag 后 runner 镜像里
+          # 残留的旧 tag 引用导致检出旧版本源码（RPM 作业曾因此错用 1.12.8）
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - name: 校验网页版源码已随 tag 发布
@@ -283,6 +298,9 @@ jobs:
       - name: 检出源码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
         with:
+          # 固定到触发事件的精确提交，避免强制更新 tag 后 runner 镜像里
+          # 残留的旧 tag 引用导致检出旧版本源码（RPM 作业曾因此错用 1.12.8）
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - name: 校验网页版源码已随 tag 发布
@@ -329,6 +347,9 @@ jobs:
       - name: 检出源码
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
         with:
+          # 固定到触发事件的精确提交，避免强制更新 tag 后 runner 镜像里
+          # 残留的旧 tag 引用导致检出旧版本源码（RPM 作业曾因此错用 1.12.8）
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - name: 推导版本
