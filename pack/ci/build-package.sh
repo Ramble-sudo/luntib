@@ -79,14 +79,26 @@ prepare_tarball() {
         && local_ok=1
     if [ "$local_ok" = 1 ] &&
        git -c safe.directory='*' archive --format=tar.gz \
-           --prefix="luntib-$ver/" HEAD -o "$out" 2>/dev/null; then
+           --prefix="luntib-$ver/" HEAD -o "$out" 2>/dev/null && [ -s "$out" ]; then
         say "已从当前源码生成 $out（免下载）"
         return 0
     fi
     say "下载 tag tarball ……"
-    curl --http1.1 -fsSL --retry 6 --retry-delay 3 --retry-all-errors \
+    if curl --http1.1 -fsSL --retry 6 --retry-delay 3 --retry-all-errors \
       -o "$out" "https://github.com/Ramble-sudo/luntib/archive/refs/tags/v$ver.tar.gz" \
-      || die "源码下载失败"
+      && [ -s "$out" ]; then
+        return 0
+    fi
+    # codeload 偶发 502/超时时回退到当前 checkout 的干净源码打包，
+    # 保证 rpmbuild/makepkg 的 Source0 始终存在且不含 .git 与本地敏感文件。
+    say "tag tarball 下载失败，回退到当前 checkout 生成 $out"
+    local wdir
+    wdir="$(mktemp -d)"
+    export_src "$wdir"
+    rm -f "$out"
+    tar -czf "$out" -C "$wdir" --transform "s,^\.,luntib-$ver," .
+    rm -rf "$wdir"
+    [ -s "$out" ] || die "源码 tarball 生成失败"
 }
 
 case "$PLATFORM" in
