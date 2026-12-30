@@ -700,14 +700,21 @@ static gboolean on_tick(gpointer data) {
     gboolean wait_marquee = vis_travel > 0;
 
     /* 走马灯推进：按速度自右向左滚动一份文字，悬停暂停，速度支持 0.1px/帧
-     * 亚像素慢速。滚到 travel 即停（不取模、不循环第二份），并记录到达时刻
-     * 用于计算「显示全之后的停留时长」。 */
-    if (wait_marquee && !paused && c->phase == 0 &&
-        c->marquee < (gdouble)vis_travel) {
-        c->marquee = MIN((gdouble)vis_travel,
-                         c->marquee + MAX(0.1, cfg->marquee_speed));
-        if (c->marquee >= (gdouble)vis_travel)
+     * 亚像素慢速。滚到 travel 即停（不取模、不循环第二份）。
+     * 关键：只有真正滚到「内容显示全」(marquee >= vis_travel) 才记录到达时刻；
+     * 未滚完时 marquee_full_since 必须为 0，绝不能让停留计时提前启动。 */
+    if (wait_marquee && c->phase == 0) {
+        if (c->marquee < (gdouble)vis_travel) {
+            c->marquee_full_since = 0;
+            if (!paused) {
+                c->marquee = MIN((gdouble)vis_travel,
+                                 c->marquee + MAX(0.1, cfg->marquee_speed));
+                if (c->marquee >= (gdouble)vis_travel)
+                    c->marquee_full_since = now;
+            }
+        } else if (!c->marquee_full_since) {
             c->marquee_full_since = now;
+        }
     }
     gtk_widget_queue_draw(c->da);
 
@@ -743,8 +750,10 @@ static gboolean on_tick(gpointer data) {
          * 其余条目仍按「显示时长」轮换。 */
         gboolean ready;
         if (wait_marquee) {
-            if (!c->marquee_full_since) c->marquee_full_since = now;
-            ready = (now - c->marquee_full_since >= hold);
+            /* 长提示语严格等「从右到左跑马灯全部显示完」才开始计停留时长，
+             * 不受设置的切换时间提前打断；滚完前 marquee_full_since=0 恒不就绪。 */
+            ready = c->marquee_full_since > 0 &&
+                    (now - c->marquee_full_since >= hold);
         } else {
             ready = (now - c->phase_since >= hold);
             c->marquee_full_since = 0;

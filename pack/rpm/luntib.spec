@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.11
+Version:        1.12.12
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,11 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Wed Dec 30 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.12-1
+- 修复长提示语提前切换：停留计时起点由「滚动开始」改为「跑马灯全部显示完」
+  的时刻（marquee_full_since），未滚完时保持 0，绝不按设置的切换时间提前切走。
+- 新增面板显示框需求规格 docs/PANEL_DISPLAY_SPEC.md 与 CODEBUDDY.md 项目约定。
+
 * Wed Dec 30 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.11-1
 - 走马灯改为只绘制一份文字：滚到「内容显示全」即停，停留设定的显示时长后
   切换到下一条，彻底消除节日/待办/提示语重复显示两次。
