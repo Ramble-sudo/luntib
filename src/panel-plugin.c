@@ -409,6 +409,18 @@ static void rebuild_content(PanelCtx *c) {
 #define WEATHER_SPEED_MS   25     /* LABEL_SPEED，动画帧间隔 */
 #define MARQUEE_GAP        24     /* 走马灯首尾衔接的间隔(px) */
 
+/* 走马灯完整周期：文字自然宽度 + 当前一屏可见宽度 + 安全余量。
+ * 必须按「实际绘制时的 along」动态算，而不能用构造期固定的 c->box_len：
+ * XFCE 在长度调整/面板空间不足时可能分给插件比 box_width 更窄的宽度，
+ * 裁剪区随之变窄；若周期仍按 box_len 算，第二份文字会提前进入裁剪区，
+ * 与尚未完全离开的第一份首尾并排，看起来就是「提示语显示两次」。
+ * +4px 余量保证第一份完全移出后才出现第二份，任何时刻框内最多一份。 */
+static gint marquee_cycle_of(const PanelItem *it, gint along) {
+    gint text_x = WEATHER_PAD + it->icon_w;
+    gint clip_w = MAX(1, along - WEATHER_PAD - text_x);
+    return it->nat_w + clip_w + 4;
+}
+
 /* 为单条设置类别小图标（与文字颜色同源） */
 static void panel_item_set_icon(PanelItem *it, gboolean show_icon, gint size) {
     if (it->icon) { g_object_unref(it->icon); it->icon = NULL; }
@@ -530,10 +542,9 @@ static void apply_cfg(PanelCtx *c) {
                 pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_NONE);
                 it->w = it->nat_w;
                 it->marquee = TRUE;
-                /* 一屏可见宽度（图标右侧到裁剪区右缘），作为两份文字之间的
-                 * 最小间隔：rep=0 完全离开后 rep=1 才进入，杜绝重复显示 */
-                gint vis = MAX(1, along - WEATHER_PAD - (WEATHER_PAD + it->icon_w));
-                it->marquee_cycle = it->nat_w + vis;
+                /* 周期按配置的显示框长度预估；真正绘制/on_tick 时会按实际
+                 * 分配宽度用 marquee_cycle_of 重算，避免面板分配变窄时重复 */
+                it->marquee_cycle = marquee_cycle_of(it, along);
             } else {
                 pango_layout_set_width(it->layout, cap * PANGO_SCALE);
                 pango_layout_set_ellipsize(it->layout, PANGO_ELLIPSIZE_END);
@@ -588,10 +599,10 @@ static void draw_row_uv(cairo_t *cr, PanelItem *it, gint top, gint row_h,
      * 若沿用 logical 高度居中会把元音切掉；下移 -ink_top 使其完整可见。 */
     gint center = top + MAX(0, (row_h - it->ink_span) / 2) - it->ink_top;
     gint text_x = WEATHER_PAD + it->icon_w;
-    /* 周期 = 文字宽度 + 一整屏可见宽度：第一份完全移出框后，第二份才从右侧
-     * 进入，任意时刻框内最多一份文字，不会首尾两截并排显示成「两次」。
-     * 见 apply_cfg 中 marquee_cycle 的计算。 */
-    gint cycle = it->marquee_cycle;
+    /* 周期 = 文字宽度 + 当前一屏可见宽度 + 余量：第一份完全移出框后，
+     * 第二份才从右侧进入，任意时刻框内最多一份文字，不会首尾两截并排
+     * 显示成「两次」。用实际 along 计算，见 marquee_cycle_of。 */
+    gint cycle = marquee_cycle_of(it, along);
     /* 用浮点取模，慢速 0.1px/帧时也能逐帧亚像素推进而不是每 10 帧跳 1px */
     gdouble shift = it->marquee && cycle > 0 ? fmod(marquee, (gdouble)cycle) : 0.0;
 
@@ -674,6 +685,9 @@ static gboolean on_tick(gpointer data) {
 
     gint n = (gint)c->items->len;
     WeatherGeom g = weather_geom(c, c->da, cfg);
+    /* 与 on_draw 完全一致地限制可见长度，保证周期判定与绘制裁剪区同步 */
+    if (cfg->box_width > 0 && c->box_len > 0)
+        g.along = MIN(g.along, c->box_len);
     /* 全部条目已经同屏可见时不轮换，除非勾选了「内容较短时也轮换」 */
     gboolean need_swap = n > 1 && (n > g.rows || cfg->always_scroll);
     gboolean swapping = cfg->scroll && need_swap;
@@ -685,7 +699,7 @@ static gboolean on_tick(gpointer data) {
         for (gint r = 0; r < g.rows; r++) {
             PanelItem *it = g_ptr_array_index(c->items, (c->active + r) % n);
             if (it->marquee)
-                vis_cycle = MAX(vis_cycle, it->marquee_cycle);
+                vis_cycle = MAX(vis_cycle, marquee_cycle_of(it, g.along));
         }
     }
     gboolean wait_marquee = vis_cycle > 0;
@@ -699,7 +713,7 @@ static gboolean on_tick(gpointer data) {
         PanelItem *it = g_ptr_array_index(c->items, i);
         if (it->marquee) {
             any_marquee = TRUE;
-            max_cycle = MAX(max_cycle, it->marquee_cycle);
+            max_cycle = MAX(max_cycle, marquee_cycle_of(it, g.along));
         }
     }
     if (any_marquee && !(cfg->pause_hover && c->hovered) && c->phase == 0 &&

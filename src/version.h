@@ -7,6 +7,6 @@
 #ifndef LUNTIB_VERSION_H
 #define LUNTIB_VERSION_H
 
-#define LUNTIB_VERSION "1.12.9"
+#define LUNTIB_VERSION "1.12.10"
 
 #endif /* LUNTIB_VERSION_H */

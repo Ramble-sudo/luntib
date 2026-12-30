@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.9
+Version:        1.12.10
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,10 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Wed Dec 30 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.10-1
+- 彻底修复 XFCE Panel 显示框走马灯重复显示：周期按实际绘制宽度动态计算并留
+  4px 安全余量，面板分配空间小于 box_width 时不再出现首尾两截并排。
+
 * Wed Dec 30 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.9-1
 - 修复 XFCE Panel 显示框节日/待办/提示语重复显示两次的问题：改用稳定
   box_len 判定超宽，走马灯周期改为「文字宽度 + 一屏可见宽度」。
