@@ -115,6 +115,18 @@ int main(int argc, char **argv) {
     CHECK(span <= ph, "ink_span 不含 logical 行距空白（避免过度缩字号）");
     if (tib) {
         CHECK(top < 0, "藏文上方元音伸出 logical 顶边（ink_top < 0）");
+        /* 下方元音/下加字（测试文本含 ཀུ、བཀྲ）由真实 ink 上下对称居中保护 */
+        gint row_h = span + 2;
+        gint center = tibfont_ink_center(0, row_h, top, span);
+        gint iy = center + top;
+        CHECK(iy >= 0 && iy + ih <= row_h,
+              "按真实 ink 居中后上下元音完整落在面板行内（含下方元音）");
+        gint small_h = span - 8;
+        gint c2 = tibfont_ink_center(0, small_h, top, span);
+        gint iy2 = c2 + top;
+        CHECK(ABS(iy2 - (small_h - span) / 2) <= 1 &&
+              ABS((iy2 + ih) - (small_h + span) / 2) <= 1,
+              "ink 超出行高时上下溢出对称，不再把下方元音全裁在行底");
     }
 
     /* 纯中文不触发藏文属性 */

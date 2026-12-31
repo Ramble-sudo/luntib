@@ -25,5 +25,9 @@ gboolean tibfont_apply(PangoLayout *lay, const char *plain, const char *family);
 /* 求 layout 的真实 ink 竖直跨度（含负的 ink_top，即藏文上方元音超出
  * logical 顶边的部分），供面板按 ink 居中、避免上方元音被裁切。 */
 gint tibfont_ink_span(PangoLayout *lay, gint *ink_top_out, gint *ink_h_out);
+/* 按真实 ink 上下对称居中，返回 layout logical 顶边在行内的纵坐标；
+ * 使 ink 顶/底分别落在 row_top+(row_h-ink_span)/2 与 row_top+(row_h+ink_span)/2，
+ * 上方元音与下方元音/下加字都不会因溢出全堆到行底被裁。 */
+gint tibfont_ink_center(gint row_top, gint row_h, gint ink_top, gint ink_span);
 
 #endif

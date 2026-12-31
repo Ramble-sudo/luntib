@@ -54,11 +54,17 @@ void widgetstyle_reset_all(WidgetStyleModel *ws);
 /* 生成只覆盖已配置组件的 CSS；全默认时返回空串 */
 char *widgetstyle_make_css(WidgetStyleModel *ws);
 
-/* ===== 浮窗整体布局（背景透明度 + 模块排列次序） =====
+/* ===== 浮窗整体布局（背景透明度 + 模块排列次序 + 宽度模式） =====
  * 存在同一份 widgetstyle.json 顶层：
  *   "opacity": 0.94,                     // 0.30~1.00，默认 0.94
  *   "order": ["solar","lunar","tibetan","fest","todo","quote"]
+ *   "width_mode": "auto"                 // "auto"=自动贴合提示语宽度（默认）
+ *                                        // "fixed"=固定宽度（拖拽后保持，重启仍生效）
  */
+typedef enum {
+    WIDGET_WIDTH_AUTO = 0,
+    WIDGET_WIDTH_FIXED = 1
+} WidgetWidthMode;
 #define WIDGET_ORDER_COUNT 6
 
 /* 模块下标（order 数组里的值） */
@@ -82,5 +88,9 @@ void widgetstyle_reset_order(WidgetStyleModel *ws);
 /* 背景不透明度，0.30~1.00，默认 0.94 */
 double widgetstyle_opacity(WidgetStyleModel *ws);
 void widgetstyle_set_opacity(WidgetStyleModel *ws, double opacity);
+
+/* 宽度模式：自动贴合提示语宽度 / 固定宽度（默认自动） */
+WidgetWidthMode widgetstyle_width_mode(WidgetStyleModel *ws);
+void widgetstyle_set_width_mode(WidgetStyleModel *ws, WidgetWidthMode mode);
 
 #endif /* LUNTIB_WIDGETSTYLE_H */

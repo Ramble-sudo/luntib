@@ -42,9 +42,10 @@ struct WidgetCfgDlg {
     GtkWidget *w_color_ck[WIDGETK_COUNT];
     GtkWidget *w_color[WIDGETK_COUNT];
 
-    /* 浮窗整体布局：透明度 + 模块次序 */
+    /* 浮窗整体布局：透明度 + 宽度模式 + 模块次序 */
     GtkWidget *opacity_scale;
     GtkWidget *opacity_label;
+    GtkWidget *cb_width_mode;
     GtkWidget *ord_list;
     int        ord[WIDGET_ORDER_COUNT];
 
@@ -329,6 +330,9 @@ static void sync_controls(WidgetCfgDlg *d) {
         snprintf(buf, sizeof(buf), "%d%%", (int)(op * 100.0 + 0.5));
         if (d->opacity_label) gtk_label_set_text(GTK_LABEL(d->opacity_label), buf);
     }
+    if (d->cb_width_mode)
+        gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_width_mode),
+            widgetstyle_width_mode(d->wstyle) == WIDGET_WIDTH_FIXED ? 1 : 0);
     rebuild_order(d);
     const JieqiCfg *jc = d->jieqi ? jieqi_get(d->jieqi) : NULL;
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_jieqi_show),
@@ -426,6 +430,17 @@ static void on_opacity_reset(GtkButton *b, gpointer data) {
     gtk_range_set_value(GTK_RANGE(d->opacity_scale), 0.94);
     d->loading = FALSE;
     widgetstyle_set_opacity(d->wstyle, 0.94);
+    notify_changed(d);
+}
+
+/* ---------- 浮窗宽度模式（自动贴合提示语 / 固定宽度） ---------- */
+
+static void on_width_mode_changed(GtkComboBox *cb, gpointer data) {
+    WidgetCfgDlg *d = (WidgetCfgDlg *)data;
+    if (!d || d->loading) return;
+    int act = gtk_combo_box_get_active(cb);
+    widgetstyle_set_width_mode(d->wstyle,
+        act == 1 ? WIDGET_WIDTH_FIXED : WIDGET_WIDTH_AUTO);
     notify_changed(d);
 }
 
@@ -577,6 +592,24 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
     g_signal_connect(orst, "clicked", G_CALLBACK(on_opacity_reset), d);
     gtk_box_pack_start(GTK_BOX(orow), orst, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), orow, FALSE, FALSE, 0);
+
+    /* ===== 浮窗宽度模式 ===== */
+    section(box, "浮窗宽度模式");
+    GtkWidget *wrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *wlabel = gtk_label_new("宽度");
+    gtk_widget_set_name(wlabel, "qlabel");
+    gtk_box_pack_start(GTK_BOX(wrow), wlabel, FALSE, FALSE, 0);
+    d->cb_width_mode = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->cb_width_mode),
+                                   "自动贴合提示语宽度（随提示语变化）");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->cb_width_mode),
+                                   "固定宽度（拖到满意宽度后保持，重启仍生效）");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_width_mode),
+        widgetstyle_width_mode(d->wstyle) == WIDGET_WIDTH_FIXED ? 1 : 0);
+    g_signal_connect(d->cb_width_mode, "changed",
+                     G_CALLBACK(on_width_mode_changed), d);
+    gtk_box_pack_start(GTK_BOX(wrow), d->cb_width_mode, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), wrow, FALSE, FALSE, 0);
 
     /* ===== 模块排列次序 ===== */
     section(box, "信息模块排列次序（从上到下，点击 ↑ ↓ 调整）");

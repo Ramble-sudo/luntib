@@ -551,6 +551,34 @@ int main(int argc, char **argv) {
     g_free(mpath);
     g_free(mdir);
 
+    printf("\n[3h] 提示语出处/作品与作者（v1.12.13）\n");
+    gchar *qdir = g_build_filename(g_get_user_config_dir(), "luntib", NULL);
+    gchar *qpath = g_build_filename(qdir, "quotes.json", NULL);
+    g_file_set_contents(qpath,
+        "{\"unit\":\"hour\",\"value\":1,\"mode\":\"order\",\"cursor\":0,"
+        "\"active\":[\"测试\"],\"groups\":[{\"name\":\"测试\",\"category\":\"poem\","
+        "\"items\":[{\"text\":\"春有百花秋有月\",\"source\":\"颂平常心是道\","
+        "\"author\":\"无门慧开\"}]}]}\n", -1, NULL);
+    cfg = *panelview_get(pv);
+    cfg.box_width = 0;
+    cfg.marquee_speed = 4;
+    cfg.refresh_sec = 60;
+    for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++)
+        cfg.show[i] = (i == PANELVIEW_QUOTE) ? 1 : 0;
+    panelview_set(pv, &cfg);
+    pump(1500);
+    tip = ebox ? gtk_widget_get_tooltip_text(ebox) : NULL;
+    printf("     仅提示语: %s\n", tip ? tip : "(空)");
+    CHECK(tip && strstr(tip, "春有百花秋有月") &&
+          strstr(tip, "颂平常心是道") && strstr(tip, "无门慧开"),
+          "面板提示语同时显示正文、出处/作品与作者");
+    CHECK(tip && count_tip(ebox, "春有百花秋有月") == 1,
+          "正文与出处/作者合并为同一条，绝不出现第二份副本（规则 A）");
+    g_free(tip);
+    g_unlink(qpath);
+    g_free(qpath);
+    g_free(qdir);
+
     panelview_reset(pv);
     pump(600);
     printf("\n[4] 与浮窗样式配置互不覆盖\n");

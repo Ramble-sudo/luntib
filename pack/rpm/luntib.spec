@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.12
+Version:        1.12.13
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,13 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Thu Dec 31 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.13-1
+- 面板提示语显示出处/作品与作者（与正文合并为同一条，不重复）；修复
+  todo_oneline 误把《》截断为非法 UTF-8。
+- 修复藏文下方元音/下加字显示不全：按真实 ink 上下对称居中，单行也做
+  字号收敛。
+- 桌面浮窗新增「自动贴合提示语宽度 / 固定宽度」模式，拖拽后保持并重启生效。
+
 * Wed Dec 30 2026 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.12-1
 - 修复长提示语提前切换：停留计时起点由「滚动开始」改为「跑马灯全部显示完」
   的时刻（marquee_full_since），未滚完时保持 0，绝不按设置的切换时间提前切走。

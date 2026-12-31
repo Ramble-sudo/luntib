@@ -63,6 +63,7 @@ struct WidgetStyleModel {
     gboolean has[WIDGETK_COUNT];
     double opacity;
     int order[WIDGET_ORDER_COUNT];
+    WidgetWidthMode width_mode;
     gint64 mtime;
 };
 
@@ -125,6 +126,7 @@ static void model_load(WidgetStyleModel *ws) {
     memset(ws->has, 0, sizeof(ws->has));
     ws->opacity = WIDGET_DEFAULT_OPACITY;
     default_order(ws->order);
+    ws->width_mode = WIDGET_WIDTH_AUTO;
     char *txt = NULL;
     if (g_file_get_contents(ws->path, &txt, NULL, NULL) && txt) {
         Json *root = json_parse(txt, NULL, 0);
@@ -138,6 +140,9 @@ static void model_load(WidgetStyleModel *ws) {
                 ws->opacity = v;
             }
             parse_order(json_get(root, "order"), ws->order);
+            const char *wm = json_get_str(root, "width_mode");
+            if (strcmp(wm, "fixed") == 0) ws->width_mode = WIDGET_WIDTH_FIXED;
+            else ws->width_mode = WIDGET_WIDTH_AUTO;
             const Json *styles = json_get(root, "styles");
             for (int i = 0; i < json_len(styles); i++) {
                 const char *key = json_key_at(styles, i);
@@ -165,7 +170,8 @@ static void model_save(WidgetStyleModel *ws) {
         if (i) g_string_append(b, ",");
         g_string_append_printf(b, "\"%s\"", g_block_ids[ws->order[i]]);
     }
-    g_string_append(b, "],\"styles\":{");
+    g_string_append_printf(b, "],\"width_mode\":\"%s\",\"styles\":{",
+                           ws->width_mode == WIDGET_WIDTH_FIXED ? "fixed" : "auto");
     int first = 1;
     for (int k = 0; k < WIDGETK_COUNT; k++) {
         if (!ws->has[k]) continue;
@@ -305,6 +311,20 @@ void widgetstyle_set_opacity(WidgetStyleModel *ws, double opacity) {
     if (opacity < 0.30) opacity = 0.30;
     if (opacity > 1.00) opacity = 1.00;
     ws->opacity = opacity;
+    model_save(ws);
+}
+
+WidgetWidthMode widgetstyle_width_mode(WidgetStyleModel *ws) {
+    if (!ws) return WIDGET_WIDTH_AUTO;
+    widgetstyle_reload_if_changed(ws);
+    return ws->width_mode;
+}
+
+void widgetstyle_set_width_mode(WidgetStyleModel *ws, WidgetWidthMode mode) {
+    if (!ws) return;
+    widgetstyle_reload_if_changed(ws);
+    ws->width_mode = (mode == WIDGET_WIDTH_FIXED)
+        ? WIDGET_WIDTH_FIXED : WIDGET_WIDTH_AUTO;
     model_save(ws);
 }
 

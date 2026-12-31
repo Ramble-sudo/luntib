@@ -87,17 +87,19 @@ gboolean tibfont_apply(PangoLayout *lay, const char *plain, const char *family) 
 }
 
 gint tibfont_ink_span(PangoLayout *lay, gint *ink_top_out, gint *ink_h_out) {
-    gint pw = 0, ph = 0;
-    pango_layout_get_pixel_size(lay, &pw, &ph);
     PangoRectangle ink = { 0 };
     pango_layout_get_pixel_extents(lay, &ink, NULL);
-    /* ink.y 可能为负（藏文上方元音伸出 logical 顶边）。只用真实 ink 像素
-     * 范围，不把 logical 行距空白算进来，避免面板为藏文过度缩小字号。 */
-    (void)pw;
-    (void)ph;
-    gint top = MIN(0, ink.y);
-    gint bot = MAX(0, ink.y + ink.height);
-    if (ink_top_out) *ink_top_out = top;
+    /* 只用真实 ink 像素范围，不把 logical 行距空白算进来，避免面板为藏文
+     * 过度缩小字号；ink.y 可为负（上方元音伸出 logical 顶边），ink.y+height
+     * 可超出 logical 底边（下方元音/下加字下伸）。返回真实 ink 高度，
+     * ink_top_out 返回真实 ink 顶边偏移，供调用方上下对称居中。 */
+    if (ink_top_out) *ink_top_out = ink.y;
     if (ink_h_out) *ink_h_out = ink.height;
-    return MAX(1, bot - top);
+    return MAX(1, ink.height);
+}
+
+gint tibfont_ink_center(gint row_top, gint row_h, gint ink_top, gint ink_span) {
+    /* 允许 (row_h - ink_span)/2 为负：ink 超出行高时上下溢出对称，
+     * 而不是把全部溢出堆到行底裁掉下方元音/下加字。 */
+    return row_top + (row_h - ink_span) / 2 - ink_top;
 }

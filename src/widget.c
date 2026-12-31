@@ -397,6 +397,9 @@ static gint natural_height(GtkWidget *win) {
     gint w = 0, h = 0;
     gtk_window_get_size(GTK_WINDOW(win), &w, &h);
     if (w <= 1) w = 208;
+    /* 优先按已同步的提示语标签宽度反推浮窗目标宽度：gtk_window_resize 是
+     * 异步的，直接读窗口尺寸可能还是旧宽度，导致自动宽度模式下折行高度算错。 */
+    if (ctx && ctx->quote_width > 0) w = ctx->quote_width + 29;
     gint content_w = w - 6;   /* 左右边框 2px + 左侧藏红条 3px + 1px 余量 */
     if (content_w < 100) content_w = 100;
     gint target = 2;          /* 上下边框共 2px（多留余量会在提示语下方撑出空白） */
@@ -469,20 +472,82 @@ static gboolean fit_idle_cb(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+static gint natural_width(GtkWidget *win);
+
 static void fit_window_height(GtkWidget *win, gboolean save) {
     struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
     if (!ctx) return;
     gint w = 0, h = 0, x = 0, y = 0;
     gtk_window_get_size(GTK_WINDOW(win), &w, &h);
     gtk_window_get_position(GTK_WINDOW(win), &x, &y);
+    gint cur_w = w;
+    /* 自动宽度模式：高度贴合必须按当前提示语的目标宽度算折行，否则仍用
+     * 上一轮的旧宽度，藏文/长诗词会算出虚高或裁掉末行。 */
+    if (ctx->wstyle && widgetstyle_width_mode(ctx->wstyle) == WIDGET_WIDTH_AUTO) {
+        gint aw = natural_width(win);
+        if (aw > 0) w = aw;
+    }
     sync_quote_width(ctx, w);
     gint target = natural_height(win);
-    if (target != h) gtk_window_resize(GTK_WINDOW(win), w, target);
+    if (target != h || w != cur_w)
+        gtk_window_resize(GTK_WINDOW(win), w, target);
     if (ctx->auto_height && gtk_widget_get_realized(win)) {
         if (!ctx->fit_idle) ctx->fit_pass = 0;
         schedule_fit_idle(ctx, save);
     } else if (save) {
-        save_state(x, y, w, h, ctx->auto_height, ctx->sticky);
+        save_state(x, y, w, target, ctx->auto_height, ctx->sticky);
+    }
+}
+
+/* 自动宽度模式下，按当前提示语正文与出处行的最长自然行宽求浮窗目标宽度：
+ * 正文/出处行取不折行的自然宽度，加左右内边距与边框（29+6=35px），并保证
+ * 不小于其它信息（公历/农历/藏历/节日/待办）所需的最小宽度。
+ * 固定宽度模式（widgetstyle.json width_mode=fixed）不参与，宽度完全由用户
+ * 拖拽决定并写入 widget.pos，重启后仍保持该宽度。 */
+static gint natural_width(GtkWidget *win) {
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    if (!ctx || !ctx->inner_box) return 0;
+    gint qw = 0;
+    if (ctx->lab_quote && gtk_widget_get_visible(ctx->lab_quote)) {
+        /* 临时解除最小宽度锁，取得当前提示语不折行的自然行宽 */
+        gtk_widget_set_size_request(ctx->lab_quote, -1, -1);
+        gint mn = 0, na = 0;
+        gtk_widget_get_preferred_width(ctx->lab_quote, &mn, &na);
+        qw = MAX(mn, na);
+        if (ctx->lab_quote_meta && gtk_widget_get_visible(ctx->lab_quote_meta)) {
+            gtk_widget_set_size_request(ctx->lab_quote_meta, -1, -1);
+            gtk_widget_get_preferred_width(ctx->lab_quote_meta, &mn, &na);
+            qw = MAX(qw, MAX(mn, na));
+        }
+    }
+    gint base_mn = 0, base_na = 0;
+    gtk_widget_get_preferred_width(ctx->inner_box, &base_mn, &base_na);
+    gint target = MAX(qw + 35, base_mn + 6);
+    if (target < WIDGET_MIN_W) target = WIDGET_MIN_W;
+    if (target > WIDGET_MAX_W) target = WIDGET_MAX_W;
+    /* 让后续 sync_quote_width 必定按新宽度重设标签最小宽度 */
+    ctx->quote_width = -1;
+    return target;
+}
+
+/* 自动贴合提示语宽度：宽度随当前提示语变化，高度随后按新宽度贴合。
+ * 固定宽度模式下直接返回，绝不改动用户拖拽出的宽度。 */
+static void fit_window_width(GtkWidget *win, gboolean save) {
+    struct WidgetCtx *ctx = g_object_get_data(G_OBJECT(win), "ctx");
+    if (!ctx || !ctx->wstyle ||
+        widgetstyle_width_mode(ctx->wstyle) != WIDGET_WIDTH_AUTO) return;
+    gint tw = natural_width(win);
+    gint w = 0, h = 0, x = 0, y = 0;
+    gtk_window_get_size(GTK_WINDOW(win), &w, &h);
+    gtk_window_get_position(GTK_WINDOW(win), &x, &y);
+    if (tw > 0 && tw != w)
+        gtk_window_resize(GTK_WINDOW(win), tw, h > 1 ? h : WIDGET_MIN_H);
+    if (ctx->auto_height) {
+        fit_window_height(win, save);
+    } else if (save) {
+        sync_quote_width(ctx, tw > 0 ? tw : w);
+        save_state(x, y, tw > 0 ? tw : w, h > 1 ? h : WIDGET_MIN_H,
+                   FALSE, ctx->sticky);
     }
 }
 
@@ -784,7 +849,10 @@ void widget_show(GtkWidget *win) {
                 tvc ? tvc->show[TODOVIEW_SHOW_TODO_COUNT] : 1);
     }
     apply_saved_size(win);
-    if (ctx && ctx->auto_height) fit_window_height(win, FALSE);
+    if (ctx && ctx->wstyle &&
+        widgetstyle_width_mode(ctx->wstyle) == WIDGET_WIDTH_AUTO)
+        fit_window_width(win, FALSE);
+    else if (ctx && ctx->auto_height) fit_window_height(win, FALSE);
     if (g_near_req.active) {
         NearPanelReq req = g_near_req;
         memset(&g_near_req, 0, sizeof(g_near_req));
@@ -912,9 +980,14 @@ static void preview_quote_impl(GtkWidget *win, const char *text,
     }
     apply_quote_style(ctx);
     show_quote_text(ctx, ctx->preview_text ? ctx->preview_text : "", ctx->preview_meta);
-    /* 预览不同长度的提示语时即时贴合高度，避免预览多行藏文留下空白 */
-    if (ctx->auto_height && gtk_widget_get_realized(win))
-        fit_window_height(win, FALSE);
+    /* 预览不同长度的提示语时即时贴合宽度/高度，避免多行藏文留下空白或裁切 */
+    if (gtk_widget_get_realized(win)) {
+        if (ctx->wstyle &&
+            widgetstyle_width_mode(ctx->wstyle) == WIDGET_WIDTH_AUTO)
+            fit_window_width(win, FALSE);
+        else if (ctx->auto_height)
+            fit_window_height(win, FALSE);
+    }
 }
 
 void widget_preview_quote(GtkWidget *win, const char *text) {
@@ -1644,9 +1717,14 @@ void widget_refresh(GtkWidget *win) {
     /* 跨天/启动时提醒昨日未完成待办（有通知回调时才会真正弹） */
     maybe_notify_overdue(ctx);
 
-    /* 自动贴合高度：内容变短时随之收缩，提示语下方不再累积空白 */
-    if (ctx->auto_height && gtk_widget_get_realized(win))
-        fit_window_height(win, TRUE);
+    /* 自动宽度贴合当前提示语；自动贴合高度：内容变短时随之收缩 */
+    if (gtk_widget_get_realized(win)) {
+        if (ctx->wstyle &&
+            widgetstyle_width_mode(ctx->wstyle) == WIDGET_WIDTH_AUTO)
+            fit_window_width(win, TRUE);
+        else if (ctx->auto_height)
+            fit_window_height(win, TRUE);
+    }
 #undef SHOW
 }
 
@@ -2210,6 +2288,22 @@ static void on_menu_auto_height(GtkCheckMenuItem *i, gpointer data) {
     }
 }
 
+static void on_menu_auto_width(GtkCheckMenuItem *i, gpointer data) {
+    struct WidgetCtx *ctx = (struct WidgetCtx *)data;
+    if (!ctx || !ctx->window || !ctx->wstyle) return;
+    gboolean auto_w = gtk_check_menu_item_get_active(i);
+    widgetstyle_set_width_mode(ctx->wstyle,
+        auto_w ? WIDGET_WIDTH_AUTO : WIDGET_WIDTH_FIXED);
+    if (auto_w) {
+        fit_window_width(ctx->window, TRUE);
+    } else {
+        gint x = 0, y = 0, w = 0, h = 0;
+        gtk_window_get_position(GTK_WINDOW(ctx->window), &x, &y);
+        gtk_window_get_size(GTK_WINDOW(ctx->window), &w, &h);
+        save_state(x, y, w, h, ctx->auto_height, ctx->sticky);
+    }
+}
+
 static void on_height_scale(GtkRange *r, gpointer data) {
     struct WidgetCtx *ctx = (struct WidgetCtx *)data;
     if (!ctx || !ctx->window) return;
@@ -2422,6 +2516,14 @@ static void popup_menu(struct WidgetCtx *ctx, GdkEventButton *e) {
     it = gtk_menu_item_new_with_label("调整浮窗高度…");
     g_signal_connect(it, "activate", G_CALLBACK(on_menu_resize_height), ctx);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+
+    /* -- 浮窗宽度 -- */
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    GtkWidget *ckw = gtk_check_menu_item_new_with_label("自动贴合提示语宽度");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ckw),
+        ctx->wstyle && widgetstyle_width_mode(ctx->wstyle) == WIDGET_WIDTH_AUTO);
+    g_signal_connect(ckw, "toggled", G_CALLBACK(on_menu_auto_width), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), ckw);
 
     /* -- 窗口行为 -- */
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
@@ -2666,8 +2768,13 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer data) {
     if (!ctx || e->button != 1) return FALSE;
     if (ctx->resizing) {
         ctx->resizing = FALSE;
-        /* 手动拖边缘改尺寸优先：关闭自动贴合，避免下次刷新又缩回去 */
+        /* 手动拖边缘改尺寸优先：关闭自动贴合高度，避免下次刷新又缩回去 */
         ctx->auto_height = FALSE;
+        /* 拖过左右边缘改宽时，自动从「自动贴合宽度」切到「固定宽度」，
+         * 并把拖拽结果写入 widget.pos，使该宽度一直保持、重启后仍然生效。 */
+        if ((ctx->resize_edge & 3) && ctx->wstyle &&
+            widgetstyle_width_mode(ctx->wstyle) == WIDGET_WIDTH_AUTO)
+            widgetstyle_set_width_mode(ctx->wstyle, WIDGET_WIDTH_FIXED);
         /* 保存拖拽目标尺寸：gtk_window_resize 是异步的，松手瞬间查询可能还是旧值 */
         gint x = ctx->resize_new_x, y = ctx->resize_new_y;
         gint ww = ctx->resize_new_w, hh = ctx->resize_new_h;

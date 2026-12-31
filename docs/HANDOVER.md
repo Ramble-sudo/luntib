@@ -3,7 +3,7 @@
 > 面向接手本项目的开发/维护团队，目标是「读完即可构建、测试、发布、定位问题、安全改动」。
 > 需求真源见 [FEATURE_SPEC.md](FEATURE_SPEC.md)，功能变更见 [CHANGELOG_SUMMARY.md](CHANGELOG_SUMMARY.md)，
 > 面板显示框专项规范见 [PANEL_DISPLAY_SPEC.md](PANEL_DISPLAY_SPEC.md)，项目约定见根目录 [CODEBUDDY.md](../CODEBUDDY.md)。
-> 当前版本：`1.12.12`。
+> 当前版本：`1.12.13`。
 
 ---
 
@@ -59,8 +59,8 @@ src/engine.c（C ↔ JS 桥）+ src/cache.c（Cal.info 900 条 FIFO 缓存）
 
 ### 关键实现约束（改动前必读）
 
-1. **面板显示框**：只画一份文字、长条目显示全后才计时切换、显示全位移按实际绘制宽度动态算。详见 `PANEL_DISPLAY_SPEC.md` 与 `CODEBUDDY.md`；v1.12.9~v1.12.12 为该问题连续返工，务必按规范回归验证。
-2. **藏文渲染**：面板用 `tibfont.c` 选专用藏文字体并按真实 ink 垂直居中（`ink_top` 可为负），否则上方元音被裁或字号异常（v1.12.4/v1.12.5）。
+1. **面板显示框**：只画一份文字、长条目显示全后才计时切换、显示全位移按实际绘制宽度动态算；提示语正文与出处/作者合并为同一条（绝不另起第二条）。详见 `PANEL_DISPLAY_SPEC.md` 与 `CODEBUDDY.md`；v1.12.9~v1.12.12 为该问题连续返工，务必按规范回归验证。
+2. **藏文渲染**：面板用 `tibfont.c` 选专用藏文字体并按真实 ink 上下对称居中（`tibfont_ink_center()`，`ink_top` 可为负，下方元音/下加字可伸出底边）；单行也做字号收敛保证 `ink_span <= row_budget`，否则上方元音或下方元音被裁（v1.12.4/v1.12.5/v1.12.13）。
 3. **JS 内嵌转义**：`tools/embed_js.py` 必须将非 ASCII 转为**定长三位八进制**，`\xNN` 会吞掉后续十六进制字符，中文 JS 源易踩坑。
 4. **GTK3 CSS 不支持 SVG 背景**：背景纹样由 `bg.c` 用 librsvg 读 SVG + cairo 手动绘制，不要改回 CSS。
 5. **单实例与 D-Bus**：`tray.c` 用 `GtkApplication` 占用 `org.luntib.Luntib` 并注册 `/org/luntib/Luntib`，提供 `ShowMain`、`OpenWidgetConfig`、`ShowWidgetNear`、`PanelAttached(bool)` 四个方法；面板插件点击唤醒主程序、`test_panel_plugin` 在 `dbus-run-session` 中冒充该总线名捕获 `PanelAttached` 避免冲突。
@@ -81,7 +81,7 @@ src/engine.c（C ↔ JS 桥）+ src/cache.c（Cal.info 900 条 FIFO 缓存）
 | `widget.pos` | 浮窗坐标尺寸与状态 | `x,y,w,h,visible,always_on_top`（旧版 `x,y` 兼容，点分隔数字） |
 | `feststyle.json` | 13 类字体/字号/颜色 | `styles{<festkind>:{font,size,color}}`、`show{<festkind>:int}`、`version`（单类留空继承主题默认） |
 | `detailstyle.json` | 当日详情独立字体字号 | `{font, size}`（仅作用于详情栏与日视图正文） |
-| `widgetstyle.json` | 浮窗 11 组件独立样式 | `opacity`, `order`, `styles{<kind>:{font,size,color,bold,italic}}`（留空继承主界面） |
+| `widgetstyle.json` | 浮窗 11 组件独立样式与整体布局 | `opacity`, `order`, `width_mode`（`auto` 自动贴合提示语宽度 / `fixed` 固定宽度，默认 `auto`）, `styles{<kind>:{font,size,color,bold,italic}}`（留空继承主界面） |
 | `jieqi.json` | 节气显示/总提醒/时刻/颜色 | `show`, `remind`, `remindTime`, `color` |
 | `quotes.json` | 提示语频率、样式与语料分组 | `freq`(兼容), `unit`, `value`, `mode`, `cursor`, `order_slot`, `display{font,size,italic,meta_font}`, `active`, `groups[{name,category,items}]`（`items[]` 可为字符串或含 `text/source/author` 的对象） |
 | `todos.json` | 待办数据 | `next`, `items[{id,type,date,due_date,due,due_hhmm,cal,from,from_md,to,to_md,done,created,done_at,title,summary,detail}]`；`type`: daily/longterm/recurring |
@@ -112,7 +112,7 @@ src/engine.c（C ↔ JS 桥）+ src/cache.c（Cal.info 900 条 FIFO 缓存）
 ./build.sh clean        # 清理构建产物
 ./build.sh install      # 安装主程序到 PREFIX（默认 ~/.local）
 PREFIX="$HOME/.local" ./build.sh install-panel   # 安装 Panel 插件到用户级
-./pack.sh               # 打包 dist/ 下 AppImage 与 .run（VER=1.12.12 ./pack.sh）
+./pack.sh               # 打包 dist/ 下 AppImage 与 .run（VER=1.12.13 ./pack.sh）
 ```
 
 - `./build.sh render` 用 `<dir>/xdg` 隔离 `XDG_CONFIG_HOME`，不会碰真实配置。
@@ -158,7 +158,7 @@ xfce4-panel --restart
 git add -A && git commit -m "..." && git push origin main
 
 # 3. 打 tag 并推送（触发 CI 自动构建 8 个包并发布 Release）
-git tag -a v1.12.12 -m "v1.12.12" && git push origin v1.12.12
+git tag -a v1.12.13 -m "v1.12.13" && git push origin v1.12.13
 ```
 
 SSH 推送若需指定密钥，用最小配置 `GIT_SSH_COMMAND="ssh -F <临时配置>"`，避免在仓库或日志留下敏感信息。
@@ -183,7 +183,10 @@ SSH 推送若需指定密钥，用最小配置 `GIT_SSH_COMMAND="ssh -F <临时�
 | 藏历字段空白 | 超出 1951-01-08 ~ 2051-02-11 历书范围 |
 | AppImage 打不开 | 需 FUSE 2，无 `/dev/fuse` 改用 `.run` |
 | 改了插件但界面没变 | 面板进程仍加载旧 `.so`，按第 4 节 `sudo cp` + `xfce4-panel --restart` |
-| 面板提示语仍显示两次或提前切换 | 回归 `PANEL_DISPLAY_SPEC.md` 规则 A/B/C，检查 `panel-plugin.c` 的 `on_tick` 中 `marquee_full_since` 仅在 `marquee >= vis_travel` 时设置 |
+| 面板提示语仍显示两次或提前切换 | 回归 `PANEL_DISPLAY_SPEC.md` 规则 A/B/C，检查 `panel-plugin.c` 的 `on_tick` 中 `marquee_full_since` 仅在 `marquee >= vis_travel` 时设置；出处/作品与作者必须合并进正文同一条，不另起 `PanelItem` |
+| 面板藏文下方元音/下加字被裁 | 检查 `panel-plugin.c` 的 `apply_cfg` 字号收敛是否覆盖单行、`draw_row_uv` 是否用 `tibfont_ink_center()` 对称居中、`pango_layout_set_wrap(PANGO_WRAP_NONE)` 是否保留；见 `test_tibfont` |
+| 面板提示语变空白且 Pango 报 `Invalid UTF-8` | 检查 `todo_oneline()` 是否只跳过完整 `E3 80 80`（U+3000），不要把所有 `0xE3` 开头字节当空白（会截断 `《》`） |
+| 浮窗宽度不随提示语变化 / 拖宽后又弹回 | 查 `widgetstyle.json` 的 `width_mode`：`auto` 随提示语贴合，`fixed` 固定；拖拽左右边缘会自动切到 `fixed` 并落盘，改回 `auto` 需在浮窗配置页或右键菜单切换 |
 
 ---
 
@@ -198,7 +201,7 @@ SSH 推送若需指定密钥，用最小配置 `GIT_SSH_COMMAND="ssh -F <临时�
 | 背景纹样 | 24 张 SVG，`assets/daily/` | 同源 SVG，`assets/daily/` |
 | 存储 | `~/.config/luntib/*.json` | 浏览器 `localStorage` |
 | 配色实现 | cairo / GTK3 CSS | CSS `background-image` |
-| 打包发布 | 与 Web 版共用同一 tag `v1.12.12` | `luntib-web/pack/`，同 tag 发布 |
+| 打包发布 | 与 Web 版共用同一 tag `v1.12.13` | `luntib-web/pack/`，同 tag 发布 |
 
 - **改历法算法/节日规则**：改 `luntib-web/js/` 后同步到内嵌源并跑 `./build.sh`（`embedded_js.h` 自动重生成）；两版需保持一致。
 - Web 版拆分独立 PWA 的评估见 `../luntib-web/PWA-评估与迁移方案.md`；注意 `../luntib-web/更新说明.md` 的落款版本（v1.4.2）与仓库 tag 口径不同，接手时以 tag 与 `luntib-web/pack/` 为准。

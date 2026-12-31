@@ -283,14 +283,28 @@ static void rebuild_content(PanelCtx *c) {
         }
     }
 
-    /* 4. 提示语 */
+    /* 4. 提示语：正文与出处/作者拼在同一条内（规则 A：仍只绘制一份文字，
+     * 绝不另起一条单独显示出处/作者，否则会出现「提示语显示两次」）。 */
     if (SHOW(PANELVIEW_QUOTE) && c->quotes) {
         quotes_reload_if_changed(c->quotes);
-        char *q = quotes_pick(c->quotes);
-        char one[512];
-        todo_oneline(q ? q : "", one, sizeof(one));
+        char *src = NULL, *aut = NULL;
+        char *q = quotes_pick_ex(c->quotes, &src, &aut);
+        GString *full = g_string_new(q ? q : "");
+        if (src && src[0]) {
+            if (full->len) g_string_append(full, "  ");
+            g_string_append_printf(full, "《%s》", src);
+        }
+        if (aut && aut[0]) {
+            if (full->len) g_string_append(full, "  ");
+            g_string_append_printf(full, "—— %s", aut);
+        }
+        char one[1024];
+        todo_oneline(full->str, one, sizeof(one));
         SET_SLOT(PANELVIEW_QUOTE, one);
-        free(q);
+        g_string_free(full, TRUE);
+        g_free(src);
+        g_free(aut);
+        g_free(q);
     }
 
     /* 5. 今日待办：标题 / 数量 / 限期 */
@@ -465,6 +479,7 @@ static void apply_cfg(PanelCtx *c) {
         PanelItem *it = g_ptr_array_index(c->items, i);
         if (it->layout) { g_object_unref(it->layout); it->layout = NULL; }
         it->layout = pango_layout_new(pc);
+        pango_layout_set_wrap(it->layout, PANGO_WRAP_NONE);
         pango_layout_set_font_description(it->layout, desc);
         pango_layout_set_markup(it->layout, it->markup, -1);
         it->has_tibetan = tib_font
@@ -476,8 +491,10 @@ static void apply_cfg(PanelCtx *c) {
         max_w = MAX(max_w, it->w + (it->icon_w > 0 ? it->icon_w + 3 : 0));
     }
 
-    /* 多行时逐级缩小字号，确保所有条目高度不超过单行预算，绝不上下重叠 */
-    for (int guard = 0; rows > 1 && font_px > 6 && guard < 20; guard++) {
+    /* 逐级缩小字号，确保所有条目真实 ink 高度不超过单行预算：
+     * 单行时同样收敛，否则藏文下方元音/下加字会越出行底被裁掉；
+     * 多行时同时防止行间重叠。统一缩放整条文本，藏文与中文保持同一字号。 */
+    for (int guard = 0; font_px > 6 && guard < 20; guard++) {
         gint max_h = 0;
         for (guint i = 0; i < c->items->len; i++) {
             PanelItem *it = g_ptr_array_index(c->items, i);
@@ -500,10 +517,9 @@ static void apply_cfg(PanelCtx *c) {
         }
     }
 
-    /* 藏文不再为凑单行预算而额外缩字号：上方元音已由 draw_row_uv 按真实
-     * ink 顶对齐保证完整可见（不会像原来按 logical 居中那样被面板裁掉），
-     * 字号与中文保持一致，避免出现「藏文比中文明显小一圈、发虚」的问题。
-     * 仅多行时由上面的统一收敛循环按 row_budget 缩放，防止行间重叠。 */
+    /* 藏文与中文统一字号，只在上一步真实 ink 高度超出 row_budget 时才整体
+     * 缩小，避免为凑预算把藏文单独缩得发虚；draw_row_uv 按真实 ink 上下
+     * 对称居中，保证上方元音与下方元音/下加字都不被裁。 */
     pango_font_description_free(desc);
 
     /* 显示框长度：0=按最长标签自动适配（上限 360px）；>0=固定长度。
@@ -589,9 +605,11 @@ static WeatherGeom weather_geom(PanelCtx *c, GtkWidget *da, const PanelViewCfg *
 static void draw_row_uv(cairo_t *cr, PanelItem *it, gint top, gint row_h,
                         gint along, gdouble marquee) {
     if (!it || !it->layout) return;
-    /* 按真实 ink 居中：藏文上方元音会伸出 logical 顶边（ink_top < 0），
-     * 若沿用 logical 高度居中会把元音切掉；下移 -ink_top 使其完整可见。 */
-    gint center = top + MAX(0, (row_h - it->ink_span) / 2) - it->ink_top;
+    /* 按真实 ink 上下对称居中：藏文上方元音伸出 logical 顶边（ink_top < 0），
+     * 下方元音/下加字可伸出底边；用真实 ink 跨度居中（允许余量为负）并把
+     * layout 顶边下移 -ink_top，使 ink 顶/底分别落在 top+(row_h-ink_span)/2
+     * 与 top+(row_h+ink_span)/2，不再把溢出全堆到行底裁掉下方元音。 */
+    gint center = tibfont_ink_center(top, row_h, it->ink_top, it->ink_span);
     gint text_x = WEATHER_PAD + it->icon_w;
     /* 只绘制一份文字：滚到「内容显示全」即停（shift 钳制在 travel），
      * 绝不画第二份，因此框内不可能出现同一段文字两次。

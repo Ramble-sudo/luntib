@@ -84,9 +84,15 @@ void todo_oneline(const char *in, char *out, size_t n) {
     size_t k = 0;
     gboolean pending_space = FALSE;
     for (const unsigned char *p = (const unsigned char *)in; *p; p++) {
-        if (*p == '\n' || *p == '\r' || *p == '\t' || *p == ' ' || *p == 0xe3) {
-            /* 跳过全角空格 U+3000（UTF-8 E3 80 80）与普通空白 */
-            if (*p == 0xe3 && p[1] == 0x80 && p[2] == 0x80) { p += 2; }
+        /* 仅跳过完整的全角空格 U+3000（UTF-8 E3 80 80）与普通空白。
+         * 不可把所有 0xE3 开头的字节当空白：汉字《》(E3 80 8A)、
+         * 》(E3 80 8B) 同以此字节开头，误判会截断成非法 UTF-8。 */
+        if (*p == 0xe3 && p[1] == 0x80 && p[2] == 0x80) {
+            p += 2;
+            pending_space = (k > 0);
+            continue;
+        }
+        if (*p == '\n' || *p == '\r' || *p == '\t' || *p == ' ') {
             pending_space = (k > 0);
             continue;
         }

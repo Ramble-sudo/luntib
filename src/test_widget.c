@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 static gchar *g_preview_captured = NULL;
 static gchar *g_preview_captured_src = NULL;
@@ -293,6 +294,11 @@ int main(int argc, char **argv) {
 
     /* 记住尺寸：写 4 字段配置后重新应用/摆放，窗口尺寸应恢复 */
     {
+        /* 记忆尺寸恢复属于「固定宽度」语义，先显式切到固定模式再验证 */
+        WidgetStyleModel *ws_fixed = widgetstyle_new(NULL);
+        widgetstyle_set_width_mode(ws_fixed, WIDGET_WIDTH_FIXED);
+        widgetstyle_free(ws_fixed);
+
         gchar *p = pos_file();
         gchar *dir = g_path_get_dirname(p);
         g_mkdir_with_parents(dir, 0700);
@@ -1700,6 +1706,30 @@ int main(int argc, char **argv) {
         }
         gtk_widget_destroy(wt);
         if (mp) { g_unlink(mp); g_free(mp); }
+    }
+
+    printf("\n[O] 浮窗宽度模式：自动贴合提示语 / 固定宽度（v1.12.13）\n");
+    {
+        /* 清掉前面测试留下的 widgetstyle.json，从全新配置验证默认值 */
+        gchar *ws_path = widgetstyle_default_path();
+        g_unlink(ws_path);
+        g_free(ws_path);
+        WidgetStyleModel *ws = widgetstyle_new(NULL);
+        CHECK(widgetstyle_width_mode(ws) == WIDGET_WIDTH_AUTO,
+              "默认自动贴合提示语宽度");
+        widgetstyle_set_width_mode(ws, WIDGET_WIDTH_FIXED);
+        WidgetStyleModel *ws2 = widgetstyle_new(NULL);
+        CHECK(widgetstyle_width_mode(ws2) == WIDGET_WIDTH_FIXED,
+              "固定宽度写入 widgetstyle.json 并重启读回一致");
+        widgetstyle_set_opacity(ws2, 0.80);
+        CHECK(widgetstyle_width_mode(ws) == WIDGET_WIDTH_FIXED &&
+              fabs(widgetstyle_opacity(ws) - 0.80) < 0.01,
+              "宽度模式与透明度/样式共用同一配置互不覆盖");
+        widgetstyle_set_width_mode(ws, WIDGET_WIDTH_AUTO);
+        CHECK(widgetstyle_width_mode(ws2) == WIDGET_WIDTH_AUTO,
+              "切回自动贴合宽度即时生效");
+        widgetstyle_free(ws);
+        widgetstyle_free(ws2);
     }
 
     g_unlink(pos_file());
