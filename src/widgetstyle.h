@@ -58,8 +58,11 @@ char *widgetstyle_make_css(WidgetStyleModel *ws);
  * 存在同一份 widgetstyle.json 顶层：
  *   "opacity": 0.94,                     // 0.30~1.00，默认 0.94
  *   "order": ["solar","lunar","tibetan","fest","todo","quote"]
- *   "width_mode": "auto"                 // "auto"=自动贴合提示语宽度（默认）
+ *   "width_mode": "auto",                // "auto"=自动贴合提示语宽度（默认）
  *                                        // "fixed"=固定宽度（拖拽后保持，重启仍生效）
+ *   "width_min": 140,                    // 自动贴合宽度下限（80~4000）
+ *   "width_max": 720                     // 自动贴合宽度上限（80~4000，且 >= width_min）
+ *                                        // 人工拖拽不受 width_min/width_max 限制
  */
 typedef enum {
     WIDGET_WIDTH_AUTO = 0,
@@ -92,5 +95,10 @@ void widgetstyle_set_opacity(WidgetStyleModel *ws, double opacity);
 /* 宽度模式：自动贴合提示语宽度 / 固定宽度（默认自动） */
 WidgetWidthMode widgetstyle_width_mode(WidgetStyleModel *ws);
 void widgetstyle_set_width_mode(WidgetStyleModel *ws, WidgetWidthMode mode);
+
+/* 自动贴合宽度时的最小/最大宽度（px）；仅约束自动模式，人工拖拽不受限 */
+int widgetstyle_width_min(WidgetStyleModel *ws);
+int widgetstyle_width_max(WidgetStyleModel *ws);
+void widgetstyle_set_width_limits(WidgetStyleModel *ws, int min_w, int max_w);
 
 #endif /* LUNTIB_WIDGETSTYLE_H */

@@ -160,6 +160,11 @@ int main(int argc, char **argv) {
 
     printf("\n[1] 位置记忆 —— 默认定位于主屏右上角\n");
     g_unlink(pos_file());
+    {
+        gchar *wsp = widgetstyle_default_path();
+        g_unlink(wsp);
+        g_free(wsp);
+    }
     Engine *e = engine_new("/tmp/shot/tw-config");
     GtkWidget *w = widget_create(e, NULL, NULL);
     gtk_widget_show_all(w);
@@ -1741,8 +1746,21 @@ int main(int argc, char **argv) {
         widgetstyle_set_width_mode(ws, WIDGET_WIDTH_AUTO);
         CHECK(widgetstyle_width_mode(ws2) == WIDGET_WIDTH_AUTO,
               "切回自动贴合宽度即时生效");
+        CHECK(widgetstyle_width_min(ws) == 140 && widgetstyle_width_max(ws) == 720,
+              "自动宽度默认上下限 140 / 720");
+        widgetstyle_set_width_limits(ws, 220, 560);
+        WidgetStyleModel *ws3 = widgetstyle_new(NULL);
+        CHECK(widgetstyle_width_min(ws3) == 220 && widgetstyle_width_max(ws3) == 560,
+              "自动宽度最小/最大宽度写入并重启读回一致");
+        widgetstyle_set_width_limits(ws3, 600, 300);
+        CHECK(widgetstyle_width_min(ws3) == 600 && widgetstyle_width_max(ws3) == 600,
+              "最小宽度大于最大宽度时收拢为合法区间");
         widgetstyle_free(ws);
         widgetstyle_free(ws2);
+        widgetstyle_free(ws3);
+        gchar *wsp = widgetstyle_default_path();
+        g_unlink(wsp);
+        g_free(wsp);
     }
 
     g_unlink(pos_file());

@@ -129,7 +129,8 @@ struct WidgetCtx {
 /* 浮窗尺寸约束：下限保证内容可读，上限防止拖出屏幕 */
 #define WIDGET_MIN_W 140
 #define WIDGET_MIN_H 60
-#define WIDGET_MAX_W 720
+#define WIDGET_MAX_W 720          /* 兼容旧默认上限；自动宽度实际用配置上下限 */
+#define WIDGET_MAX_SAVED_W 8000   /* 人工拖拽可超过 720，仅防异常值 */
 #define WIDGET_MAX_H 480
 
 /* 拖动靠近工作区边缘多少像素内自动吸附 */
@@ -185,7 +186,7 @@ static gboolean load_position(gint *x, gint *y, gint *w, gint *h) {
             *y = ty;
             if (w && h) {
                 if (n >= 4 && tw >= WIDGET_MIN_W && th >= WIDGET_MIN_H) {
-                    if (tw > WIDGET_MAX_W) tw = WIDGET_MAX_W;
+                    if (tw > WIDGET_MAX_SAVED_W) tw = WIDGET_MAX_SAVED_W;
                     if (th > WIDGET_MAX_H) th = WIDGET_MAX_H;
                     *w = tw;
                     *h = th;
@@ -246,7 +247,7 @@ static gboolean load_size(gint *w, gint *h) {
     if (g_file_get_contents(path, &data, NULL, NULL)) {
         int n = sscanf(data, "%d,%d,%d,%d", &x, &y, &tw, &th);
         if (n >= 4 && tw >= WIDGET_MIN_W && th >= WIDGET_MIN_H) {
-            if (tw > WIDGET_MAX_W) tw = WIDGET_MAX_W;
+            if (tw > WIDGET_MAX_SAVED_W) tw = WIDGET_MAX_SAVED_W;
             if (th > WIDGET_MAX_H) th = WIDGET_MAX_H;
             *w = tw;
             *h = th;
@@ -305,6 +306,59 @@ static void snap_to_monitor(GtkWidget *win, gint *x, gint *y) {
     if (*y < wa.y) *y = wa.y;
     if (*x + w > wa.x + wa.width) *x = wa.x + wa.width - w;
     if (*y + h > wa.y + wa.height) *y = wa.y + wa.height - h;
+}
+
+/* 取窗口中心所在显示器的工作区；失败返回 FALSE */
+static gboolean window_workarea(GtkWidget *win, gint x, gint y, gint w, gint h,
+                                GdkRectangle *wa) {
+    (void)win;
+    GdkDisplay *disp = gdk_display_get_default();
+    if (!disp || w <= 1 || h <= 1) return FALSE;
+    GdkMonitor *mon = gdk_display_get_monitor_at_point(disp, x + w / 2, y + h / 2);
+    if (!mon) mon = gdk_display_get_primary_monitor(disp);
+    if (!mon) mon = gdk_display_get_monitor(disp, 0);
+    if (!mon) return FALSE;
+    gdk_monitor_get_workarea(mon, wa);
+    if (wa->width <= 0 || wa->height <= 0) gdk_monitor_get_geometry(mon, wa);
+    return wa->width > 0 && wa->height > 0;
+}
+
+/* 自动贴合宽度改变时保持工作区边缘吸附关系：
+ *   · 窗口右边吸住工作区右边缘 → 固定右边，宽度增减都向左伸展/收缩
+ *   · 窗口左边吸住工作区左边缘 → 固定左边，宽度增减都向右伸展/收缩
+ *   · 未吸边 → 左上角位置不动
+ * new_w 超过工作区宽度时夹到工作区宽度，避免把窗口推到屏幕外。
+ * 返回新位置到 out_x/out_y（可为 NULL）。 */
+static void resize_window_anchored(GtkWidget *win, gint new_w, gint new_h,
+                                   gint *out_x, gint *out_y) {
+    gint x = 0, y = 0, w = 0, h = 0;
+    gtk_window_get_position(GTK_WINDOW(win), &x, &y);
+    gtk_window_get_size(GTK_WINDOW(win), &w, &h);
+    if (w <= 1) w = gtk_widget_get_allocated_width(win);
+    if (h <= 1) h = gtk_widget_get_allocated_height(win);
+    gint nx = x, ny = y;
+    GdkRectangle wa;
+    gboolean has_wa = window_workarea(win, x, y, w, h, &wa);
+    if (new_w > 0 && new_w != w) {
+        if (has_wa) {
+            gint right = wa.x + wa.width;
+            gboolean snap_right = ABS((x + w) - right) <= WIDGET_SNAP;
+            gboolean snap_left = ABS(x - wa.x) <= WIDGET_SNAP;
+            if (new_w > wa.width) new_w = wa.width;
+            if (snap_right && !snap_left) {
+                nx = right - new_w;
+                if (nx < wa.x) nx = wa.x;
+            } else if (snap_left && !snap_right) {
+                nx = wa.x;
+            }
+        }
+        if (nx != x) gtk_window_move(GTK_WINDOW(win), nx, ny);
+    }
+    if (new_w <= 0) new_w = w;
+    if (new_h <= 0) new_h = h;
+    gtk_window_resize(GTK_WINDOW(win), new_w, new_h);
+    if (out_x) *out_x = nx;
+    if (out_y) *out_y = ny;
 }
 
 /* 应用已记住的尺寸（没有就不动），并重新夹取位置 */
@@ -490,8 +544,11 @@ static void fit_window_height(GtkWidget *win, gboolean save) {
     }
     sync_quote_width(ctx, w);
     gint target = natural_height(win);
-    if (target != h || w != cur_w)
+    if (w != cur_w) {
+        resize_window_anchored(win, w, target, &x, &y);
+    } else if (target != h) {
         gtk_window_resize(GTK_WINDOW(win), w, target);
+    }
     if (ctx->auto_height && gtk_widget_get_realized(win)) {
         if (!ctx->fit_idle) ctx->fit_pass = 0;
         schedule_fit_idle(ctx, save);
@@ -524,8 +581,14 @@ static gint natural_width(GtkWidget *win) {
     gint base_mn = 0, base_na = 0;
     gtk_widget_get_preferred_width(ctx->inner_box, &base_mn, &base_na);
     gint target = MAX(qw + 35, base_mn + 6);
-    if (target < WIDGET_MIN_W) target = WIDGET_MIN_W;
-    if (target > WIDGET_MAX_W) target = WIDGET_MAX_W;
+    /* 自动贴合宽度受 widgetstyle.json 的 width_min / width_max 约束 */
+    gint wmin = widgetstyle_width_min(ctx->wstyle);
+    gint wmax = widgetstyle_width_max(ctx->wstyle);
+    if (wmin < 80) wmin = 80;
+    if (wmax < wmin) wmax = wmin;
+    if (wmax > WIDGET_MAX_SAVED_W) wmax = WIDGET_MAX_SAVED_W;
+    if (target < wmin) target = wmin;
+    if (target > wmax) target = wmax;
     /* 让后续 sync_quote_width 必定按新宽度重设标签最小宽度 */
     ctx->quote_width = -1;
     return target;
@@ -541,14 +604,15 @@ static void fit_window_width(GtkWidget *win, gboolean save) {
     gint w = 0, h = 0, x = 0, y = 0;
     gtk_window_get_size(GTK_WINDOW(win), &w, &h);
     gtk_window_get_position(GTK_WINDOW(win), &x, &y);
+    gint new_w = tw > 0 ? tw : w;
+    gint new_h = h > 1 ? h : WIDGET_MIN_H;
     if (tw > 0 && tw != w)
-        gtk_window_resize(GTK_WINDOW(win), tw, h > 1 ? h : WIDGET_MIN_H);
+        resize_window_anchored(win, new_w, new_h, &x, &y);
     if (ctx->auto_height) {
         fit_window_height(win, save);
     } else if (save) {
-        sync_quote_width(ctx, tw > 0 ? tw : w);
-        save_state(x, y, tw > 0 ? tw : w, h > 1 ? h : WIDGET_MIN_H,
-                   FALSE, ctx->sticky);
+        sync_quote_width(ctx, new_w);
+        save_state(x, y, new_w, new_h, FALSE, ctx->sticky);
     }
 }
 
@@ -2845,9 +2909,17 @@ static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer data) {
             if (ctx->resize_edge & 4) ny = ctx->resize_win_y + (ctx->resize_h - WIDGET_MIN_H);
             nh = WIDGET_MIN_H;
         }
-        if (nw > WIDGET_MAX_W) {
-            if (ctx->resize_edge & 1) nx = ctx->resize_win_x + (ctx->resize_w - WIDGET_MAX_W);
-            nw = WIDGET_MAX_W;
+        /* 人工拖拽宽度不受自动宽度的 width_min/width_max 限制，仅以所在
+         * 显示器工作区宽度为物理上限，防止把窗口拖出屏幕。 */
+        gint max_w = WIDGET_MAX_W;
+        GdkRectangle wa;
+        if (window_workarea(w, ctx->resize_win_x, ctx->resize_win_y,
+                            ctx->resize_w, ctx->resize_h, &wa) && wa.width > 0)
+            max_w = MAX(WIDGET_MIN_W, wa.width);
+        if (max_w < WIDGET_MAX_W) max_w = WIDGET_MAX_W;
+        if (nw > max_w) {
+            if (ctx->resize_edge & 1) nx = ctx->resize_win_x + (ctx->resize_w - max_w);
+            nw = max_w;
         }
         if (nh > WIDGET_MAX_H) {
             if (ctx->resize_edge & 4) ny = ctx->resize_win_y + (ctx->resize_h - WIDGET_MAX_H);

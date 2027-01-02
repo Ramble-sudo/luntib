@@ -1,3 +1,12 @@
+luntib (1.12.17-1) unstable; urgency=medium
+
+  * 浮窗人工拖拽宽度不再受固定 720 上限，仅受屏幕工作区限制。
+  * 浮窗自动贴合宽度支持配置最小/最大宽度；贴边时固定吸附侧向另一侧
+    扩展/收缩（右边吸附则向左扩展，左边吸附则向右扩展）。
+  * 面板显示框字体尽量放大（按真实 ink 高度收敛，保证藏文上下元音完整）。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 02 Jan 2027 11:45:00 +0800
+
 luntib (1.12.16-1) unstable; urgency=medium
 
   * 桌面浮窗多个今日节日各带对应类别小图标并逐行显示（与当日详情一致）。

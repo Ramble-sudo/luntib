@@ -56,6 +56,21 @@ static const char *const g_block_names[WIDGET_ORDER_COUNT] = {
 };
 
 #define WIDGET_DEFAULT_OPACITY 0.94
+#define WIDGET_DEFAULT_WIDTH_MIN 140
+#define WIDGET_DEFAULT_WIDTH_MAX 720
+#define WIDGET_WIDTH_MIN_LIMIT 80
+#define WIDGET_WIDTH_MAX_LIMIT 4000
+
+static void clamp_width_limits(int *mn, int *mx) {
+    if (!mn || !mx) return;
+    if (*mn < WIDGET_WIDTH_MIN_LIMIT) *mn = WIDGET_WIDTH_MIN_LIMIT;
+    if (*mx > WIDGET_WIDTH_MAX_LIMIT) *mx = WIDGET_WIDTH_MAX_LIMIT;
+    if (*mx < *mn) {
+        /* 非法/颠倒时收拢成合法区间而不是拒绝保存 */
+        if (*mn > WIDGET_WIDTH_MAX_LIMIT) *mn = WIDGET_WIDTH_MAX_LIMIT;
+        *mx = *mn;
+    }
+}
 
 struct WidgetStyleModel {
     char *path;
@@ -64,6 +79,8 @@ struct WidgetStyleModel {
     double opacity;
     int order[WIDGET_ORDER_COUNT];
     WidgetWidthMode width_mode;
+    int width_min;
+    int width_max;
     gint64 mtime;
 };
 
@@ -127,6 +144,8 @@ static void model_load(WidgetStyleModel *ws) {
     ws->opacity = WIDGET_DEFAULT_OPACITY;
     default_order(ws->order);
     ws->width_mode = WIDGET_WIDTH_AUTO;
+    ws->width_min = WIDGET_DEFAULT_WIDTH_MIN;
+    ws->width_max = WIDGET_DEFAULT_WIDTH_MAX;
     char *txt = NULL;
     if (g_file_get_contents(ws->path, &txt, NULL, NULL) && txt) {
         Json *root = json_parse(txt, NULL, 0);
@@ -143,6 +162,11 @@ static void model_load(WidgetStyleModel *ws) {
             const char *wm = json_get_str(root, "width_mode");
             if (strcmp(wm, "fixed") == 0) ws->width_mode = WIDGET_WIDTH_FIXED;
             else ws->width_mode = WIDGET_WIDTH_AUTO;
+            if (json_get(root, "width_min"))
+                ws->width_min = json_get_int(root, "width_min");
+            if (json_get(root, "width_max"))
+                ws->width_max = json_get_int(root, "width_max");
+            clamp_width_limits(&ws->width_min, &ws->width_max);
             const Json *styles = json_get(root, "styles");
             for (int i = 0; i < json_len(styles); i++) {
                 const char *key = json_key_at(styles, i);
@@ -170,8 +194,9 @@ static void model_save(WidgetStyleModel *ws) {
         if (i) g_string_append(b, ",");
         g_string_append_printf(b, "\"%s\"", g_block_ids[ws->order[i]]);
     }
-    g_string_append_printf(b, "],\"width_mode\":\"%s\",\"styles\":{",
-                           ws->width_mode == WIDGET_WIDTH_FIXED ? "fixed" : "auto");
+    g_string_append_printf(b, "],\"width_mode\":\"%s\",\"width_min\":%d,\"width_max\":%d,\"styles\":{",
+                           ws->width_mode == WIDGET_WIDTH_FIXED ? "fixed" : "auto",
+                           ws->width_min, ws->width_max);
     int first = 1;
     for (int k = 0; k < WIDGETK_COUNT; k++) {
         if (!ws->has[k]) continue;
@@ -325,6 +350,27 @@ void widgetstyle_set_width_mode(WidgetStyleModel *ws, WidgetWidthMode mode) {
     widgetstyle_reload_if_changed(ws);
     ws->width_mode = (mode == WIDGET_WIDTH_FIXED)
         ? WIDGET_WIDTH_FIXED : WIDGET_WIDTH_AUTO;
+    model_save(ws);
+}
+
+int widgetstyle_width_min(WidgetStyleModel *ws) {
+    if (!ws) return WIDGET_DEFAULT_WIDTH_MIN;
+    widgetstyle_reload_if_changed(ws);
+    return ws->width_min;
+}
+
+int widgetstyle_width_max(WidgetStyleModel *ws) {
+    if (!ws) return WIDGET_DEFAULT_WIDTH_MAX;
+    widgetstyle_reload_if_changed(ws);
+    return ws->width_max;
+}
+
+void widgetstyle_set_width_limits(WidgetStyleModel *ws, int min_w, int max_w) {
+    if (!ws) return;
+    widgetstyle_reload_if_changed(ws);
+    clamp_width_limits(&min_w, &max_w);
+    ws->width_min = min_w;
+    ws->width_max = max_w;
     model_save(ws);
 }
 

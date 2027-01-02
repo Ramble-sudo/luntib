@@ -461,7 +461,12 @@ static void apply_cfg(PanelCtx *c) {
     gint thick = CLAMP(psize - 1, 12, 34);
     gint rows = CLAMP(cfg->lines, 1, 3);
     gint row_budget = MAX(6, thick / rows);
-    gint font_px = cfg->font_size > 0 ? cfg->font_size : CLAMP(psize - 6, 9, 16);
+    /* 字体尽量大：自动字号从「单行预算 + 2」起（上限 22px），随后按所有条目
+     * 的真实 ink 高度逐级收敛到不超过 row_budget 的最大可用字号；因为
+     * draw_row_uv 按真实 ink 上下对称居中，只要 ink_span <= row_budget，
+     * 藏文上方元音与下方元音/下加字都能完整显示，不会再被裁切。 */
+    gint font_px = cfg->font_size > 0 ? cfg->font_size
+                                      : CLAMP(row_budget + 2, 9, 22);
     gint icon_size = cfg->show_icon
         ? CLAMP(MIN(font_px + 2, row_budget - 1), 8, 16) : 0;
 

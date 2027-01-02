@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.16
+Version:        1.12.17
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,12 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sat Jan 02 2027 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.17-1
+- 浮窗人工拖拽宽度不再受固定 720 上限，仅受屏幕工作区限制。
+- 浮窗自动贴合宽度支持配置最小/最大宽度；贴边时固定吸附侧向另一侧
+  扩展/收缩（右边吸附则向左扩展，左边吸附则向右扩展）。
+- 面板显示框字体尽量放大（按真实 ink 高度收敛，保证藏文上下元音完整）。
+
 * Sat Jan 02 2027 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.16-1
 - 桌面浮窗多个今日节日各带对应类别小图标并逐行显示（与当日详情一致）。
 - 节日/节气提醒通知永不自动消失，需点击「确认」或关闭才关闭。

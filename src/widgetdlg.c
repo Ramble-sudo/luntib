@@ -46,6 +46,8 @@ struct WidgetCfgDlg {
     GtkWidget *opacity_scale;
     GtkWidget *opacity_label;
     GtkWidget *cb_width_mode;
+    GtkWidget *spin_width_min;
+    GtkWidget *spin_width_max;
     GtkWidget *ord_list;
     int        ord[WIDGET_ORDER_COUNT];
 
@@ -333,6 +335,12 @@ static void sync_controls(WidgetCfgDlg *d) {
     if (d->cb_width_mode)
         gtk_combo_box_set_active(GTK_COMBO_BOX(d->cb_width_mode),
             widgetstyle_width_mode(d->wstyle) == WIDGET_WIDTH_FIXED ? 1 : 0);
+    if (d->spin_width_min)
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->spin_width_min),
+                                  widgetstyle_width_min(d->wstyle));
+    if (d->spin_width_max)
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->spin_width_max),
+                                  widgetstyle_width_max(d->wstyle));
     rebuild_order(d);
     const JieqiCfg *jc = d->jieqi ? jieqi_get(d->jieqi) : NULL;
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_jieqi_show),
@@ -441,6 +449,29 @@ static void on_width_mode_changed(GtkComboBox *cb, gpointer data) {
     int act = gtk_combo_box_get_active(cb);
     widgetstyle_set_width_mode(d->wstyle,
         act == 1 ? WIDGET_WIDTH_FIXED : WIDGET_WIDTH_AUTO);
+    notify_changed(d);
+}
+
+/* 自动贴合宽度上下限：仅约束「自动」模式，人工拖拽不受其限制 */
+static void on_width_limits_changed(GtkSpinButton *spin, gpointer data) {
+    WidgetCfgDlg *d = (WidgetCfgDlg *)data;
+    if (!d || d->loading) return;
+    int mn = d->spin_width_min
+        ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->spin_width_min)) : 140;
+    int mx = d->spin_width_max
+        ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->spin_width_max)) : 720;
+    d->loading = TRUE;
+    if (mn > mx) {
+        if (GTK_WIDGET(spin) == d->spin_width_min) {
+            mx = mn;
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->spin_width_max), mx);
+        } else {
+            mn = mx;
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->spin_width_min), mn);
+        }
+    }
+    d->loading = FALSE;
+    widgetstyle_set_width_limits(d->wstyle, mn, mx);
     notify_changed(d);
 }
 
@@ -610,6 +641,35 @@ WidgetCfgDlg *widgetdlg_create(MainWin *mw, void (*changed_cb)(void *), void *cb
                      G_CALLBACK(on_width_mode_changed), d);
     gtk_box_pack_start(GTK_BOX(wrow), d->cb_width_mode, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), wrow, FALSE, FALSE, 0);
+
+    GtkWidget *lrow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lmin = gtk_label_new("自动贴合最小宽度");
+    gtk_widget_set_name(lmin, "qlabel");
+    gtk_box_pack_start(GTK_BOX(lrow2), lmin, FALSE, FALSE, 0);
+    d->spin_width_min = gtk_spin_button_new_with_range(80, 4000, 10);
+    gtk_entry_set_width_chars(GTK_ENTRY(d->spin_width_min), 5);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->spin_width_min),
+                              widgetstyle_width_min(d->wstyle));
+    g_signal_connect(d->spin_width_min, "value-changed",
+                     G_CALLBACK(on_width_limits_changed), d);
+    gtk_box_pack_start(GTK_BOX(lrow2), d->spin_width_min, FALSE, FALSE, 0);
+    GtkWidget *px1 = gtk_label_new("px");
+    gtk_widget_set_name(px1, "qlabel");
+    gtk_box_pack_start(GTK_BOX(lrow2), px1, FALSE, FALSE, 0);
+    GtkWidget *lmax = gtk_label_new("最大宽度");
+    gtk_widget_set_name(lmax, "qlabel");
+    gtk_box_pack_start(GTK_BOX(lrow2), lmax, FALSE, FALSE, 8);
+    d->spin_width_max = gtk_spin_button_new_with_range(80, 4000, 10);
+    gtk_entry_set_width_chars(GTK_ENTRY(d->spin_width_max), 5);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->spin_width_max),
+                              widgetstyle_width_max(d->wstyle));
+    g_signal_connect(d->spin_width_max, "value-changed",
+                     G_CALLBACK(on_width_limits_changed), d);
+    gtk_box_pack_start(GTK_BOX(lrow2), d->spin_width_max, FALSE, FALSE, 0);
+    GtkWidget *px2 = gtk_label_new("px（仅自动贴合模式生效；人工拖拽不受限）");
+    gtk_widget_set_name(px2, "qlabel");
+    gtk_box_pack_start(GTK_BOX(lrow2), px2, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), lrow2, FALSE, FALSE, 0);
 
     /* ===== 模块排列次序 ===== */
     section(box, "信息模块排列次序（从上到下，点击 ↑ ↓ 调整）");
