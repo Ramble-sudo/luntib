@@ -43,6 +43,8 @@ static const KindInfo g_kinds[FESTK_COUNT] = {
       "#cellfest.fhanfast, #dfest.fhanfast, #wfest.fhanfast", "#7a4a8a", NULL },
     { "festtibspecial", "藏传佛教殊胜日",
       "#cellfest.ftibspecial, #dfest.ftibspecial, #wfest.ftibspecial", "#2f5d84", NULL },
+    { "festsolar", "公历节日与假期",
+      "#cellfest.fsolar, #dfest.fsolar, #wfest.fsolar", "#b0523c", NULL },
     { "tododaily", "单日待办事项",
       "#celltodo.daily, #celltodo-full.daily, button#wtodotitle, #dtodotitle.daily, "
       "#wtododue", "#2f2b26", NULL },
@@ -372,7 +374,7 @@ char *feststyle_make_css(FestStyleModel *fs, const Theme *t) {
             g_string_append_printf(s, "font-size: %dpx; ", r->size);
         /* 节日类没有单独配色时，若旧格式全局色存在就让全局规则生效
          * （本规则选择器更具体，不写 color 才不会被它盖掉）。 */
-        gboolean is_fest_kind = (i >= FESTK_FEST_LUNAR && i <= FESTK_FEST_TIBSPECIAL);
+        gboolean is_fest_kind = (i >= FESTK_FEST_LUNAR && i <= FESTK_FEST_SOLAR);
         gboolean has_custom = r && r->color[0];
         gboolean use_global = g && g->color[0] && is_fest_kind && !has_custom;
         if (!use_global)

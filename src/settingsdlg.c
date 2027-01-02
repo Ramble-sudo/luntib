@@ -1,10 +1,10 @@
 /* settingsdlg.c —— 「系统设置」对话框（显示与历法 / 主题与背景 / Panel 插件）
  *
  * 配置入口按职责归位：
- *   · 本页：显示与历法（历法行、6 类节日显隐、月/周/日视图与详情栏、
+ *   · 本页：显示与历法（历法行、7 类节日显隐、月/周/日视图与详情栏、
  *           公历/农历/藏历字体字号颜色、当日详情独立字体字号）、主题与背景、
  *           XFCE Panel 插件的勾选组合/滚动/字号/颜色/点击行为；
- *   · 节日管理 → 类别管理：6 类节日的字体/颜色/小图标/提醒/节日介绍；
+ *   · 节日管理 → 类别管理：7 类节日的字体/颜色/小图标/提醒/节日介绍；
  *   · 独立「桌面浮窗配置」：浮窗内容开关与各组件独立样式。
  *
  * 显示类设置通过 mainwin 的公开接口写回 view.json；类别显隐与公历/农历/藏历
@@ -26,10 +26,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* 「显示与历法」页里的 6 个可独立显隐的节日类别 */
-static const FestKind g_vis_kinds[6] = {
+/* 「显示与历法」页里的 7 个可独立显隐的节日类别 */
+#define VIS_KIND_N 7
+static const FestKind g_vis_kinds[VIS_KIND_N] = {
     FESTK_FEST_LUNAR, FESTK_FEST_TIBETAN, FESTK_JIEQI,
-    FESTK_FEST_HAN,   FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL
+    FESTK_FEST_HAN,   FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL,
+    FESTK_FEST_SOLAR
 };
 /* 公历 / 农历 / 藏历三行字体样式 */
 static const FestKind g_cal_kinds[3] = {
@@ -53,7 +55,7 @@ struct SettingsDlg {
     GtkWidget *week_start_combo; /* 每周第一天：周日 / 周一 / 周六 */
     GtkWidget *rb_mode[3];
     GtkWidget *ck_detail;
-    GtkWidget *ck_kind[6];       /* 6 类节日显示开关 */
+    GtkWidget *ck_kind[VIS_KIND_N]; /* 7 类节日显示开关 */
     GtkWidget *cal_font[3];      /* 公历 / 农历 / 藏历 字体 */
     GtkWidget *cal_size[3];      /* 字号 */
     GtkWidget *cal_color_ck[3];  /* 自定义颜色 */
@@ -135,14 +137,14 @@ static void on_view_toggle(GtkWidget *w, gpointer data) {
     view_changed((SettingsDlg *)data);
 }
 
-/* 6 类节日显示开关：写 feststyle.json 的 styles.<kind>.visible；
+/* 7 类节日显示开关：写 feststyle.json 的 styles.<kind>.visible；
  * 节气同时同步 jieqi.json 的 show，兼容托盘旧版节气提醒判断。 */
 static void on_kind_visible_toggled(GtkWidget *w, gpointer data) {
     (void)w;
     SettingsDlg *d = (SettingsDlg *)data;
     if (!d || d->loading) return;
     int idx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "vkind"));
-    if (idx < 0 || idx >= 6) return;
+    if (idx < 0 || idx >= VIS_KIND_N) return;
     FestKind k = g_vis_kinds[idx];
     gboolean show = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w));
     feststyle_set_kind_visible(d->fest, k, show);
@@ -355,7 +357,7 @@ static void sync_controls(SettingsDlg *d) {
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_detail),
         mainwin_get_detail_visible(d->mw));
 
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < VIS_KIND_N; i++)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->ck_kind[i]),
             feststyle_kind_visible(d->fest, g_vis_kinds[i]));
 
@@ -487,14 +489,15 @@ SettingsDlg *settingsdlg_create(MainWin *mw, FestStyleModel *fest,
     gtk_box_pack_start(GTK_BOX(b1), wsrow, FALSE, FALSE, 0);
 
     section(b1, "节日类别显示（月/周/日视图、当日详情与浮窗同步生效）");
-    static const char *vkind_names[6] = {
+    static const char *vkind_names[VIS_KIND_N] = {
         "农历传统节日", "藏历传统节日", "二十四节气",
-        "汉传佛教节日", "汉传佛教每月斋日", "藏传佛教殊胜日"
+        "汉传佛教节日", "汉传佛教每月斋日", "藏传佛教殊胜日",
+        "公历节日与假期"
     };
     GtkWidget *kg = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(kg), 4);
     gtk_grid_set_column_spacing(GTK_GRID(kg), 18);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < VIS_KIND_N; i++) {
         d->ck_kind[i] = gtk_check_button_new_with_label(vkind_names[i]);
         char vn[40];
         snprintf(vn, sizeof(vn), "vis_%s", feststyle_kind_id(g_vis_kinds[i]));

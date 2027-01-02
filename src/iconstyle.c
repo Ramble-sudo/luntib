@@ -15,7 +15,7 @@ static GHashTable *g_cache = NULL;   /* key -> GdkPixbuf* */
 
 static const char *const g_class[FESTK_COUNT] = {
     "", "", "", "flunar", "ftibetan", "jieqi",
-    "fhan", "fhanfast", "ftibspecial", "", "", "", ""
+    "fhan", "fhanfast", "ftibspecial", "fsolar", "", "", "", ""
 };
 
 const char *iconstyle_kind_class(FestKind k) {
@@ -29,9 +29,11 @@ FestKind iconstyle_kind_for_fest(const char *cal, const char *category, int cust
         if (strcmp(category, "han") == 0)        return FESTK_FEST_HAN;
         if (strcmp(category, "hanfast") == 0)    return FESTK_FEST_HANFAST;
         if (strcmp(category, "tibspecial") == 0) return FESTK_FEST_TIBSPECIAL;
+        if (strcmp(category, "solar") == 0)      return FESTK_FEST_SOLAR;
     }
     if (cal && strcmp(cal, "tibetan") == 0) return FESTK_FEST_TIBETAN;
     if (cal && strcmp(cal, "jieqi") == 0)   return FESTK_JIEQI;
+    if (cal && strcmp(cal, "solar") == 0)   return FESTK_FEST_SOLAR;
     return FESTK_FEST_LUNAR;
 }
 
@@ -147,6 +149,17 @@ static void draw_glyph(cairo_t *cr, int k, double c, double r,
                           c + sin(a) * q * (i % 2 ? 0.78 : 1.06));
             cairo_stroke(cr);
         }
+        break;
+    case FESTK_FEST_SOLAR:      /* 五角星（公历节日与假期） */
+        cairo_new_path(cr);
+        for (int i = 0; i < 10; i++) {
+            double a = -M_PI / 2.0 + i * M_PI / 5.0;
+            double rr = (i % 2 == 0) ? q * 1.04 : q * 0.44;
+            if (i == 0) cairo_move_to(cr, c + cos(a) * rr, c + sin(a) * rr);
+            else cairo_line_to(cr, c + cos(a) * rr, c + sin(a) * rr);
+        }
+        cairo_close_path(cr);
+        cairo_stroke(cr);
         break;
     case FESTK_TODO_DAILY:      /* 对勾（单日待办） */
         cairo_new_path(cr);

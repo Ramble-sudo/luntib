@@ -37,7 +37,7 @@
 
 #include <glib.h>
 
-#define PANELVIEW_ITEM_COUNT 16
+#define PANELVIEW_ITEM_COUNT 17
 
 enum {
     PANELVIEW_SOLAR = 0,          /* 公历（月日 + 星期） */
@@ -49,6 +49,7 @@ enum {
     PANELVIEW_FEST_HAN,           /* 汉传佛教节日 */
     PANELVIEW_FEST_HANFAST,       /* 汉传每月斋日 */
     PANELVIEW_FEST_TIBSPECIAL,    /* 藏传佛教殊胜日 */
+    PANELVIEW_FEST_SOLAR,         /* 公历节日与假期 */
     PANELVIEW_CUSTOM,             /* 生日 / 纪念日 */
     PANELVIEW_UPCOMING,           /* 临近节日（无当日节日时） */
     PANELVIEW_QUOTE,              /* 提示语 */

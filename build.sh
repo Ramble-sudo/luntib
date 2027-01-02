@@ -66,13 +66,16 @@ check_deps() {
             exit 1
         }
     done
-    [ -f src/embedded_js.h ] || {
-        echo "缺少 src/embedded_js.h，正在用原项目 JS 重新生成……" >&2
-        ./tools/embed_js.py || {
-            echo "生成失败：请确认 ../luntib-web 目录存在" >&2
+    # 缺少内嵌头，或仓库内 luntib-web/js、vendor 有文件比它更新时重新生成，
+    # 避免改了节日/历法 JS 后忘记重新内嵌、二进制仍跑旧规则。
+    if [ ! -f src/embedded_js.h ] || \
+       [ -n "$(find luntib-web/js luntib-web/vendor -type f -newer src/embedded_js.h -print -quit 2>/dev/null)" ]; then
+        echo "生成 src/embedded_js.h（来自仓库内 luntib-web/）……" >&2
+        python3 tools/embed_js.py src/embedded_js.h luntib-web || {
+            echo "生成失败：请确认 luntib-web 目录存在" >&2
             exit 1
         }
-    }
+    fi
 }
 
 # 编译主程序（若系统有 libxfce4panel-2.0，顺带编译 XFCE Panel 插件）

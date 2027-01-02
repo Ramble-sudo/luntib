@@ -687,7 +687,7 @@ int main(int argc, char **argv) {
 
     printf("\n[14] 内置节日分组 / 搜索 / 简介 与自定义类型图标\n");
     {
-        /* 页2：分组头齐全（6 类），有搜索框，节气条目也在内置列表里 */
+        /* 页2：分组头齐全（7 类），有搜索框，节气条目也在内置列表里 */
         GList *gh = NULL, *srch = NULL;
         GtkWidget *nb3 = NULL;
         stack = g_list_append(NULL, win);
@@ -705,7 +705,7 @@ int main(int argc, char **argv) {
         if (nb3) { gtk_notebook_set_current_page(GTK_NOTEBOOK(nb3), 1); pump(4); }
         collect_by_name(win, "grouphead", &gh);
         collect_by_name(win, "builtinsearch", &srch);
-        int has_jq = 0, has_han = 0, has_hf = 0, has_ts = 0, has_intro = 0;
+        int has_jq = 0, has_han = 0, has_hf = 0, has_ts = 0, has_intro = 0, has_solar = 0;
         for (GList *i = gh; i; i = i->next) {
             const char *t = gtk_label_get_text(GTK_LABEL(i->data));
             if (!t) continue;
@@ -713,12 +713,14 @@ int main(int argc, char **argv) {
             if (strcmp(t, "汉传佛教节日") == 0) has_han = 1;
             if (strstr(t, "斋日") != NULL) has_hf = 1;
             if (strstr(t, "藏传佛教") != NULL) has_ts = 1;
+            if (strstr(t, "公历节日") != NULL) has_solar = 1;
         }
         printf("     分组头 %d 个，搜索框 %d 个\n", g_list_length(gh), g_list_length(srch));
         CHECK(has_jq, "内置页有『二十四节气』分组");
         CHECK(has_han, "内置页有『汉传佛教节日』分组");
         CHECK(has_hf, "内置页有『汉传佛教每月斋日』分组");
         CHECK(has_ts, "内置页有『藏传佛教殊胜日』分组");
+        CHECK(has_solar, "内置页有『公历节日与假期』分组");
         CHECK(srch != NULL, "内置页有搜索框");
         {
             GList *ins = NULL;
@@ -784,6 +786,11 @@ int main(int argc, char **argv) {
               "engine 内置列表含 24 节气规则");
         CHECK(strstr(bj, "\"category\":\"hanfast\"") != NULL, "engine 内置列表含斋日规则");
         CHECK(strstr(bj, "\"category\":\"tibspecial\"") != NULL, "engine 内置列表含藏传殊胜日规则");
+        CHECK(strstr(bj, "\"category\":\"solar\"") != NULL &&
+              strstr(bj, "\"id\":\"s-newyear\"") != NULL &&
+              strstr(bj, "\"id\":\"s-national\"") != NULL &&
+              strstr(bj, "\"id\":\"s-christmas\"") != NULL,
+              "engine 内置列表含公历节日（元旦/国庆/圣诞等）");
         free(bj);
 
         /* 自定义类型：类型下拉可选「纪念日」，保存后 type/icon= memorial */

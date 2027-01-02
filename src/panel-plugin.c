@@ -119,9 +119,11 @@ static FestKind fest_kind_of(const Json *f) {
         if (strcmp(cat, "han") == 0)        return FESTK_FEST_HAN;
         if (strcmp(cat, "hanfast") == 0)    return FESTK_FEST_HANFAST;
         if (strcmp(cat, "tibspecial") == 0) return FESTK_FEST_TIBSPECIAL;
+        if (strcmp(cat, "solar") == 0)      return FESTK_FEST_SOLAR;
     }
     if (strcmp(cal, "tibetan") == 0) return FESTK_FEST_TIBETAN;
     if (strcmp(cal, "jieqi") == 0)   return FESTK_JIEQI;
+    if (strcmp(cal, "solar") == 0)   return FESTK_FEST_SOLAR;
     return FESTK_FEST_LUNAR;
 }
 
@@ -214,8 +216,8 @@ static void rebuild_content(PanelCtx *c) {
     SET_SLOT(PANELVIEW_TIBETAN, buf_tib);
 
     /* 2. 今日节日：按类别归入对应组件 */
-    char buf_fest[7][256];
-    int len_fest[7];
+    char buf_fest[8][256];
+    int len_fest[8];
     memset(buf_fest, 0, sizeof(buf_fest));
     memset(len_fest, 0, sizeof(len_fest));
     gboolean any_today = FALSE;
@@ -236,6 +238,7 @@ static void rebuild_content(PanelCtx *c) {
             case FESTK_FEST_HAN:        item = PANELVIEW_FEST_HAN; break;
             case FESTK_FEST_HANFAST:    item = PANELVIEW_FEST_HANFAST; break;
             case FESTK_FEST_TIBSPECIAL: item = PANELVIEW_FEST_TIBSPECIAL; break;
+            case FESTK_FEST_SOLAR:      item = PANELVIEW_FEST_SOLAR; break;
             default:                    item = PANELVIEW_FEST_LUNAR; break;
             }
         }
@@ -244,7 +247,7 @@ static void rebuild_content(PanelCtx *c) {
             !feststyle_kind_visible(c->fest, (FestKind)panelview_item_festkind(item)))
             continue;
         int idx = item - PANELVIEW_FEST_LUNAR;
-        if (idx >= 0 && idx < 7) {
+        if (idx >= 0 && idx < 8) {
             if (len_fest[idx] > 0)
                 g_strlcat(buf_fest[idx], "、", sizeof(buf_fest[idx]));
             g_strlcat(buf_fest[idx], name, sizeof(buf_fest[idx]));

@@ -323,11 +323,13 @@ static gboolean window_workarea(GtkWidget *win, gint x, gint y, gint w, gint h,
     return wa->width > 0 && wa->height > 0;
 }
 
-/* 自动贴合宽度改变时保持工作区边缘吸附关系：
+/* 自动贴合宽/高改变时保持工作区边缘吸附关系：
  *   · 窗口右边吸住工作区右边缘 → 固定右边，宽度增减都向左伸展/收缩
  *   · 窗口左边吸住工作区左边缘 → 固定左边，宽度增减都向右伸展/收缩
- *   · 未吸边 → 左上角位置不动
- * new_w 超过工作区宽度时夹到工作区宽度，避免把窗口推到屏幕外。
+ *   · 窗口下边吸住工作区下边缘（挂靠底部面板）→ 固定下边，高度增减都向上
+ *   · 窗口上边吸住工作区上边缘（顶部面板）→ 固定上边，高度增减都向下
+ *   · 上下都未吸附 → 顶边不变向下伸展/收缩，但不超出可见工作区（超出时上移贴住底边）
+ * new_w / new_h 超过工作区宽高时夹到工作区尺寸，避免把窗口推到屏幕外。
  * 返回新位置到 out_x/out_y（可为 NULL）。 */
 static void resize_window_anchored(GtkWidget *win, gint new_w, gint new_h,
                                    gint *out_x, gint *out_y) {
@@ -337,25 +339,46 @@ static void resize_window_anchored(GtkWidget *win, gint new_w, gint new_h,
     if (w <= 1) w = gtk_widget_get_allocated_width(win);
     if (h <= 1) h = gtk_widget_get_allocated_height(win);
     gint nx = x, ny = y;
+    if (new_w <= 0) new_w = w;
+    if (new_h <= 0) new_h = h;
     GdkRectangle wa;
     gboolean has_wa = window_workarea(win, x, y, w, h, &wa);
-    if (new_w > 0 && new_w != w) {
-        if (has_wa) {
-            gint right = wa.x + wa.width;
-            gboolean snap_right = ABS((x + w) - right) <= WIDGET_SNAP;
-            gboolean snap_left = ABS(x - wa.x) <= WIDGET_SNAP;
-            if (new_w > wa.width) new_w = wa.width;
+    if (has_wa) {
+        gint right = wa.x + wa.width;
+        gint bottom = wa.y + wa.height;
+        if (new_w > wa.width) new_w = wa.width;
+        if (new_h > wa.height) new_h = wa.height;
+        gboolean snap_left = ABS(x - wa.x) <= WIDGET_SNAP;
+        gboolean snap_right = ABS((x + w) - right) <= WIDGET_SNAP;
+        gboolean snap_top = ABS(y - wa.y) <= WIDGET_SNAP;
+        gboolean snap_bottom = ABS((y + h) - bottom) <= WIDGET_SNAP;
+        if (new_w != w) {
             if (snap_right && !snap_left) {
                 nx = right - new_w;
                 if (nx < wa.x) nx = wa.x;
             } else if (snap_left && !snap_right) {
                 nx = wa.x;
+            } else if (!snap_left && !snap_right) {
+                if (nx + new_w > right) nx = right - new_w;
+                if (nx < wa.x) nx = wa.x;
             }
         }
-        if (nx != x) gtk_window_move(GTK_WINDOW(win), nx, ny);
+        if (new_h != h) {
+            if (snap_bottom && !snap_top) {
+                /* 下边挂靠底部面板：固定下边，向上扩展/收缩 */
+                ny = bottom - new_h;
+                if (ny < wa.y) ny = wa.y;
+            } else if (snap_top && !snap_bottom) {
+                /* 上边吸附顶部面板：固定上边，向下扩展/收缩 */
+                ny = wa.y;
+            } else {
+                /* 上下都未吸附（或都吸附）：顶边不变向下伸缩，但不超出可见范围 */
+                if (ny + new_h > bottom) ny = bottom - new_h;
+                if (ny < wa.y) ny = wa.y;
+            }
+        }
     }
-    if (new_w <= 0) new_w = w;
-    if (new_h <= 0) new_h = h;
+    if (nx != x || ny != y) gtk_window_move(GTK_WINDOW(win), nx, ny);
     gtk_window_resize(GTK_WINDOW(win), new_w, new_h);
     if (out_x) *out_x = nx;
     if (out_y) *out_y = ny;
@@ -512,7 +535,8 @@ static gboolean fit_idle_cb(gpointer data) {
     if (target > WIDGET_MAX_H) target = WIDGET_MAX_H;
     if (ABS(target - wa.height) > 1 && ctx->fit_pass < 4) {
         int pass = ++ctx->fit_pass;
-        gtk_window_resize(GTK_WINDOW(win), wa.width, target);
+        /* 布局收敛阶段同样按吸附关系调整高度（底部挂靠向上伸缩等） */
+        resize_window_anchored(win, wa.width, target, NULL, NULL);
         schedule_fit_idle(ctx, FALSE);
         ctx->fit_pass = pass;
         return G_SOURCE_REMOVE;
@@ -544,10 +568,10 @@ static void fit_window_height(GtkWidget *win, gboolean save) {
     }
     sync_quote_width(ctx, w);
     gint target = natural_height(win);
-    if (w != cur_w) {
+    if (w != cur_w || target != h) {
+        /* 高度贴合同样遵循吸附侧：底部挂靠向上伸缩、顶部吸附向下伸缩、
+         * 都未吸附默认向下伸缩且不超出工作区可见范围。 */
         resize_window_anchored(win, w, target, &x, &y);
-    } else if (target != h) {
-        gtk_window_resize(GTK_WINDOW(win), w, target);
     }
     if (ctx->auto_height && gtk_widget_get_realized(win)) {
         if (!ctx->fit_idle) ctx->fit_pass = 0;
@@ -1291,6 +1315,49 @@ static void clear_extra_fest_rows(struct WidgetCtx *ctx) {
     gtk_widget_hide(ctx->fest_extra);
 }
 
+/* 给第 2..N 个今日节日标签单独套用其所属类别的生效色与字体/字号。
+ * 首个节日标签使用 screen 级 +5 provider（选择器 #wfest/#wfestnear 会波及同名标签），
+ * 这里用挂在标签自身 StyleContext 上的更高优先级 provider 覆盖，保证每行颜色互相独立。 */
+static void apply_extra_fest_style(struct WidgetCtx *ctx, GtkWidget *lab, int kind) {
+    if (!ctx || !lab) return;
+    const char *color = NULL;
+    const FestStyle *rule = NULL;
+    if (kind == ICONK_BIRTHDAY || kind == ICONK_MEMORIAL) {
+        color = iconstyle_custom_color(NULL,
+            kind == ICONK_MEMORIAL ? "memorial" : "birthday");
+    } else if (kind >= 0 && kind < FESTK_COUNT) {
+        rule = feststyle_rule(ctx->fest, (FestKind)kind);
+        color = widget_kind_color(ctx, kind);
+    }
+    if (!color) return;
+    GtkStyleContext *sc = gtk_widget_get_style_context(lab);
+    const char *cls = (kind >= 0 && kind < FESTK_COUNT)
+        ? iconstyle_kind_class((FestKind)kind) : "";
+    if (cls[0]) gtk_style_context_add_class(sc, cls);
+    if (kind == ICONK_BIRTHDAY || kind == ICONK_MEMORIAL)
+        gtk_style_context_add_class(sc, "cus");
+
+    GString *css = g_string_new(NULL);
+    g_string_append_printf(css, "* { color: %s; ", color);
+    if (rule && rule->font[0]) {
+        char fam[96] = "";
+        feststyle_sanitize_font(rule->font, fam, sizeof(fam));
+        if (fam[0])
+            g_string_append_printf(css,
+                "font-family: '%s','Noto Serif CJK SC',serif; ", fam);
+    }
+    if (rule && rule->size > 0)
+        g_string_append_printf(css, "font-size: %dpx; ", rule->size);
+    g_string_append(css, "}\n");
+    GtkCssProvider *p = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(p, css->str, -1, NULL);
+    g_string_free(css, TRUE);
+    gtk_style_context_add_provider(sc, GTK_STYLE_PROVIDER(p),
+        GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+    g_object_set_data_full(G_OBJECT(lab), "fest-style-provider", p,
+                           (GDestroyNotify)g_object_unref);
+}
+
 /* 为第 2..N 个今日节日创建独立一行：小图标 + 节日名称 */
 static GtkWidget *add_extra_fest_row(struct WidgetCtx *ctx, const TodayFestItem *it) {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
@@ -1306,6 +1373,7 @@ static GtkWidget *add_extra_fest_row(struct WidgetCtx *ctx, const TodayFestItem 
     gtk_label_set_xalign(GTK_LABEL(lab), 0.0);
     gtk_label_set_ellipsize(GTK_LABEL(lab), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(lab), 22);
+    apply_extra_fest_style(ctx, lab, it->kind);
     gtk_box_pack_start(GTK_BOX(row), lab, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(ctx->fest_extra), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);

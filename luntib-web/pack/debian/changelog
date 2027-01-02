@@ -1,3 +1,10 @@
+luntib-web (1.12.18-1) unstable; urgency=medium
+
+  * 同步新增公历节日与假期规则（元旦/劳动节/国庆节/圣诞/情人节等 18 条）
+    及公历节日分组与配色，版本跟随桌面版。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 02 Jan 2027 12:10:00 +0800
+
 luntib-web (1.12.17-1) unstable; urgency=medium
 
   * 跟随桌面版同步版本号，网页版功能无改动。

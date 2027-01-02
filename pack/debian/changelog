@@ -1,3 +1,12 @@
+luntib (1.12.18-1) unstable; urgency=medium
+
+  * 浮窗自动贴合高度按上下吸附侧伸缩：底部挂靠向上、顶部吸附向下、
+    未吸附默认向下且不超出可见工作区。
+  * 新增公历节日与假期独立类别（元旦/劳动节/国庆节/圣诞/情人节等 18 条，
+    含第 n 个星期几规则），支持独立字体颜色与小图标，Panel 新增对应显示项。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 02 Jan 2027 12:10:00 +0800
+
 luntib (1.12.17-1) unstable; urgency=medium
 
   * 浮窗人工拖拽宽度不再受固定 720 上限，仅受屏幕工作区限制。

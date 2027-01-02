@@ -293,6 +293,7 @@
         if (f.calendar === 'jieqi') color = 'jq';
         else if (f.category === 'han' || f.category === 'hanfast') color = 'han';
         else if (f.category === 'tibspecial') color = 'tibspecial';
+        else if (f.category === 'solar') color = 'solar';
         return mark(shape + ' ' + color, f.name);
       }
       function festText(f) {
@@ -436,6 +437,7 @@
             if (f.calendar === 'jieqi') chipCls = 'chip jq';
             else if (f.category === 'han' || f.category === 'hanfast') chipCls = 'chip han';
             else if (f.category === 'tibspecial') chipCls = 'chip tibspecial';
+            else if (f.category === 'solar') chipCls = 'chip solar';
           }
           if (f.quiet) chipCls += ' quiet';
           var icon = f.custom ? festIconHtml(f, 13) : '';
@@ -513,6 +515,7 @@
     if (cal === 'jieqi') { bcls = 'jq'; bdg = '节气'; }
     else if (r.rule.category === 'han' || r.rule.category === 'hanfast') { bcls = 'han'; bdg = '汉传'; }
     else if (r.rule.category === 'tibspecial') { bcls = 'tibspecial'; bdg = '藏传'; }
+    else if (r.rule.category === 'solar' || cal === 'solar') { bcls = 'solar'; bdg = '公历'; }
     else if (cal === 'lunar') { bcls = 'lunar'; bdg = '农'; }
     else { bcls = 'tibetan'; bdg = '藏'; }
     return '<div class="rem-item' + (days <= 1 ? ' hot' : '') + (r.rule.level === 'quiet' ? ' quiet' : '') + '">'
@@ -630,7 +633,8 @@
     { key: 'jieqi', title: '二十四节气' },
     { key: 'han', title: '汉传佛教节日' },
     { key: 'hanfast', title: '汉传佛教每月斋日' },
-    { key: 'tibspecial', title: '藏传佛教殊胜日' }
+    { key: 'tibspecial', title: '藏传佛教殊胜日' },
+    { key: 'solar', title: '公历节日与假期' }
   ];
   function builtinGroup(b) {
     if (b.category) {
@@ -639,6 +643,7 @@
     }
     if (b.calendar === 'tibetan') return 'tibetan';
     if (b.calendar === 'jieqi') return 'jieqi';
+    if (b.calendar === 'solar') return 'solar';
     return 'lunar';
   }
   function remindDaysText(rd) {
@@ -651,6 +656,7 @@
     if (cat === 'han') return { cls: 'han', text: '汉传' };
     if (cat === 'hanfast') return { cls: 'hanfast', text: '斋日' };
     if (cat === 'tibspecial') return { cls: 'tibspecial', text: '藏传' };
+    if (cat === 'solar' || b.calendar === 'solar') return { cls: 'solar', text: '公历' };
     if (b.calendar === 'tibetan') return { cls: 'tibetan', text: '藏' };
     return { cls: 'lunar', text: '农' };
   }

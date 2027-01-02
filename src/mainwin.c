@@ -287,8 +287,10 @@ static const char *fest_category_tag(const char *cal, const char *category,
     if (category && strcmp(category, "han") == 0) return "汉传";
     if (category && strcmp(category, "hanfast") == 0) return "汉传斋日";
     if (category && strcmp(category, "tibspecial") == 0) return "藏传";
+    if (category && strcmp(category, "solar") == 0) return "公历";
     if (cal && strcmp(cal, "tibetan") == 0) return "藏历";
     if (cal && strcmp(cal, "jieqi") == 0) return "节气";
+    if (cal && strcmp(cal, "solar") == 0) return "公历";
     return "农历";
 }
 
@@ -807,6 +809,7 @@ static void append_week_fests(MainWin *mw, GtkWidget *box, const Json *day, int 
 
     struct { int part; FestKind kind; const char *cls; } groups[] = {
         { 0, FESTK_FEST_LUNAR,     "flunar"     },
+        { 0, FESTK_FEST_SOLAR,     "fsolar"     },
         { 0, FESTK_FEST_HAN,       "fhan"       },
         { 0, FESTK_JIEQI,          "jieqi"      },
         { 0, FESTK_FEST_HANFAST,   "fhanfast"   },

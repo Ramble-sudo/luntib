@@ -504,13 +504,15 @@ static const BGroup B_GROUPS[] = {
     { "han",       "汉传佛教节日",     "汉传佛教诸佛菩萨圣诞、成道、祖师纪念日" },
     { "hanfast",   "汉传佛教每月斋日", "十斋日、六斋日、地藏斋、朔望斋、月斋、观音斋" },
     { "tibspecial", "藏传佛教殊胜日",  "八吉同聚日、九凶同聚日、功德倍增日" },
+    { "solar",     "公历节日与假期",   "元旦、劳动节、国庆节等法定假日与圣诞、情人节等常见节日" },
 };
 #define B_GROUP_N (int)(sizeof(B_GROUPS) / sizeof(B_GROUPS[0]))
 
-/* 6 个内置节日分组 ↔ feststyle 的 6 个类别一一对应 */
+/* 7 个内置节日分组 ↔ feststyle 的 7 个节日类别一一对应 */
 static const FestKind B_GROUP_KIND[B_GROUP_N] = {
     FESTK_FEST_LUNAR, FESTK_FEST_TIBETAN, FESTK_JIEQI,
-    FESTK_FEST_HAN,   FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL
+    FESTK_FEST_HAN,   FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL,
+    FESTK_FEST_SOLAR
 };
 
 static const char *cat_effective_color(FestDlg *d, int g) {
@@ -532,6 +534,7 @@ static const char *builtin_group_key(const Json *r) {
     const char *cal = json_get_str(r, "calendar");
     if (cal && strcmp(cal, "tibetan") == 0) return "tibetan";
     if (cal && strcmp(cal, "jieqi") == 0) return "jieqi";
+    if (cal && strcmp(cal, "solar") == 0) return "solar";
     return "lunar";
 }
 

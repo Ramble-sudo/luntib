@@ -22,7 +22,7 @@ static const char *item_ids[PANELVIEW_ITEM_COUNT] = {
     "solar", "lunar", "tibetan",
     "fest_lunar", "fest_tibetan", "jieqi",
     "fest_han", "fest_hanfast", "fest_tibspecial",
-    "custom", "upcoming",
+    "fest_solar", "custom", "upcoming",
     "quote", "todo", "todo_count", "todo_due", "memo"
 };
 
@@ -36,6 +36,7 @@ static const char *item_names[PANELVIEW_ITEM_COUNT] = {
     "汉传佛教节日",
     "汉传每月斋日",
     "藏传佛教殊胜日",
+    "公历节日与假期",
     "生日 / 纪念日",
     "临近节日",
     "提示语",
@@ -55,7 +56,7 @@ static const char *todo_tips[3] = {
 /* 分组：0=日期，1=节日，2=其他 */
 static const int item_groups[PANELVIEW_ITEM_COUNT] = {
     0, 0, 0,
-    1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1,
     2, 2, 2, 2, 2
 };
 
@@ -67,7 +68,7 @@ static const int item_festkind[PANELVIEW_ITEM_COUNT] = {
     FESTK_SOLAR, FESTK_LUNAR, FESTK_TIBETAN,
     FESTK_FEST_LUNAR, FESTK_FEST_TIBETAN, FESTK_JIEQI,
     FESTK_FEST_HAN, FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL,
-    FESTK_FEST_LUNAR, FESTK_FEST_LUNAR,
+    FESTK_FEST_SOLAR, FESTK_FEST_LUNAR, FESTK_FEST_LUNAR,
     FESTK_QUOTE,
     FESTK_TODO_DAILY, FESTK_TODO_DAILY, FESTK_TODO_DAILY,
     FESTK_QUOTE
@@ -80,7 +81,7 @@ static const int item_iconkind[PANELVIEW_ITEM_COUNT] = {
     FESTK_SOLAR, FESTK_LUNAR, FESTK_TIBETAN,
     FESTK_FEST_LUNAR, FESTK_FEST_TIBETAN, FESTK_JIEQI,
     FESTK_FEST_HAN, FESTK_FEST_HANFAST, FESTK_FEST_TIBSPECIAL,
-    FESTK_FEST_LUNAR, FESTK_FEST_LUNAR,
+    FESTK_FEST_SOLAR, FESTK_FEST_LUNAR, FESTK_FEST_LUNAR,
     FESTK_QUOTE,
     FESTK_TODO_DAILY, ICONK_TODO_COUNT, ICONK_TODO_DUE,
     ICONK_MEMO
@@ -90,7 +91,7 @@ static const int item_iconkind[PANELVIEW_ITEM_COUNT] = {
  * 备忘录默认不勾选，避免老配置升级后面板凭空多出一项。 */
 static const int item_default_show[PANELVIEW_ITEM_COUNT] = {
     1, 1, 1,
-    1, 1, 1, 1, 0, 1,
+    1, 1, 1, 1, 0, 1, 1,
     1, 1,
     1, 1, 0, 0, 0
 };
@@ -257,20 +258,28 @@ static void cfg_load(PanelViewModel *pv) {
                 if (json_get(iico, item_ids[i]))
                     pv->cfg.item_icon[i] = json_get_bool(iico, item_ids[i]) ? 1 : 0;
         }
-        /* order：组件 id 的排列；校验是完整排列后才采用，否则沿用默认顺序 */
+        /* order：组件 id 的排列；允许旧版较短的排列（如 16 项升级到 17 项），
+         * 校验已存在项合法且不重复后，把新增项按默认顺序追加到末尾，
+         * 以保留用户原有排列而不是整表重置为默认。非法 id / 重复项仍回退默认。 */
         const Json *ord = json_get(root, "order");
-        if (ord && json_len(ord) == PANELVIEW_ITEM_COUNT) {
+        if (ord && json_len(ord) > 0) {
             int tmp[PANELVIEW_ITEM_COUNT];
             int seen[PANELVIEW_ITEM_COUNT];
             memset(seen, 0, sizeof(seen));
             gboolean ok = TRUE;
-            for (int i = 0; i < PANELVIEW_ITEM_COUNT; i++) {
+            int k = 0;
+            for (int i = 0; i < json_len(ord); i++) {
+                if (k >= PANELVIEW_ITEM_COUNT) { ok = FALSE; break; }
                 int id = panelview_item_from_id(json_str_value(json_at(ord, i)));
                 if (id < 0 || seen[id]) { ok = FALSE; break; }
                 seen[id] = 1;
-                tmp[i] = id;
+                tmp[k++] = id;
             }
-            if (ok) memcpy(pv->cfg.order, tmp, sizeof(tmp));
+            if (ok) {
+                for (int id = 0; id < PANELVIEW_ITEM_COUNT && k < PANELVIEW_ITEM_COUNT; id++)
+                    if (!seen[id]) tmp[k++] = id;
+                memcpy(pv->cfg.order, tmp, sizeof(tmp));
+            }
         }
         json_free(root);
     }

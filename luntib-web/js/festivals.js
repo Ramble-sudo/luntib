@@ -16,9 +16,14 @@
  *   allDays   true           整月每一天都命中（月斋）
  *   lastDayFallback true     日期 30 落在 29 天的小月时回退到 29
  *   dup       字符串          同一节日在多个类别出现时的去重键（只提醒一次）
- *   category  'lunar'|'tibetan'|'jieqi'|'han'|'hanfast'|'tibspecial'
+ *   category  'lunar'|'tibetan'|'jieqi'|'solar'|'han'|'hanfast'|'tibspecial'
  *   intro / introByMonth     节日介绍（按当前月份取对应介绍）
  *   type      'birthday'|'memorial'  自定义节日类型
+ *
+ * 公历规则（calendar: 'solar'）：
+ *   month + day               固定公历日期（如元旦 1/1、国庆 10/1、圣诞 12/25）
+ *   month + nthWeekday + weekday  某月第 n 个星期几（如母亲节 5 月第 2 个周日，
+ *                          感恩节 11 月第 4 个周四）；weekday 0=周日…6=周六
  */
 (function (global) {
   'use strict';
@@ -273,7 +278,45 @@
     { id: 't-gongde', calendar: 'tibetan', month: 0, day: 10, everyMonth: true, dup: 'tsok10',
       category: 'tibspecial', level: 'minor', name: '功德倍增日', short: '功德倍增', remindDays: [0],
       intro: '藏历每月初十为莲花生大师吉日，功德十万倍；不同月份又逢释迦牟尼佛殊胜纪念日，功德倍增再乘相应倍数。',
-      introByMonth: gongdeIntroMap() }
+      introByMonth: gongdeIntroMap() },
+
+    // 公历节日与法定假期（category: 'solar'，独立成类，可单独配色/配图标）
+    { id: 's-newyear', calendar: 'solar', category: 'solar', month: 1, day: 1, name: '元旦', remindDays: [3, 1, 0], level: 'major',
+      intro: '公历 1 月 1 日，元旦，新年的第一天，中国法定节假日。' },
+    { id: 's-valentine', calendar: 'solar', category: 'solar', month: 2, day: 14, name: '情人节', aliases: ['圣瓦伦丁节'], remindDays: [1, 0], level: 'minor',
+      intro: '公历 2 月 14 日，情人节（圣瓦伦丁节），源于西方的爱情节日。' },
+    { id: 's-women', calendar: 'solar', category: 'solar', month: 3, day: 8, name: '妇女节', aliases: ['国际劳动妇女节'], remindDays: [1, 0], level: 'minor',
+      intro: '公历 3 月 8 日，国际劳动妇女节，纪念妇女争取平等权利的节日。' },
+    { id: 's-tree', calendar: 'solar', category: 'solar', month: 3, day: 12, name: '植树节', remindDays: [0], level: 'minor',
+      intro: '公历 3 月 12 日，中国植树节，倡导植树造林、绿化环境。' },
+    { id: 's-april', calendar: 'solar', category: 'solar', month: 4, day: 1, name: '愚人节', remindDays: [0], level: 'minor',
+      intro: '公历 4 月 1 日，愚人节，西方民间以玩笑互相捉弄的节日。' },
+    { id: 's-labor', calendar: 'solar', category: 'solar', month: 5, day: 1, name: '劳动节', aliases: ['五一国际劳动节'], remindDays: [3, 1, 0], level: 'major',
+      intro: '公历 5 月 1 日，国际劳动节，中国法定节假日。' },
+    { id: 's-youth', calendar: 'solar', category: 'solar', month: 5, day: 4, name: '青年节', remindDays: [0], level: 'minor',
+      intro: '公历 5 月 4 日，中国青年节。' },
+    { id: 's-mother', calendar: 'solar', category: 'solar', month: 5, nthWeekday: 2, weekday: 0, name: '母亲节', remindDays: [1, 0], level: 'minor',
+      intro: '公历 5 月第二个星期日，母亲节，向母亲表达感恩的节日。' },
+    { id: 's-children', calendar: 'solar', category: 'solar', month: 6, day: 1, name: '儿童节', aliases: ['国际儿童节'], remindDays: [1, 0], level: 'minor',
+      intro: '公历 6 月 1 日，国际儿童节。' },
+    { id: 's-father', calendar: 'solar', category: 'solar', month: 6, nthWeekday: 3, weekday: 0, name: '父亲节', remindDays: [1, 0], level: 'minor',
+      intro: '公历 6 月第三个星期日，父亲节，向父亲表达感恩的节日。' },
+    { id: 's-cpc', calendar: 'solar', category: 'solar', month: 7, day: 1, name: '建党节', remindDays: [0], level: 'minor',
+      intro: '公历 7 月 1 日，中国共产党成立纪念日。' },
+    { id: 's-army', calendar: 'solar', category: 'solar', month: 8, day: 1, name: '建军节', remindDays: [0], level: 'minor',
+      intro: '公历 8 月 1 日，中国人民解放军建军节。' },
+    { id: 's-teacher', calendar: 'solar', category: 'solar', month: 9, day: 10, name: '教师节', remindDays: [1, 0], level: 'minor',
+      intro: '公历 9 月 10 日，中国教师节，感念师恩。' },
+    { id: 's-national', calendar: 'solar', category: 'solar', month: 10, day: 1, name: '国庆节', remindDays: [7, 3, 1, 0], level: 'major',
+      intro: '公历 10 月 1 日，中华人民共和国国庆节，中国法定节假日。' },
+    { id: 's-halloween', calendar: 'solar', category: 'solar', month: 10, day: 31, name: '万圣节前夜', short: '万圣节', aliases: ['万圣节'], remindDays: [0], level: 'minor',
+      intro: '公历 10 月 31 日，万圣节前夜（Halloween），西方传统节日。' },
+    { id: 's-thanksgiving', calendar: 'solar', category: 'solar', month: 11, nthWeekday: 4, weekday: 4, name: '感恩节', remindDays: [1, 0], level: 'minor',
+      intro: '公历 11 月第四个星期四，感恩节，源于北美、感谢丰收与恩惠的节日。' },
+    { id: 's-xmas-eve', calendar: 'solar', category: 'solar', month: 12, day: 24, name: '平安夜', remindDays: [1, 0], level: 'minor',
+      intro: '公历 12 月 24 日，平安夜（圣诞夜）。' },
+    { id: 's-christmas', calendar: 'solar', category: 'solar', month: 12, day: 25, name: '圣诞节', remindDays: [3, 1, 0], level: 'major',
+      intro: '公历 12 月 25 日，圣诞节，纪念耶稣诞生的西方传统节日。' }
   ];
 
   /* ---------- 存取 ---------- */
@@ -430,6 +473,19 @@
 
   /** 判断某条规则是否命中这一天的历法数据 */
   function matches(rule, day) {
+    if (rule.calendar === 'solar') {
+      var sd = day.date;
+      if (!sd || typeof sd.getMonth !== 'function') return false;
+      var sm = sd.getMonth() + 1;
+      if (rule.month && sm !== rule.month) return false;
+      if (rule.nthWeekday) {
+        if (sd.getDay() !== (rule.weekday || 0)) return false;
+        return (Math.floor((sd.getDate() - 1) / 7) + 1) === rule.nthWeekday;
+      }
+      if (rule.weekday !== undefined && rule.weekday !== null)
+        return sd.getDay() === rule.weekday;
+      return sd.getDate() === rule.day;
+    }
     if (rule.calendar === 'jieqi') {
       var LQ = day.lunar;
       if (!LQ) return false;
@@ -634,8 +690,20 @@
 
   function describe(rule) {
     var cal = rule.calendar || 'lunar';
-    var pref = cal === 'tibetan' ? '藏历' : '农历';
+    var pref = cal === 'tibetan' ? '藏历' : (cal === 'solar' ? '公历' : '农历');
     var when = '', schedule = '';
+
+    if (cal === 'solar') {
+      var WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+      if (rule.nthWeekday) {
+        when = rule.month + '月第' + rule.nthWeekday + '个' + WD[rule.weekday || 0];
+        schedule = '公历 ' + rule.month + '月第' + rule.nthWeekday + '个' + WD[rule.weekday || 0];
+      } else {
+        when = rule.month + '月' + rule.day + '日';
+        schedule = '公历 ' + rule.month + '月' + rule.day + '日';
+      }
+      return { when: when, schedule: schedule };
+    }
 
     if (cal === 'jieqi') {
       schedule = '二十四节气 · ' + (rule.name || '');
@@ -733,9 +801,27 @@
     }
 
     var cal = rule.calendar === 'tibetan' ? 'tibetan'
-            : (rule.calendar === 'jieqi' ? 'jieqi' : 'lunar');
+            : (rule.calendar === 'jieqi' ? 'jieqi'
+            : (rule.calendar === 'solar' ? 'solar' : 'lunar'));
 
-    if (cal === 'jieqi') {
+    if (cal === 'solar') {
+      var y0s = today.getFullYear();
+      for (var ys = y0s; ys <= y0s + 6 && out.length < 4; ys++) {
+        var sdate = null;
+        if (rule.nthWeekday) {
+          var wd = rule.weekday || 0;
+          var first = new Date(ys, (rule.month || 1) - 1, 1);
+          var offset = (wd - first.getDay() + 7) % 7;
+          var dom = 1 + offset + (rule.nthWeekday - 1) * 7;
+          var dim = new Date(ys, rule.month || 1, 0).getDate();
+          if (dom <= dim) sdate = new Date(ys, (rule.month || 1) - 1, dom);
+        } else if (rule.month >= 1 && rule.day >= 1) {
+          sdate = new Date(ys, rule.month - 1, rule.day);
+          if (sdate.getMonth() !== rule.month - 1) sdate = null;
+        }
+        addDate(sdate);
+      }
+    } else if (cal === 'jieqi') {
       var jqName = rule.name || rule.jieqi || '';
       if (!jqName || typeof Lunar === 'undefined' || !Lunar.fromYmd) return { dates: [] };
       var y0j = today.getFullYear();

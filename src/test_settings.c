@@ -4,7 +4,7 @@
  *   1. 主窗口菜单入口能懒创建设置对话框
  *   2. 对话框是 GtkNotebook，含两页（显示与历法 / 主题与背景）
  *   3. 两个分页的关键控件存在、可切换
- *   4. 公历/农历/藏历字体颜色与 6 类节日显隐写入 feststyle.json，关闭重开后仍保持
+ *   4. 公历/农历/藏历字体颜色与 7 类节日显隐写入 feststyle.json，关闭重开后仍保持
  *   5. 显示开关/主题改动写回 view.json
  *   6. 背景纹样组/组内翻张/自定义纹样写回 view.json 并可回读
  *   7. 反复开关对话框不崩溃（隐藏复用）
@@ -292,14 +292,15 @@ int main(int argc, char **argv) {
             }
             CHECK(TRUE, "三个分页依次切换正常");
             const char *vis_ids[] = {"festlunar", "festtibetan", "jieqi",
-                                     "festhan", "festhanfast", "festtibspecial"};
+                                     "festhan", "festhanfast", "festtibspecial",
+                                     "festsolar"};
             int nv = 0;
-            for (int i = 0; i < 6; i++) {
+            for (int i = 0; i < 7; i++) {
                 char vn[40];
                 snprintf(vn, sizeof(vn), "vis_%s", vis_ids[i]);
                 if (find_by_name(win, vn)) nv++;
             }
-            CHECK(nv == 6, "6 类节日显示开关齐全");
+            CHECK(nv == 7, "7 类节日显示开关齐全（含公历节日与假期）");
         }
     }
 
@@ -706,7 +707,7 @@ int main(int argc, char **argv) {
 
     printf("\n[9] 类别管理页与独立浮窗配置页\n");
     {
-        /* 节日管理：4 页，第 3 页「类别管理」以图标+文字直观列出 6 类 */
+        /* 节日管理：4 页，第 3 页「类别管理」以图标+文字直观列出 7 类 */
         mainwin_open_festivals(mw);
         pump(4);
         GtkWidget *fd = find_window("节日管理");
@@ -725,8 +726,8 @@ int main(int argc, char **argv) {
                 GList *cards = NULL, *previews = NULL;
                 collect(fd, "catcard", &cards);
                 collect(fd, "catpreview", &previews);
-                CHECK(g_list_length(cards) == 6, "类别管理列出 6 个类别卡片");
-                CHECK(g_list_length(previews) == 6, "每个类别都有实时样式预览");
+                CHECK(g_list_length(cards) == 7, "类别管理列出 7 个类别卡片（含公历节日）");
+                CHECK(g_list_length(previews) == 7, "每个类别都有实时样式预览");
                 /* 类别卡片三个按钮实测（回归：回调曾把 NULL user_data 当控件导致全无响应）
                  * 注意：每次操作后 render_category_page 会重建卡片，必须重新查找按钮，
                  * 不能缓存旧指针。 */

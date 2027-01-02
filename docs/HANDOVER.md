@@ -3,7 +3,7 @@
 > 面向接手本项目的开发/维护团队，目标是「读完即可构建、测试、发布、定位问题、安全改动」。
 > 需求真源见 [FEATURE_SPEC.md](FEATURE_SPEC.md)，功能变更见 [CHANGELOG_SUMMARY.md](CHANGELOG_SUMMARY.md)，
 > 面板显示框专项规范见 [PANEL_DISPLAY_SPEC.md](PANEL_DISPLAY_SPEC.md)，项目约定见根目录 [CODEBUDDY.md](../CODEBUDDY.md)。
-> 当前版本：`1.12.17`。
+> 当前版本：`1.12.18`。
 
 ---
 
@@ -53,7 +53,7 @@ src/engine.c（C ↔ JS 桥）+ src/cache.c（Cal.info 900 条 FIFO 缓存）
 | **主程序 / 装配** | `tray.c`, `mainwin.c/.h`, `widget.c/.h`, `widgetdlg.c/.h` | GtkApplication 与单实例、托盘、主界面三视图、桌面浮窗与浮窗配置页 |
 | **对话框** | `festdlg.c/.h`, `quotedlg.c/.h`, `tododlg.c/.h`, `memodlg.c/.h`, `settingsdlg.c/.h`, `panelviewdlg.c/.h` | 节日管理、提示语管理、待办管理、备忘录管理、系统设置、Panel 属性页 |
 | **数据模型** | `quotes.c/.h`, `todo.c/.h`, `memo.c`, `todoview.c/.h`, `export.c/.h`, `panelview.c/.h` | 提示语、待办、备忘录、待办显示、导出、Panel 显示配置 |
-| **样式 / 外观** | `theme.c/.h`, `bg.c/.h`, `feststyle.c/.h`, `iconstyle.c/.h`, `widgetstyle.c/.h`, `detailstyle.c/.h`, `tibfont.c/.h`, `mditoolbar.c/.h` | 四套配色、背景纹样、13 类字体色、圆形徽记、浮窗 11 组件样式、详情字体、藏文元音字体与 ink 度量、Markdown 工具栏 |
+| **样式 / 外观** | `theme.c/.h`, `bg.c/.h`, `feststyle.c/.h`, `iconstyle.c/.h`, `widgetstyle.c/.h`, `detailstyle.c/.h`, `tibfont.c/.h`, `mditoolbar.c/.h` | 四套配色、背景纹样、14 类字体色、圆形徽记、浮窗 11 组件样式、详情字体、藏文元音字体与 ink 度量、Markdown 工具栏 |
 | **面板插件** | `panel-plugin.c` | XFCE Panel 滚动框绘制、走马灯/轮换状态机、点击唤醒、版本串 |
 | **测试 / 渲染** | `test_*.c`（15 套）, `render_test.c` | 单元测试、GUI 测试、离屏渲染自检（见第 4 节） |
 
@@ -65,7 +65,7 @@ src/engine.c（C ↔ JS 桥）+ src/cache.c（Cal.info 900 条 FIFO 缓存）
 4. **GTK3 CSS 不支持 SVG 背景**：背景纹样由 `bg.c` 用 librsvg 读 SVG + cairo 手动绘制，不要改回 CSS。
 5. **单实例与 D-Bus**：`tray.c` 用 `GtkApplication` 占用 `org.luntib.Luntib` 并注册 `/org/luntib/Luntib`，提供 `ShowMain`、`OpenWidgetConfig`、`ShowWidgetNear`、`PanelAttached(bool)` 四个方法；面板插件点击唤醒主程序、`test_panel_plugin` 在 `dbus-run-session` 中冒充该总线名捕获 `PanelAttached` 避免冲突。
 6. **配置时区**：历法基准为 GMT+8 本地午夜；`build.sh test` 固定 `TZ=Asia/Shanghai`。
-7. **CSS 层叠优先级**：`theme.c` 生成三段 CSS，优先级 `APPLICATION`（主题色） < `APPLICATION+3`（13 类字体色） < `APPLICATION+4`（浮窗 11 组件样式）；改样式时勿破坏该顺序。
+7. **CSS 层叠优先级**：`theme.c` 生成三段 CSS，优先级 `APPLICATION`（主题色） < `APPLICATION+3`（14 类字体色） < `APPLICATION+4`（浮窗 11 组件样式）；改样式时勿破坏该顺序。
 8. **版本与发布**：见第 5 节与 `CODEBUDDY.md`；GitHub 发布禁止泄露敏感信息。
 
 ---
@@ -79,7 +79,7 @@ src/engine.c（C ↔ JS 桥）+ src/cache.c（Cal.info 900 条 FIFO 缓存）
 | `store.json` | 自定义节日、内置节日启停与提醒覆盖 | `ltc.disabledBuiltin.v1`、`ltc.builtinRemind.v1`、自定义节日数组 |
 | `view.json` | 视图模式、详情栏、历法显示开关、配色背景 | `lunar`, `tibetan`, `fest`, `bg`, `todo`, `weekStart`, `theme`, `mode`, `detail`, `bggroup`, `bgpick`, `bgcustom` |
 | `widget.pos` | 浮窗坐标尺寸与状态 | `x,y,w,h,visible,always_on_top`（旧版 `x,y` 兼容，点分隔数字） |
-| `feststyle.json` | 13 类字体/字号/颜色 | `styles{<festkind>:{font,size,color}}`、`show{<festkind>:int}`、`version`（单类留空继承主题默认） |
+| `feststyle.json` | 14 类字体/字号/颜色（含公历节日 `festsolar`） | `styles{<festkind>:{font,size,color}}`、`show{<festkind>:int}`、`version`（单类留空继承主题默认） |
 | `detailstyle.json` | 当日详情独立字体字号 | `{font, size}`（仅作用于详情栏与日视图正文） |
 | `widgetstyle.json` | 浮窗 11 组件独立样式与整体布局 | `opacity`, `order`, `width_mode`（`auto` 自动贴合提示语宽度 / `fixed` 固定宽度，默认 `auto`）, `width_min`/`width_max`（仅自动贴合宽度的上下限，默认 140/720；人工拖拽不受限）, `styles{<kind>:{font,size,color,bold,italic}}`（留空继承主界面） |
 | `jieqi.json` | 节气显示/总提醒/时刻/颜色 | `show`, `remind`, `remindTime`, `color` |
@@ -88,7 +88,7 @@ src/engine.c（C ↔ JS 桥）+ src/cache.c（Cal.info 900 条 FIFO 缓存）
 | `todoview.json` | 待办显示配置 | `colors{daily,longterm,recurring}`, `deadline_mode`, `precision`, `title_wrap`, `check_scale`, `show{...}`, `memo_show_count` |
 | `memos.json` | 备忘录数据 | `next`, `items[{id,title,created,updated,content}]` |
 | `todo-remind.txt` | 昨日未完成提醒去重日期 | 纯文本日期 |
-| `panelview.json` | Panel 显示框配置 | `show`, `item_icon`, `sep`, `scroll`, `always_scroll`, `pause_hover`, `interval_ms`, `step_px`, `marquee_speed`, `refresh_sec`, `font_size`, `font`, `color`, `click_action`, `lines`, `animate`, `box_width`, `show_icon`, `order`（16 项 id） |
+| `panelview.json` | Panel 显示框配置 | `show`, `item_icon`, `sep`, `scroll`, `always_scroll`, `pause_hover`, `interval_ms`, `step_px`, `marquee_speed`, `refresh_sec`, `font_size`, `font`, `color`, `click_action`, `lines`, `animate`, `box_width`, `show_icon`, `order`（17 项 id） |
 
 > 提示语 `groups[].items` 字符串可含 `\n`；导入文本以独立一行 `---` 分隔条目，自动剥离 `作品/出处/作者` 到 `source`/`author` 字段。
 > `quotes.json` 真正生效的是 `unit`+`value`，`freq` 仅兼容旧版。
@@ -112,7 +112,7 @@ src/engine.c（C ↔ JS 桥）+ src/cache.c（Cal.info 900 条 FIFO 缓存）
 ./build.sh clean        # 清理构建产物
 ./build.sh install      # 安装主程序到 PREFIX（默认 ~/.local）
 PREFIX="$HOME/.local" ./build.sh install-panel   # 安装 Panel 插件到用户级
-./pack.sh               # 打包 dist/ 下 AppImage 与 .run（VER=1.12.17 ./pack.sh）
+./pack.sh               # 打包 dist/ 下 AppImage 与 .run（VER=1.12.18 ./pack.sh）
 ```
 
 - `./build.sh render` 用 `<dir>/xdg` 隔离 `XDG_CONFIG_HOME`，不会碰真实配置。
@@ -158,7 +158,7 @@ xfce4-panel --restart
 git add -A && git commit -m "..." && git push origin main
 
 # 3. 打 tag 并推送（触发 CI 自动构建 8 个包并发布 Release）
-git tag -a v1.12.17 -m "v1.12.17" && git push origin v1.12.17
+git tag -a v1.12.18 -m "v1.12.18" && git push origin v1.12.18
 ```
 
 SSH 推送若需指定密钥，用最小配置 `GIT_SSH_COMMAND="ssh -F <临时配置>"`，避免在仓库或日志留下敏感信息。
@@ -186,7 +186,7 @@ SSH 推送若需指定密钥，用最小配置 `GIT_SSH_COMMAND="ssh -F <临时�
 | 面板提示语仍显示两次或提前切换 | 回归 `PANEL_DISPLAY_SPEC.md` 规则 A/B/C，检查 `panel-plugin.c` 的 `on_tick` 中 `marquee_full_since` 仅在 `marquee >= vis_travel` 时设置；出处/作品与作者必须合并进正文同一条，不另起 `PanelItem` |
 | 面板藏文下方元音/下加字被裁 | 检查 `panel-plugin.c` 的 `apply_cfg` 字号收敛是否覆盖单行、`draw_row_uv` 是否用 `tibfont_ink_center()` 对称居中、`pango_layout_set_wrap(PANGO_WRAP_NONE)` 是否保留；见 `test_tibfont` |
 | 面板提示语变空白且 Pango 报 `Invalid UTF-8` | 检查 `todo_oneline()` 是否只跳过完整 `E3 80 80`（U+3000），不要把所有 `0xE3` 开头字节当空白（会截断 `《》`） |
-| 浮窗宽度不随提示语变化 / 拖宽后又弹回 | 查 `widgetstyle.json` 的 `width_mode`：`auto` 随提示语贴合，`fixed` 固定；拖拽左右边缘会自动切到 `fixed` 并落盘，改回 `auto` 需在浮窗配置页或右键菜单切换。自动模式宽度被 `width_min`/`width_max` 夹住时到配置页调整；贴边时自动宽度按吸附侧固定、向另一侧伸缩（`resize_window_anchored`） |
+| 浮窗宽度不随提示语变化 / 拖宽后又弹回 | 查 `widgetstyle.json` 的 `width_mode`：`auto` 随提示语贴合，`fixed` 固定；拖拽左右边缘会自动切到 `fixed` 并落盘，改回 `auto` 需在浮窗配置页或右键菜单切换。自动模式宽度被 `width_min`/`width_max` 夹住时到配置页调整；贴边时自动宽度/高度按吸附侧固定、向另一侧伸缩（`resize_window_anchored`：左/右吸附固定对应边，下边挂靠底部面板向上伸缩、上边吸附向下伸缩，未吸附默认向下且不超工作区） |
 
 ---
 
@@ -201,9 +201,9 @@ SSH 推送若需指定密钥，用最小配置 `GIT_SSH_COMMAND="ssh -F <临时�
 | 背景纹样 | 24 张 SVG，`assets/daily/` | 同源 SVG，`assets/daily/` |
 | 存储 | `~/.config/luntib/*.json` | 浏览器 `localStorage` |
 | 配色实现 | cairo / GTK3 CSS | CSS `background-image` |
-| 打包发布 | 与 Web 版共用同一 tag `v1.12.17` | `luntib-web/pack/`，同 tag 发布 |
+| 打包发布 | 与 Web 版共用同一 tag `v1.12.18` | `luntib-web/pack/`，同 tag 发布 |
 
-- **改历法算法/节日规则**：改 `luntib-web/js/` 后同步到内嵌源并跑 `./build.sh`（`embedded_js.h` 自动重生成）；两版需保持一致。
+- **改历法算法/节日规则**：改仓库内 `luntib-web/js/` 后跑 `./build.sh`，`build.sh` 检测到 JS 比 `src/embedded_js.h` 新时会用仓库内 `luntib-web/` 自动重新内嵌；两版需保持一致。公历节日规则在 `luntib-web/js/festivals.js` 的 `solar` 块，C 侧类别为 `FESTK_FEST_SOLAR`（`festsolar`），修改时同步 `feststyle.c`、`iconstyle.c`、`panelview.c`、`settingsdlg.c`、`festdlg.c`、`mainwin.c`。
 - Web 版拆分独立 PWA 的评估见 `../luntib-web/PWA-评估与迁移方案.md`；注意 `../luntib-web/更新说明.md` 的落款版本（v1.4.2）与仓库 tag 口径不同，接手时以 tag 与 `luntib-web/pack/` 为准。
 
 ---

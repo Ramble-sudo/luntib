@@ -802,6 +802,65 @@ static void t_reminders(Engine *e) {
     free(lst);
 }
 
+/* 某天节日列表里是否包含指定名称（并可校验类别与历法） */
+static int day_has_fest(Engine *e, const char *ymd, const char *name,
+                        const char *want_cat) {
+    char *js = engine_day_json(e, ymd);
+    Json *j = json_parse(js, NULL, 0);
+    int hit = 0;
+    if (j) {
+        const Json *fs = json_get(j, "festivals");
+        for (int k = 0; k < json_len(fs); k++) {
+            char np[64], cp[64], calp[64];
+            snprintf(np, sizeof(np), "%d.name", k);
+            snprintf(cp, sizeof(cp), "%d.category", k);
+            snprintf(calp, sizeof(calp), "%d.calendar", k);
+            if (strcmp(json_get_str(fs, np), name) != 0) continue;
+            if (strcmp(json_get_str(fs, calp), "solar") != 0) continue;
+            if (want_cat && strcmp(json_get_str(fs, cp), want_cat) != 0) continue;
+            hit = 1;
+        }
+        json_free(j);
+    }
+    free(js);
+    return hit;
+}
+
+/* 公历节日与法定假期（v1.12.18）：独立 category=solar，含固定日期与第 n 个星期几 */
+static void t_solar(Engine *e) {
+    printf("\n[10] 公历节日与法定假期\n");
+    CHECK(day_has_fest(e, "2027-01-01", "元旦", "solar"), "1 月 1 日命中元旦（公历节日类别）");
+    CHECK(day_has_fest(e, "2027-05-01", "劳动节", "solar"), "5 月 1 日命中劳动节");
+    CHECK(day_has_fest(e, "2027-10-01", "国庆节", "solar"), "10 月 1 日命中国庆节");
+    CHECK(day_has_fest(e, "2027-12-25", "圣诞节", "solar"), "12 月 25 日命中圣诞节");
+    CHECK(day_has_fest(e, "2027-02-14", "情人节", "solar"), "2 月 14 日命中情人节");
+    /* 2027-05-01 是周六 → 5 月第二个周日是 5 月 9 日 */
+    CHECK(day_has_fest(e, "2027-05-09", "母亲节", "solar") &&
+          !day_has_fest(e, "2027-05-08", "母亲节", "solar"),
+          "母亲节按 5 月第 2 个周日计算");
+    /* 2027-11-01 是周一 → 第 4 个周四是 11 月 25 日 */
+    CHECK(day_has_fest(e, "2027-11-25", "感恩节", "solar") &&
+          !day_has_fest(e, "2027-11-18", "感恩节", "solar"),
+          "感恩节按 11 月第 4 个周四计算");
+
+    /* 近期节日接口也包含公历节日，且不因非农历/藏历而报错 */
+    char *uj = engine_upcoming_json(e, "2026-12-15", 20);
+    CHECK(strstr(uj, "\"name\":\"圣诞节\"") != NULL &&
+          strstr(uj, "\"category\":\"solar\"") != NULL,
+          "近期节日列表包含公历节日（圣诞节）");
+    free(uj);
+
+    /* 首次日期预览：公历第 n 个星期几规则也能给出正确未来日期 */
+    char *pj = engine_builtin_preview_json(e, "s-mother", "", "2027-01-01");
+    CHECK(strstr(pj, "\"date\":\"2027-05-09\"") != NULL,
+          "公历节日预览：2027 年母亲节为 5 月 9 日");
+    free(pj);
+    pj = engine_builtin_preview_json(e, "s-christmas", "", "2027-01-01");
+    CHECK(strstr(pj, "\"date\":\"2027-12-25\"") != NULL,
+          "公历节日预览：圣诞节为 12 月 25 日");
+    free(pj);
+}
+
 int main(void) {
     const char *cfg = "/tmp/ltt-ui-test";
     char store[256];
@@ -823,6 +882,7 @@ int main(void) {
     t_builtin_remind(e);
     t_preview(e);
     t_newfest(e);
+    t_solar(e);
     t_perf(e);
 
     engine_free(e);

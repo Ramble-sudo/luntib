@@ -1150,17 +1150,18 @@ int main(int argc, char **argv) {
     }
 
     /* ========== 类别字体/颜色、统一图标、浮窗主题 ========== */
-    printf("\n[Q] 13 类样式 / 统一图标 / 浮窗换肤\n");
+    printf("\n[Q] 14 类样式 / 统一图标 / 浮窗换肤\n");
     {
-        CHECK(FESTK_COUNT == 13, "共 13 个可独立设置的类别");
+        CHECK(FESTK_COUNT == 14, "共 14 个可独立设置的类别");
         int named = 1;
         for (int i = 0; i < FESTK_COUNT; i++)
             if (!feststyle_kind_name((FestKind)i)[0] ||
                 !feststyle_kind_id((FestKind)i)[0]) named = 0;
         CHECK(named, "每个类别都有 id 与中文名");
         CHECK(feststyle_kind_by_id("festhanfast") == FESTK_FEST_HANFAST &&
+              feststyle_kind_by_id("festsolar") == FESTK_FEST_SOLAR &&
               feststyle_kind_by_id("nope") == FESTK_COUNT,
-              "类别 id 反查正确，未知 id 返回 FESTK_COUNT");
+              "类别 id 反查正确（含公历节日 festsolar），未知 id 返回 FESTK_COUNT");
 
         char *fp = feststyle_default_path();
         g_unlink(fp);
@@ -1217,11 +1218,16 @@ int main(int argc, char **argv) {
         CHECK(strcmp(iconstyle_kind_class(FESTK_FEST_HAN), "fhan") == 0 &&
               iconstyle_kind_for_fest("lunar", "jieqi", 0) == FESTK_JIEQI &&
               iconstyle_kind_for_fest("tibetan", "tibspecial", 0) == FESTK_FEST_TIBSPECIAL &&
+              iconstyle_kind_for_fest("solar", "solar", 0) == FESTK_FEST_SOLAR &&
+              strcmp(iconstyle_kind_class(FESTK_FEST_SOLAR), "fsolar") == 0 &&
               iconstyle_kind_for_todo(TODO_RECURRING) == FESTK_TODO_RECURRING,
               "类别→CSS class / 节日类别 / 待办类别映射正确");
+        /* 旧 pixbuf 持有引用，避免 clear_cache 释放后新分配复用同一地址误判 */
+        g_object_ref(a);
         iconstyle_clear_cache();
-        CHECK(iconstyle_pixbuf(FESTK_JIEQI, "#4c7256", 12) != a,
-              "清缓存后按当前颜色重新绘制");
+        GdkPixbuf *a_new = iconstyle_pixbuf(FESTK_JIEQI, "#4c7256", 12);
+        CHECK(a_new != a && a_new != NULL, "清缓存后按当前颜色重新绘制");
+        g_object_unref(a);
 
         /* 浮窗主题 CSS 与主题字段一致，不再写死暖黄 */
         char *cw = theme_make_widget_css(theme_by_id("warm"), TRUE);
