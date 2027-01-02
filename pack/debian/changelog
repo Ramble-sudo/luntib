@@ -1,3 +1,10 @@
+luntib (1.12.15-1) unstable; urgency=medium
+
+  * 修复开机自启重启后仍启动旧版本：启动时把已启用的自启项 Exec 校正为
+    当前可执行文件路径，安装脚本同步更新已有自启项（保留 --show）。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 02 Jan 2027 11:05:00 +0800
+
 luntib (1.12.14-1) unstable; urgency=medium
 
   * 桌面浮窗今日多个节日改为每行一个（与当日详情一致），不再用「·」拼在同一行。

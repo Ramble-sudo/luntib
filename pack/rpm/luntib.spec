@@ -1,5 +1,5 @@
 Name:           luntib
-Version:        1.12.14
+Version:        1.12.15
 Release:        1%{?dist}
 Summary:        Lunar & Tibetan calendar with festivals, tray and desktop widget
 
@@ -70,6 +70,10 @@ rm -f %{buildroot}/usr/share/applications/intent.cache \
 /usr/share/icons/hicolor/*/apps/luntib.png
 
 %changelog
+* Sat Jan 02 2027 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.15-1
+- 修复开机自启重启后仍启动旧版本：启动时把已启用的自启项 Exec 校正为
+  当前可执行文件路径，安装脚本同步更新已有自启项（保留 --show）。
+
 * Sat Jan 02 2027 Ramble-sudo <Ramble-sudo@users.noreply.github.com> - 1.12.14-1
 - 桌面浮窗今日多个节日改为每行一个（与当日详情一致），不再用「·」拼在同一行。
 

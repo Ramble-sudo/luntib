@@ -1774,24 +1774,91 @@ static gboolean autostart_text_shows_main(const char *text) {
     return show;
 }
 
+/* 当前进程的真实可执行文件路径；启动自启项必须写绝对路径，避免登录时
+ * PATH 解析到 /usr/bin 等旧版本。 */
+static gchar *autostart_self_exe(void) {
+    gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+    return exe ? exe : g_strdup("luntib");
+}
+
+/* Desktop Entry 的 Exec 字段：路径含空白时用双引号包裹 */
+static gchar *autostart_exec_quote(const char *path) {
+    if (!path || !strpbrk(path, " \t\"'\\"))
+        return g_strdup(path ? path : "luntib");
+    GString *s = g_string_new("\"");
+    for (const char *p = path; *p; p++) {
+        if (*p == '"' || *p == '\\' || *p == '$' || *p == '`')
+            g_string_append_c(s, '\\');
+        g_string_append_c(s, *p);
+    }
+    g_string_append_c(s, '"');
+    return g_string_free(s, FALSE);
+}
+
+static gchar *autostart_exec_value(gboolean show_main) {
+    gchar *exe = autostart_self_exe();
+    gchar *q = autostart_exec_quote(exe);
+    gchar *v = g_strdup_printf("%s%s", q, show_main ? " --show" : "");
+    g_free(q);
+    g_free(exe);
+    return v;
+}
+
 /* 生成自启动 desktop 内容；show_main=TRUE 时 Exec 带 --show，
  * FALSE 时开机只驻留托盘 / 桌面浮窗，不弹出主界面。 */
 static gchar *autostart_build_content(gboolean show_main) {
-    gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+    gchar *exec = autostart_exec_value(show_main);
     gchar *content = g_strdup_printf(
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=藏汉双历\n"
         "Name[zh_CN]=藏汉双历\n"
         "Comment=桌面农历藏历与节日提醒\n"
-        "Exec=%s%s\n"
+        "Exec=%s\n"
         "Icon=luntib\n"
         "Terminal=false\n"
         "Categories=Utility;Calendar;\n"
         "X-GNOME-Autostart-enabled=true\n",
-        exe ? exe : "luntib", show_main ? " --show" : "");
-    g_free(exe);
+        exec);
+    g_free(exec);
     return content;
+}
+
+/* 自启项存在时，把 Exec 里的可执行路径校正为当前正在运行的版本。
+ * 解决：旧版本开启自启时写入了旧路径（如 /usr/bin/luntib），之后安装
+ * 新版本到 ~/.local 或升级包，登录仍启动旧程序；每次启动新版本都自愈，
+ * 安装脚本也会同步修正。保留用户原有的「开机显示主界面」选择。 */
+void widget_autostart_sync_self(void) {
+    gchar *p = autostart_path();
+    gchar *txt = NULL;
+    if (!g_file_get_contents(p, &txt, NULL, NULL) || !txt) {
+        g_free(p);
+        return;
+    }
+    gboolean show = autostart_text_shows_main(txt);
+    gchar *exec = autostart_exec_value(show);
+    gchar *want = g_strdup_printf("Exec=%s", exec);
+    gchar **lines = g_strsplit(txt, "\n", -1);
+    gboolean changed = FALSE;
+    for (int i = 0; lines[i]; i++) {
+        if (!g_str_has_prefix(lines[i], "Exec=")) continue;
+        if (strcmp(lines[i], want) != 0) {
+            g_free(lines[i]);
+            lines[i] = g_strdup(want);
+            changed = TRUE;
+        }
+        break;
+    }
+    if (changed) {
+        gchar *out = g_strjoinv("\n", lines);
+        g_file_set_contents(p, out, -1, NULL);
+        g_free(out);
+    }
+    g_strfreev(lines);
+    g_free(want);
+    g_free(exec);
+    g_free(txt);
+    g_free(p);
 }
 
 gboolean widget_autostart_enabled(void) {

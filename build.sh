@@ -286,6 +286,15 @@ install)
                  "$PREFIX/share/luntib/"
     install -m644 pack/luntib.desktop "$PREFIX/share/applications/luntib.desktop"
     sed -i "s|@BIN@|$PREFIX/bin/luntib|g" "$PREFIX/share/applications/luntib.desktop"
+    # 已开启开机自启时，把自启项 Exec 指向刚安装的新版本（保留 --show），
+    # 否则旧版本写入的旧路径会在重启后继续拉起旧程序。
+    if [ -f "$HOME/.config/autostart/luntib.desktop" ]; then
+        auto="$HOME/.config/autostart/luntib.desktop"
+        suf=""
+        if grep -q '^Exec=.*--show' "$auto" 2>/dev/null; then suf=" --show"; fi
+        sed -i "s|^Exec=.*|Exec=$PREFIX/bin/luntib${suf}|" "$auto"
+        echo "  已更新开机自启路径：$auto"
+    fi
     command -v update-desktop-database >/dev/null && \
         update-desktop-database "$PREFIX/share/applications" 2>/dev/null || true
     command -v gtk-update-icon-cache >/dev/null && \

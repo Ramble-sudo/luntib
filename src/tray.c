@@ -887,6 +887,10 @@ int main(int argc, char *argv[]) {
 
     quiet_noisy_libraries();
 
+    /* 已有开机自启项时，启动即把 Exec 路径校正到当前版本，避免升级后
+     * 登录仍按旧路径启动旧版本（安装脚本也会同步修正）。 */
+    widget_autostart_sync_self();
+
     /* G_APPLICATION_DEFAULT_FLAGS：非唯一实例时 g_application_run 会把启动
      * 请求转给已运行的实例（触发它的 activate），然后自行退出。
      *

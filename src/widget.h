@@ -105,5 +105,7 @@ gboolean widget_autostart_enabled(void);
 gboolean widget_autostart_show_main(void);
 void widget_autostart_set_enabled(gboolean on);
 void widget_autostart_set_show_main(gboolean show);
+/* 自启项存在时把 Exec 路径校正为当前运行的可执行文件（保留 --show 选择） */
+void widget_autostart_sync_self(void);
 
 #endif /* LUNAR_WIDGET_H */

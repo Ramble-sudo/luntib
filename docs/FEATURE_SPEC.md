@@ -3,7 +3,7 @@
 > 本文档是 `luntib`（藏汉双历）**功能需求的真源**，供开发、测试与后续维护团队核对。
 > 面向「软件应该做什么」；实现细节见 [HANDOVER.md](HANDOVER.md)，面板显示框的专项规则见
 > [PANEL_DISPLAY_SPEC.md](PANEL_DISPLAY_SPEC.md)，版本演进见 [CHANGELOG_SUMMARY.md](CHANGELOG_SUMMARY.md)。
-> 当前版本：`1.12.14`。
+> 当前版本：`1.12.15`。
 
 ## 0. 产品定位与范围
 

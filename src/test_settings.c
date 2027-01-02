@@ -474,6 +474,24 @@ int main(int argc, char **argv) {
         }
         widget_autostart_set_show_main(FALSE);
         CHECK(!widget_autostart_show_main(), "取消「开机显示主界面」后回到不显示");
+        /* 旧版本写入的旧路径：启动时应自愈为当前可执行文件并保留 --show */
+        {
+            const char *old_desktop =
+                "[Desktop Entry]\nType=Application\nName=藏汉双历\n"
+                "Exec=/usr/bin/luntib --show\n"
+                "X-GNOME-Autostart-enabled=true\n";
+            g_file_set_contents(ap, old_desktop, -1, NULL);
+            widget_autostart_sync_self();
+            gchar *self = g_file_read_link("/proc/self/exe", NULL);
+            gchar *ntxt = NULL;
+            CHECK(g_file_get_contents(ap, &ntxt, NULL, NULL), "自愈后文件可读");
+            CHECK(self && ntxt && strstr(ntxt, self) != NULL,
+                  "旧版自启路径自愈为当前可执行文件");
+            CHECK(ntxt && strstr(ntxt, "--show") != NULL,
+                  "自愈时保留「开机显示主界面」参数");
+            g_free(ntxt);
+            g_free(self);
+        }
         widget_autostart_set_enabled(FALSE);
         CHECK(!widget_autostart_enabled(), "关闭开机自启后条目删除");
         g_free(ap);
