@@ -1001,6 +1001,13 @@ int main(int argc, char **argv) {
         if (!fest) fest = find_by_name(w, "wfestnear");
         CHECK(fest != NULL, "浮窗内找到节日标签（#wfest / #wfestnear）");
         if (fest) {
+            const char *ftxt = gtk_label_get_text(GTK_LABEL(fest));
+            printf("     节日标签文字: [%s]\n", ftxt ? ftxt : "(null)");
+            CHECK(ftxt != NULL && strstr(ftxt, " · ") == NULL,
+                  "多个今日节日每行一个（不再用 · 拼在同一行）");
+            CHECK(ftxt == NULL || strchr(ftxt, '\n') != NULL ||
+                  gtk_label_get_line_wrap(GTK_LABEL(fest)) == FALSE,
+                  "多节日标签启用换行且不强制单行截断");
             GdkRGBA col;
             gtk_style_context_get_color(gtk_widget_get_style_context(fest),
                                         GTK_STATE_FLAG_NORMAL, &col);

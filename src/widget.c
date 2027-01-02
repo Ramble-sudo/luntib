@@ -1108,7 +1108,7 @@ static void collect_today_festivals(const char *json, FestStyleModel *fest,
         scan_json_str(q, e, "name", name, sizeof(name));
         if (name[0]) {
             if (count > 0 && buflen > strlen(buf) + 1)
-                strncat(buf, " · ", buflen - strlen(buf) - 1);
+                strncat(buf, "\n", buflen - strlen(buf) - 1);
             if (buflen > strlen(buf) + 1)
                 strncat(buf, name, buflen - strlen(buf) - 1);
             if (count == 0 && first_kind) *first_kind = fest_obj_kind(q, e);
@@ -1615,6 +1615,13 @@ void widget_refresh(GtkWidget *win) {
     collect_today_festivals(json, ctx->fest, fest, sizeof(fest), &fkind);
     gboolean has_fest = FALSE;
     if (fest[0]) {
+        /* 多个今日节日每行一个：需启用换行并取消单行省略，否则 ellipsize
+         * 会把多行内容压成一行/截断。 */
+        gboolean multi = strchr(fest, '\n') != NULL;
+        gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_fest), multi);
+        gtk_label_set_line_wrap_mode(GTK_LABEL(ctx->lab_fest), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_ellipsize(GTK_LABEL(ctx->lab_fest),
+                                multi ? PANGO_ELLIPSIZE_NONE : PANGO_ELLIPSIZE_END);
         gtk_label_set_text(GTK_LABEL(ctx->lab_fest), fest);
         gtk_widget_set_name(ctx->lab_fest, "wfest");
         set_fest_icon(ctx, fkind);
@@ -1623,6 +1630,8 @@ void widget_refresh(GtkWidget *win) {
         char nx[256];
         first_upcoming(json, ctx->fest, nx, sizeof(nx), &fkind);
         if (nx[0]) {
+            gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_fest), FALSE);
+            gtk_label_set_ellipsize(GTK_LABEL(ctx->lab_fest), PANGO_ELLIPSIZE_END);
             gtk_label_set_text(GTK_LABEL(ctx->lab_fest), nx);
             gtk_widget_set_name(ctx->lab_fest, "wfestnear");
             set_fest_icon(ctx, fkind);

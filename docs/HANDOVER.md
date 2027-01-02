@@ -3,7 +3,7 @@
 > 面向接手本项目的开发/维护团队，目标是「读完即可构建、测试、发布、定位问题、安全改动」。
 > 需求真源见 [FEATURE_SPEC.md](FEATURE_SPEC.md)，功能变更见 [CHANGELOG_SUMMARY.md](CHANGELOG_SUMMARY.md)，
 > 面板显示框专项规范见 [PANEL_DISPLAY_SPEC.md](PANEL_DISPLAY_SPEC.md)，项目约定见根目录 [CODEBUDDY.md](../CODEBUDDY.md)。
-> 当前版本：`1.12.13`。
+> 当前版本：`1.12.14`。
 
 ---
 
@@ -112,7 +112,7 @@ src/engine.c（C ↔ JS 桥）+ src/cache.c（Cal.info 900 条 FIFO 缓存）
 ./build.sh clean        # 清理构建产物
 ./build.sh install      # 安装主程序到 PREFIX（默认 ~/.local）
 PREFIX="$HOME/.local" ./build.sh install-panel   # 安装 Panel 插件到用户级
-./pack.sh               # 打包 dist/ 下 AppImage 与 .run（VER=1.12.13 ./pack.sh）
+./pack.sh               # 打包 dist/ 下 AppImage 与 .run（VER=1.12.14 ./pack.sh）
 ```
 
 - `./build.sh render` 用 `<dir>/xdg` 隔离 `XDG_CONFIG_HOME`，不会碰真实配置。
@@ -158,7 +158,7 @@ xfce4-panel --restart
 git add -A && git commit -m "..." && git push origin main
 
 # 3. 打 tag 并推送（触发 CI 自动构建 8 个包并发布 Release）
-git tag -a v1.12.13 -m "v1.12.13" && git push origin v1.12.13
+git tag -a v1.12.14 -m "v1.12.14" && git push origin v1.12.14
 ```
 
 SSH 推送若需指定密钥，用最小配置 `GIT_SSH_COMMAND="ssh -F <临时配置>"`，避免在仓库或日志留下敏感信息。
@@ -201,7 +201,7 @@ SSH 推送若需指定密钥，用最小配置 `GIT_SSH_COMMAND="ssh -F <临时�
 | 背景纹样 | 24 张 SVG，`assets/daily/` | 同源 SVG，`assets/daily/` |
 | 存储 | `~/.config/luntib/*.json` | 浏览器 `localStorage` |
 | 配色实现 | cairo / GTK3 CSS | CSS `background-image` |
-| 打包发布 | 与 Web 版共用同一 tag `v1.12.13` | `luntib-web/pack/`，同 tag 发布 |
+| 打包发布 | 与 Web 版共用同一 tag `v1.12.14` | `luntib-web/pack/`，同 tag 发布 |
 
 - **改历法算法/节日规则**：改 `luntib-web/js/` 后同步到内嵌源并跑 `./build.sh`（`embedded_js.h` 自动重生成）；两版需保持一致。
 - Web 版拆分独立 PWA 的评估见 `../luntib-web/PWA-评估与迁移方案.md`；注意 `../luntib-web/更新说明.md` 的落款版本（v1.4.2）与仓库 tag 口径不同，接手时以 tag 与 `luntib-web/pack/` 为准。

@@ -1,3 +1,9 @@
+luntib (1.12.14-1) unstable; urgency=medium
+
+  * 桌面浮窗今日多个节日改为每行一个（与当日详情一致），不再用「·」拼在同一行。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 02 Jan 2027 10:40:00 +0800
+
 luntib (1.12.13-1) unstable; urgency=medium
 
   * 面板提示语显示出处/作品与作者（与正文合并为同一条，不重复）；修复
