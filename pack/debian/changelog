@@ -1,3 +1,10 @@
+luntib (1.12.16-1) unstable; urgency=medium
+
+  * 桌面浮窗多个今日节日各带对应类别小图标并逐行显示（与当日详情一致）。
+  * 节日/节气提醒通知永不自动消失，需点击「确认」或关闭才关闭。
+
+ -- Ramble-sudo <Ramble-sudo@users.noreply.github.com>  Sat, 02 Jan 2027 11:20:00 +0800
+
 luntib (1.12.15-1) unstable; urgency=medium
 
   * 修复开机自启重启后仍启动旧版本：启动时把已启用的自启项 Exec 校正为

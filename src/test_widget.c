@@ -1005,9 +1005,15 @@ int main(int argc, char **argv) {
             printf("     节日标签文字: [%s]\n", ftxt ? ftxt : "(null)");
             CHECK(ftxt != NULL && strstr(ftxt, " · ") == NULL,
                   "多个今日节日每行一个（不再用 · 拼在同一行）");
-            CHECK(ftxt == NULL || strchr(ftxt, '\n') != NULL ||
-                  gtk_label_get_line_wrap(GTK_LABEL(fest)) == FALSE,
-                  "多节日标签启用换行且不强制单行截断");
+            GPtrArray *flabs = g_ptr_array_new();
+            GPtrArray *fics = g_ptr_array_new();
+            collect_by_name(w, "wfest", flabs);
+            collect_by_name(w, "wfestic", fics);
+            printf("     节日行数=%u 图标数=%u\n", flabs->len, fics->len);
+            CHECK(flabs->len >= 1 && flabs->len == fics->len,
+                  "每个今日节日行都有各自的小图标");
+            g_ptr_array_free(flabs, TRUE);
+            g_ptr_array_free(fics, TRUE);
             GdkRGBA col;
             gtk_style_context_get_color(gtk_widget_get_style_context(fest),
                                         GTK_STATE_FLAG_NORMAL, &col);

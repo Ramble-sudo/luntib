@@ -593,6 +593,19 @@ static int parse_hhmm(const char *s) {
     return 480;
 }
 
+/* 点击通知上的「确认」：关闭该通知 */
+static void on_notify_action(NotifyNotification *n, char *action, gpointer data) {
+    (void)action;
+    (void)data;
+    notify_notification_close(n, NULL);
+}
+
+/* 通知关闭（点确认/关闭按钮/通知服务移除）后释放引用 */
+static void on_notify_closed(NotifyNotification *n, gpointer data) {
+    (void)data;
+    g_object_unref(n);
+}
+
 /* 发送一条桌面通知。返回 FALSE 表示"根本没送出去、可以稍后重试"
  * （目前只有 libnotify 尚未初始化这一种情况）；返回 TRUE 表示已交给
  * 通知服务，之后 show 失败（比如没装通知守护进程）也不重试。
@@ -606,13 +619,19 @@ static gboolean fire_notification(const char *title, const char *body) {
     }
     NotifyNotification *n = notify_notification_new(title, body, "luntib");
     if (!n) return FALSE;
-    notify_notification_set_timeout(n, 10000);  /* 10 秒 */
-    notify_notification_set_urgency(n, NOTIFY_URGENCY_NORMAL);
+    /* 节日提醒需用户确认后才消失：永不自动超时，并使用紧急级别让
+     * xfce4-notifyd 等通知服务保持在桌面不自动收起；点击「确认」或
+     * 通知自身的关闭按钮即关闭。 */
+    notify_notification_set_timeout(n, NOTIFY_EXPIRES_NEVER);
+    notify_notification_set_urgency(n, NOTIFY_URGENCY_CRITICAL);
+    notify_notification_add_action(n, "confirm", "确认",
+                                   on_notify_action, NULL, NULL);
+    g_signal_connect(n, "closed", G_CALLBACK(on_notify_closed), NULL);
     GError *err = NULL;
     if (!notify_notification_show(n, &err)) {
         if (err) { g_debug("通知发送失败: %s", err->message); g_error_free(err); }
+        g_object_unref(n);
     }
-    g_object_unref(n);
     return TRUE;
 }
 

@@ -35,7 +35,8 @@ struct WidgetCtx {
     GtkWidget *lab_lunar;
     GtkWidget *lab_tibetan;
     GtkWidget *lab_fest;
-    GtkWidget *fest_row;      /* 统一风格小图标 + 节日文字 */
+    GtkWidget *fest_row;      /* 统一风格小图标 + 节日文字（第一行） */
+    GtkWidget *fest_extra;    /* 其余今日节日：每行独立图标 + 文字 */
     GtkWidget *fest_icon;
     GtkWidget *sep;
     GtkWidget *lab_quote;     /* 每日/每小时提示语正文 */
@@ -1087,35 +1088,39 @@ static gboolean widget_fest_visible(const char *o, const char *e,
     return k >= FESTK_COUNT || feststyle_kind_visible(fest, (FestKind)k);
 }
 
-/* 取今日节日名列表（跳过被类别开关隐藏的节日），并给出第一个可见节日的图标类别 */
-static void collect_today_festivals(const char *json, FestStyleModel *fest,
-                                    char *buf, size_t buflen, int *first_kind) {
-    buf[0] = 0;
-    if (first_kind) *first_kind = FESTK_COUNT;
-    const char *p = strstr(json, "\"todayFestivals\"");
-    if (!p) return;
-    const char *arr = strchr(p, '[');
-    if (!arr) return;
-    const char *end = strchr(arr, ']');
-    if (!end) return;
-    const char *q = arr;
+#define MAX_TODAY_FESTS 16
+typedef struct {
+    char name[128];
+    int kind;
+} TodayFestItem;
+
+/* 取今日节日列表（跳过被类别开关隐藏的节日），保留各自图标类别，
+ * 供浮窗逐行显示「图标 + 节日名」。返回条数。 */
+static int collect_today_festivals(const char *json, FestStyleModel *fest,
+                                   TodayFestItem *out, int max) {
     int count = 0;
-    while ((q = strchr(q, '{')) && q < end) {
+    if (!out || max <= 0) return 0;
+    const char *p = strstr(json, "\"todayFestivals\"");
+    if (!p) return 0;
+    const char *arr = strchr(p, '[');
+    if (!arr) return 0;
+    const char *end = strchr(arr, ']');
+    if (!end) return 0;
+    const char *q = arr;
+    while ((q = strchr(q, '{')) && q < end && count < max) {
         const char *e = strchr(q, '}');
         if (!e || e > end) break;
         if (!widget_fest_visible(q, e, fest)) { q = e + 1; continue; }
         char name[128];
         scan_json_str(q, e, "name", name, sizeof(name));
         if (name[0]) {
-            if (count > 0 && buflen > strlen(buf) + 1)
-                strncat(buf, "\n", buflen - strlen(buf) - 1);
-            if (buflen > strlen(buf) + 1)
-                strncat(buf, name, buflen - strlen(buf) - 1);
-            if (count == 0 && first_kind) *first_kind = fest_obj_kind(q, e);
+            g_strlcpy(out[count].name, name, sizeof(out[count].name));
+            out[count].kind = fest_obj_kind(q, e);
             count++;
         }
         q = e + 1;
     }
+    return count;
 }
 
 /* 类别当前生效色（节气兼容 jieqi.json 的旧版自定义色） */
@@ -1193,21 +1198,55 @@ static void apply_fest_label_style(struct WidgetCtx *ctx, int fkind) {
     ctx->fest_lab_css = p;
 }
 
-static void set_fest_icon(struct WidgetCtx *ctx, int k) {
-    if (!ctx || !ctx->fest_icon) return;
+/* 取某类节日的小图标（受「显示小图标」开关控制）；不显示图标时返回 NULL */
+static GdkPixbuf *fest_icon_pixbuf(struct WidgetCtx *ctx, int k) {
+    if (!ctx) return NULL;
     const TodoViewCfg *tvc = todoview_get(ctx->tv);
-    if (tvc && !tvc->show[TODOVIEW_SHOW_ICON]) {
-        gtk_widget_hide(ctx->fest_icon);
-        return;
-    }
+    if (tvc && !tvc->show[TODOVIEW_SHOW_ICON]) return NULL;
     const char *col = (k == ICONK_BIRTHDAY || k == ICONK_MEMORIAL)
         ? iconstyle_custom_color(NULL, k == ICONK_MEMORIAL ? "memorial" : "birthday")
         : widget_kind_color(ctx, k);
-    GdkPixbuf *pb = iconstyle_pixbuf(k, col, 12);
+    return iconstyle_pixbuf(k, col, 12);
+}
+
+static void set_fest_icon(struct WidgetCtx *ctx, int k) {
+    if (!ctx || !ctx->fest_icon) return;
+    GdkPixbuf *pb = fest_icon_pixbuf(ctx, k);
     if (pb) {
         gtk_image_set_from_pixbuf(GTK_IMAGE(ctx->fest_icon), pb);
         gtk_widget_show(ctx->fest_icon);
     } else gtk_widget_hide(ctx->fest_icon);
+}
+
+/* 清空其余今日节日行 */
+static void clear_extra_fest_rows(struct WidgetCtx *ctx) {
+    if (!ctx || !ctx->fest_extra) return;
+    GList *kids = gtk_container_get_children(GTK_CONTAINER(ctx->fest_extra));
+    for (GList *l = kids; l; l = l->next) gtk_widget_destroy(GTK_WIDGET(l->data));
+    g_list_free(kids);
+    gtk_widget_hide(ctx->fest_extra);
+}
+
+/* 为第 2..N 个今日节日创建独立一行：小图标 + 节日名称 */
+static GtkWidget *add_extra_fest_row(struct WidgetCtx *ctx, const TodayFestItem *it) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+    gtk_widget_set_name(row, "wfestrow");
+    GtkWidget *img = gtk_image_new();
+    gtk_widget_set_name(img, "wfestic");
+    GdkPixbuf *pb = fest_icon_pixbuf(ctx, it->kind);
+    if (pb) gtk_image_set_from_pixbuf(GTK_IMAGE(img), pb);
+    else gtk_widget_hide(img);
+    gtk_box_pack_start(GTK_BOX(row), img, FALSE, FALSE, 0);
+    GtkWidget *lab = gtk_label_new(it->name);
+    gtk_widget_set_name(lab, "wfest");
+    gtk_label_set_xalign(GTK_LABEL(lab), 0.0);
+    gtk_label_set_ellipsize(GTK_LABEL(lab), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(lab), 22);
+    gtk_box_pack_start(GTK_BOX(row), lab, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(ctx->fest_extra), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+    if (!pb) gtk_widget_hide(img);
+    return row;
 }
 
 /* 最近的一个可见节日，用于没有今日节日时提示 */
@@ -1610,22 +1649,22 @@ void widget_refresh(GtkWidget *win) {
     gtk_label_set_text(GTK_LABEL(ctx->lab_tibetan), buf);
     if (ctx->lab_tibetan) gtk_widget_set_visible(ctx->lab_tibetan, SHOW(TODOVIEW_SHOW_TIBETAN));
 
-    char fest[512];
+    TodayFestItem tfs[MAX_TODAY_FESTS];
+    int nfest = collect_today_festivals(json, ctx->fest, tfs, MAX_TODAY_FESTS);
     int fkind = FESTK_COUNT;
-    collect_today_festivals(json, ctx->fest, fest, sizeof(fest), &fkind);
     gboolean has_fest = FALSE;
-    if (fest[0]) {
-        /* 多个今日节日每行一个：需启用换行并取消单行省略，否则 ellipsize
-         * 会把多行内容压成一行/截断。 */
-        gboolean multi = strchr(fest, '\n') != NULL;
-        gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_fest), multi);
-        gtk_label_set_line_wrap_mode(GTK_LABEL(ctx->lab_fest), PANGO_WRAP_WORD_CHAR);
-        gtk_label_set_ellipsize(GTK_LABEL(ctx->lab_fest),
-                                multi ? PANGO_ELLIPSIZE_NONE : PANGO_ELLIPSIZE_END);
-        gtk_label_set_text(GTK_LABEL(ctx->lab_fest), fest);
+    clear_extra_fest_rows(ctx);
+    if (nfest > 0) {
+        /* 今日节日每行一个，每行各自带对应类别的小图标 */
+        fkind = tfs[0].kind;
+        gtk_label_set_line_wrap(GTK_LABEL(ctx->lab_fest), FALSE);
+        gtk_label_set_ellipsize(GTK_LABEL(ctx->lab_fest), PANGO_ELLIPSIZE_END);
+        gtk_label_set_text(GTK_LABEL(ctx->lab_fest), tfs[0].name);
         gtk_widget_set_name(ctx->lab_fest, "wfest");
         set_fest_icon(ctx, fkind);
         has_fest = TRUE;
+        for (int i = 1; i < nfest; i++)
+            add_extra_fest_row(ctx, &tfs[i]);
     } else {
         char nx[256];
         first_upcoming(json, ctx->fest, nx, sizeof(nx), &fkind);
@@ -1664,12 +1703,20 @@ void widget_refresh(GtkWidget *win) {
     }
     /* 节日块：既要配置里开启，也要当天有内容（有节气时也显示分隔线） */
     if ((has_fest && SHOW(TODOVIEW_SHOW_FEST)) || has_jieqi) {
-        if (has_fest && SHOW(TODOVIEW_SHOW_FEST)) gtk_widget_show(ctx->fest_row);
-        else gtk_widget_hide(ctx->fest_row);
+        if (has_fest && SHOW(TODOVIEW_SHOW_FEST)) {
+            gtk_widget_show(ctx->fest_row);
+            if (ctx->fest_extra)
+                gtk_widget_set_visible(ctx->fest_extra,
+                    nfest > 1);
+        } else {
+            gtk_widget_hide(ctx->fest_row);
+            if (ctx->fest_extra) gtk_widget_hide(ctx->fest_extra);
+        }
         if (ctx->sep && SHOW(TODOVIEW_SHOW_SEP)) gtk_widget_show(ctx->sep);
         else if (ctx->sep) gtk_widget_hide(ctx->sep);
     } else {
         gtk_widget_hide(ctx->fest_row);
+        if (ctx->fest_extra) gtk_widget_hide(ctx->fest_extra);
         gtk_widget_hide(ctx->sep);
     }
     free(json);
@@ -3054,6 +3101,10 @@ GtkWidget *widget_create(Engine *engine, WidgetOpenPanelFn open_panel, gpointer 
     gtk_label_set_max_width_chars(GTK_LABEL(ctx->lab_fest), 22);
     gtk_box_pack_start(GTK_BOX(ctx->fest_row), ctx->lab_fest, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(fest_block), ctx->fest_row, FALSE, FALSE, 0);
+    ctx->fest_extra = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(ctx->fest_extra, "wfestextra");
+    gtk_widget_set_no_show_all(ctx->fest_extra, TRUE);
+    gtk_box_pack_start(GTK_BOX(fest_block), ctx->fest_extra, FALSE, FALSE, 0);
 
     /* 二十四节气行：统一风格小图标 + 名称（颜色随类别设置） */
     ctx->jieqi_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
