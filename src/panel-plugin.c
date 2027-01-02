@@ -487,7 +487,11 @@ static void apply_cfg(PanelCtx *c) {
         PanelItem *it = g_ptr_array_index(c->items, i);
         if (it->layout) { g_object_unref(it->layout); it->layout = NULL; }
         it->layout = pango_layout_new(pc);
+        /* PANGO_WRAP_NONE 自 Pango 1.56 才有；旧版 Pango（如 Debian bookworm
+         * 的 1.50）默认宽度 -1 即不换行，保持单行排版 */
+#if PANGO_VERSION_CHECK(1, 56, 0)
         pango_layout_set_wrap(it->layout, PANGO_WRAP_NONE);
+#endif
         pango_layout_set_font_description(it->layout, desc);
         pango_layout_set_markup(it->layout, it->markup, -1);
         it->has_tibetan = tib_font
